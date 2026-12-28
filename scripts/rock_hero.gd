@@ -49,38 +49,19 @@ func _build_hero_mesh() -> void:
 	visual_pivot.name = "VisualPivot"
 	add_child(visual_pivot)
 
-	# Smooth high-subdivision organic river stone (EXACT Print 3 silhouette — zero blocky edges!)
+	# TRUE RIGID ROUND RIVER STONE (Print 3 — perfectly round, NEVER warps or squishes while rolling!)
 	var sphere := SphereMesh.new()
 	sphere.radius = RADIUS
-	sphere.height = RADIUS * 1.92
-	sphere.radial_segments = 28
-	sphere.rings = 18
-	var arr := ArrayMesh.new()
-	arr.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sphere.get_mesh_arrays())
-
-	var mdt := MeshDataTool.new()
-	mdt.create_from_surface(arr, 0)
-	for i in range(mdt.get_vertex_count()):
-		var v := mdt.get_vertex(i)
-		var n := v.normalized()
-		# Very gentle organic river-worn boulder curvature (smooth, never jagged!)
-		var lump := 0.96 + 0.045 * sin(n.x * 2.8 + 0.5) * cos(n.y * 2.4) + 0.03 * cos(n.z * 3.1)
-		v *= lump
-		mdt.set_vertex(i, v)
-	var rock_mesh := ArrayMesh.new()
-	mdt.commit_to_surface(rock_mesh)
-
-	var st := SurfaceTool.new()
-	st.create_from(rock_mesh, 0)
-	st.generate_normals()
-	rock_mesh = st.commit()
+	sphere.height = RADIUS * 2.0
+	sphere.radial_segments = 24
+	sphere.rings = 16
 
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/hero_stone.gdshader")
 
 	rock_mesh_instance = MeshInstance3D.new()
 	rock_mesh_instance.name = "StoneMesh"
-	rock_mesh_instance.mesh = rock_mesh
+	rock_mesh_instance.mesh = sphere
 	rock_mesh_instance.material_override = mat
 	rock_mesh_instance.layers = 1
 	rock_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -188,7 +169,6 @@ func request_jump() -> void:
 		return
 	if is_on_floor() or position.y < WorldMath.WATER_Y + RADIUS + 0.15:
 		velocity.y = JUMP_VELOCITY
-		_squash = Vector3(0.80, 1.24, 0.80)
 		dust_particles.emitting = true
 
 func request_dash() -> void:
@@ -203,7 +183,6 @@ func request_dash() -> void:
 	velocity.z = dir.z * DASH_SPEED
 	if not fly_mode and is_on_floor():
 		velocity.y = 3.2
-	_squash = Vector3(1.22, 0.80, 1.22)
 	dashed.emit(global_position)
 
 func toggle_fly_mode() -> bool:
@@ -288,8 +267,6 @@ func _physics_process(delta: float) -> void:
 			if velocity.y < 0.0:
 				velocity.y = 0.0
 
-		if is_on_floor() and not _was_on_floor:
-			_squash = Vector3(1.22, 0.78, 1.22)
 		_was_on_floor = is_on_floor()
 
 		var horiz := Vector3(velocity.x, 0.0, velocity.z)
@@ -310,8 +287,7 @@ func _physics_process(delta: float) -> void:
 		var sz := gn.cross(sx).normalized()
 		shadow_disc.global_basis = Basis(sz, gn, sx)
 
-	_squash = _squash.lerp(Vector3.ONE, delta * 10.0)
-	visual_pivot.scale = _squash
+	visual_pivot.scale = Vector3.ONE
 
 	_update_camera(delta)
 

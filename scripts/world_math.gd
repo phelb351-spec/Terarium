@@ -11,7 +11,7 @@ extends RefCounted
 # - Infinite seamless streaming in ALL directions (-inf .. +inf)
 # =========================================================================
 
-const CHUNK_SIZE := 64.0
+const CHUNK_SIZE := 76.0
 const WATER_Y := 0.0
 const UPPER_WATER_Y := 17.2
 

@@ -32,14 +32,20 @@ static func get_pine_trunk() -> ArrayMesh:
 		for i in range(segs):
 			var a0 := float(i) / float(segs) * TAU
 			var a1 := float(i + 1) / float(segs) * TAU
+			var u0 := float(i) / float(segs)
+			var u1 := float(i + 1) / float(segs)
 			var p00 := Vector3(cos(a0) * rad0, y0, sin(a0) * rad0)
 			var p10 := Vector3(cos(a1) * rad0, y0, sin(a1) * rad0)
 			var p01 := Vector3(cos(a0) * rad1, y1, sin(a0) * rad1)
 			var p11 := Vector3(cos(a1) * rad1, y1, sin(a1) * rad1)
-			for v in [p00, p10, p11, p00, p11, p01]:
-				st.set_color(Color(0.26, 0.17, 0.12))
-				st.set_uv(Vector2(0.5, v.y / h))
-				st.add_vertex(v)
+			var v0 := y0 * 0.28
+			var v1 := y1 * 0.28
+			st.set_color(Color.WHITE); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+			st.set_color(Color.WHITE); st.set_uv(Vector2(u1, v0)); st.add_vertex(p10)
+			st.set_color(Color.WHITE); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+			st.set_color(Color.WHITE); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+			st.set_color(Color.WHITE); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+			st.set_color(Color.WHITE); st.set_uv(Vector2(u0, v1)); st.add_vertex(p01)
 	st.generate_normals()
 	var m := st.commit()
 	_cache["pine_trunk"] = m
@@ -178,18 +184,19 @@ static func get_broadleaf_canopy() -> ArrayMesh:
 	return m
 
 static func get_grass_tuft() -> ArrayMesh:
-	# Delicate curved thin grass blades (5 blades per tuft, ~0.38m tall - realistic scale next to 1.1m Rock!)
+	# Lush fanned 6-blade curved watercolor grass tuft (~0.46m tall, swaying organically!)
 	if _cache.has("grass_tuft"):
 		return _cache["grass_tuft"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var blades := [
-		[Vector2(-0.14, -0.08), 0.36, 0.042, 0.4, 0.10],
-		[Vector2(0.12, -0.10), 0.40, 0.040, 1.7, 0.12],
-		[Vector2(0.02, 0.13), 0.34, 0.038, 3.1, 0.09],
-		[Vector2(-0.08, 0.09), 0.42, 0.040, 4.4, 0.13],
-		[Vector2(0.10, 0.06), 0.32, 0.036, 5.5, 0.08],
+		[Vector2(-0.18, -0.10), 0.44, 0.056, 0.3, 0.14],
+		[Vector2(0.16, -0.12), 0.48, 0.054, 1.4, 0.16],
+		[Vector2(0.02, 0.16), 0.42, 0.052, 2.6, 0.13],
+		[Vector2(-0.12, 0.12), 0.50, 0.054, 3.8, 0.17],
+		[Vector2(0.14, 0.08), 0.40, 0.050, 4.9, 0.12],
+		[Vector2(-0.02, -0.02), 0.52, 0.055, 5.8, 0.15],
 	]
 	for b in blades:
 		var o: Vector2 = b[0]
@@ -326,13 +333,18 @@ static func _add_tapered_branch(st: SurfaceTool, p0: Vector3, p1: Vector3, r0: f
 	for i in range(segs):
 		var a0 := float(i) / float(segs) * TAU
 		var a1 := float(i + 1) / float(segs) * TAU
+		var u0 := float(i) / float(segs)
+		var u1 := float(i + 1) / float(segs)
 		var d0 := ax * cos(a0) + az * sin(a0)
 		var d1 := ax * cos(a1) + az * sin(a1)
 		var b0 := p0 + d0 * r0
 		var b1 := p0 + d1 * r0
 		var t0 := p1 + d0 * r1
 		var t1 := p1 + d1 * r1
-		for v in [b0, b1, t1, b0, t1, t0]:
-			st.set_color(col)
-			st.set_uv(Vector2(0.5, 0.2))
-			st.add_vertex(v)
+		var v1 := diff.length() * 0.35
+		st.set_color(Color.WHITE); st.set_uv(Vector2(u0, 0.0)); st.add_vertex(b0)
+		st.set_color(Color.WHITE); st.set_uv(Vector2(u1, 0.0)); st.add_vertex(b1)
+		st.set_color(Color.WHITE); st.set_uv(Vector2(u1, v1)); st.add_vertex(t1)
+		st.set_color(Color.WHITE); st.set_uv(Vector2(u0, 0.0)); st.add_vertex(b0)
+		st.set_color(Color.WHITE); st.set_uv(Vector2(u1, v1)); st.add_vertex(t1)
+		st.set_color(Color.WHITE); st.set_uv(Vector2(u0, v1)); st.add_vertex(t0)
