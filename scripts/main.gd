@@ -156,7 +156,7 @@ func _update_enemy_culling(cam: Camera3D) -> bool:
 		var vis := false
 		if d < 16.0:
 			vis = true
-		elif d < 92.0 and (diff.dot(cfwd) / maxf(d, 0.001)) > 0.25:
+		elif d < 64.0 and (diff.dot(cfwd) / maxf(d, 0.001)) > 0.28:
 			vis = cam.is_position_in_frustum(eroot.global_position) or cam.is_position_in_frustum(eroot.global_position + Vector3(0.0, 4.0, 0.0))
 		eroot.visible = vis
 		if vis:
@@ -182,7 +182,7 @@ func _process(delta: float) -> void:
 
 	var vp_sz := get_viewport().get_visible_rect().size
 	if vp_sz.y > 0.0:
-		var target_h := 180
+		var target_h := 158
 		var target_w := maxi(160, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
 		if enemy_pixel_viewport.size != Vector2i(target_w, target_h):
 			enemy_pixel_viewport.size = Vector2i(target_w, target_h)

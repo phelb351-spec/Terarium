@@ -11,7 +11,7 @@ extends RefCounted
 # - Infinite seamless streaming in ALL directions (-inf .. +inf)
 # =========================================================================
 
-const CHUNK_SIZE := 76.0
+const CHUNK_SIZE := 92.0
 const WATER_Y := 0.0
 const UPPER_WATER_Y := 17.2
 
@@ -138,24 +138,19 @@ static func get_height(x: float, z: float) -> float:
 		bed = lerpf(bed, -5.5, lip_t)
 		h = lerpf(h, bed, rcut * (1.0 - _smoothstep(-96.0, -90.0, z) * 0.3))
 
-	# Sweeping Alpine Lake Basin (Prints 1, 2, 3!)
+	# Sweeping Alpine Lake Basin (Prints 1, 2, 3, 5!)
 	var ld := lake_signed_dist(x, z)
-	if ld < 0.30:
-		var lake_t := 1.0 - _smoothstep(-0.24, 0.28, ld)
-		var depth_extra := clampf(-ld * 9.0, 0.0, 6.5)
-		var lake_bed := -2.2 - depth_extra
-		# Gentle sandy beach islet (Print 23!)
-		var d_islet := (Vector2(x, z) - Vector2(46.0, -24.0)).length()
-		if d_islet < 18.0:
-			var isl_t := 1.0 - _smoothstep(4.0, 17.5, d_islet)
-			lake_bed = lerpf(lake_bed, 1.35 + detail * 0.25, isl_t)
+	if ld < 0.36:
+		var lake_t := 1.0 - _smoothstep(-0.22, 0.34, ld)
+		var depth_extra := clampf(-ld * 10.0, 0.0, 7.2)
+		var lake_bed := -2.0 - depth_extra
 		h = lerpf(h, lake_bed, lake_t)
 
-	# Scenic Starting Meadow Hill (overlooking the entire lake, waterfall & distant mountains!)
+	# Scenic Starting Meadow Hill (sweeping sunlit hill overlooking lake, waterfall & spires!)
 	var d_spawn := (Vector2(x, z) - PLAYER_SPAWN_XZ).length()
-	if d_spawn < 52.0:
-		var sp_t := 1.0 - _smoothstep(14.0, 50.0, d_spawn)
-		h = lerpf(h, 6.8 + detail * 0.45, sp_t * 0.78)
+	if d_spawn < 58.0:
+		var sp_t := 1.0 - _smoothstep(18.0, 56.0, d_spawn)
+		h = lerpf(h, 6.2 + detail * 0.42, sp_t * 0.78)
 
 	# Western Ancient Ruins Sanctuary Plateau
 	var d_ruins := (Vector2(x, z) - RUINS_CENTER).length()
@@ -163,29 +158,29 @@ static func get_height(x: float, z: float) -> float:
 		var r_t := 1.0 - _smoothstep(16.0, 42.0, d_ruins)
 		h = lerpf(h, 14.5 + detail * 0.3, r_t)
 
-	# Colossal Iconic Alpine Peaks framing the distant northern horizon (Prints 1, 2, 4, 5!)
+	# Monumental Sharp Sculpted Alpine Spires & Mesas (Prints 1, 2, 4, 5!)
 	var peaks := [
-		# [center_xz, radius, height, plateau_cap]
-		[Vector2(-12.0, -265.0), 82.0, 155.0, 0.0],   # Towering sharp central peak (Print 1 & 4!)
-		[Vector2(62.0, -278.0), 74.0, 118.0, 0.12],   # Flanking eastern spire
-		[Vector2(-92.0, -258.0), 78.0, 96.0, 0.42],   # Flat-topped cliff shoulder (Print 4!)
-		[Vector2(175.0, -220.0), 92.0, 138.0, 0.15],  # Eastern lake mountain wall (Print 2!)
-		[Vector2(245.0, -110.0), 86.0, 110.0, 0.28],
-		[Vector2(-210.0, -195.0), 88.0, 122.0, 0.20],
+		# [center_xz, radius, height, plateau_cap, sharpness]
+		[Vector2(-8.0, -210.0), 66.0, 128.0, 0.0, 1.55],   # Razor-sharp central spire (Print 1 & 4!)
+		[Vector2(58.0, -220.0), 60.0, 102.0, 0.14, 1.45],  # Flanking eastern spire
+		[Vector2(-86.0, -205.0), 70.0, 68.0, 0.34, 1.05],  # Flat-topped cliff shoulder (Print 4!)
+		[Vector2(158.0, -182.0), 76.0, 118.0, 0.12, 1.42], # Dramatic eastern lake wall (Print 2!)
+		[Vector2(220.0, -102.0), 72.0, 96.0, 0.24, 1.28],
+		[Vector2(-190.0, -172.0), 74.0, 108.0, 0.16, 1.38],
 	]
 	for pk in peaks:
 		var pc: Vector2 = pk[0]
 		var prad: float = pk[1]
 		var ph: float = pk[2]
 		var pflat: float = pk[3]
+		var psharp: float = pk[4]
 		var pd := (Vector2(x, z) - pc).length()
 		if pd < prad:
 			var t := 1.0 - pd / prad
-			# Sharp craggy alpine ridges!
-			var ridge := 0.72 + 0.36 * clampf(_n_mountain.get_noise_2d(x * 1.4, z * 1.4), 0.0, 1.0)
-			var rise := pow(t, 1.25) * ph * ridge
+			var ridge := 0.78 + 0.32 * clampf(_n_mountain.get_noise_2d(x * 1.6, z * 1.6), 0.0, 1.0)
+			var rise := pow(t, psharp) * ph * ridge
 			if pflat > 0.0:
-				var cap := ph * (1.0 - pflat * 0.35)
+				var cap := ph * (1.0 - pflat * 0.28)
 				rise = minf(rise, cap)
 			h += rise
 
@@ -211,6 +206,11 @@ static func is_in_water(x: float, z: float) -> bool:
 static func get_biome_value(x: float, z: float) -> float:
 	ensure_init()
 	return _n_biome.get_noise_2d(x, z)
+
+static func get_forest_density(x: float, z: float) -> float:
+	ensure_init()
+	var n := _n_hills.get_noise_2d(x * 0.30 + 91.0, z * 0.30 - 47.0)
+	return clampf(n * 0.5 + 0.5, 0.0, 1.0)
 
 static func get_biome_name(pos: Vector3) -> String:
 	var p := Vector2(pos.x, pos.z)

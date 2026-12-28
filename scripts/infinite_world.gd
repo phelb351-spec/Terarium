@@ -12,7 +12,7 @@ extends Node3D
 # =========================================================================
 
 const NEAR_RADIUS := 1 # 3x3 = 9 high-detail chunks
-const FAR_RADIUS := 3  # 7x7 = 49 total chunks (532m x 532m seamless infinite horizon)
+const FAR_RADIUS := 2  # 5x5 = 25 total chunks (460m x 460m seamless horizon, half draw calls!)
 const COLLISION_RADIUS := 1
 
 var _chunks: Dictionary = {} # Vector2i -> Dictionary {node, lod, has_col, center, res, ox, oz, heights}
@@ -175,17 +175,17 @@ func _reconcile_chunks(center: Vector2i) -> void:
 						_build_queue.append({"coord": cc, "lod": want_lod, "col": want_col})
 
 func _setup_lighting_and_sky() -> void:
-	# Crisp Print 1-5 Studio Ghibli sunlight (balanced exposure — ZERO white blowout!)
+	# Bright, crisp Print 1-5 Studio Ghibli daylight!
 	var sun := DirectionalLight3D.new()
 	sun.name = "SunLight"
-	sun.light_color = Color(1.0, 0.96, 0.87)
-	sun.light_energy = 1.04
+	sun.light_color = Color(1.0, 0.97, 0.90)
+	sun.light_energy = 1.00
 	sun.shadow_enabled = true
 	sun.shadow_bias = 0.08
-	sun.shadow_normal_bias = 1.6
+	sun.shadow_normal_bias = 1.4
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 56.0
-	sun.rotation_degrees = Vector3(-42.0, -48.0, 0.0)
+	sun.directional_shadow_max_distance = 44.0
+	sun.rotation_degrees = Vector3(-44.0, -46.0, 0.0)
 	add_child(sun)
 
 	var env := Environment.new()
@@ -196,23 +196,24 @@ func _setup_lighting_and_sky() -> void:
 	sky.sky_material = sky_mat
 	env.sky = sky
 
-	# LOW cool sky ambient so custom cel-lighting has REAL shadow depth & ZERO radioactive neon green!
+	# Bright airy blue sky bounce so meadows & trees feel sunny & open (NO dark murky mud!)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.42, 0.66, 0.94)
-	env.ambient_light_energy = 0.16
+	env.ambient_light_color = Color(0.56, 0.78, 0.98)
+	env.ambient_light_energy = 0.18
 
-	# Clean cerulean atmospheric perspective matching Prints 1, 3, 5 (foreground/midground stay 100% vivid!)
+	# Push horizon haze further back so mountains stay crisp sculpted slate-blue (Prints 1, 2, 4, 5!)
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color(0.44, 0.71, 0.95)
-	env.fog_light_energy = 0.84
-	env.fog_density = 0.68
-	env.fog_depth_begin = 148.0
-	env.fog_depth_end = 420.0
+	env.fog_light_color = Color(0.52, 0.77, 0.97)
+	env.fog_light_energy = 0.88
+	env.fog_density = 0.56
+	env.fog_depth_begin = 185.0
+	env.fog_depth_end = 460.0
 	env.fog_sky_affect = 0.0
 
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.95
+	# Linear tonemap = faster on mobile GLES3 + truer, brighter Ghibli greens & skies (NO Filmic mud!)
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.tonemap_exposure = 0.98
 
 	var we := WorldEnvironment.new()
 	we.name = "WorldEnvironment"
@@ -457,7 +458,7 @@ func _build_chunk_now(cc: Vector2i, lod: int, need_col: bool) -> void:
 
 	var ox := float(cc.x) * WorldMath.CHUNK_SIZE
 	var oz := float(cc.y) * WorldMath.CHUNK_SIZE
-	var res := 18 if lod == 0 else 7
+	var res := 16 if lod == 0 else 8
 
 	var built := _build_indexed_terrain_mesh(ox, oz, res)
 	var t_mesh: ArrayMesh = built["mesh"]
@@ -580,28 +581,32 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 	var reed_cols: Array[Color] = []
 	var rock_xforms: Array[Transform3D] = []
 
-	var bv := WorldMath.get_biome_value(ox + 38.0, oz + 38.0)
-	var tree_target := 18 if bv > 0.1 else 13
+	var bv := WorldMath.get_biome_value(ox + 46.0, oz + 46.0)
+	var tree_target := 24 if bv > 0.0 else 18
 
-	for _i in range(tree_target * 2):
+	for _i in range(tree_target * 4):
 		if pine_xforms.size() + broad_xforms.size() >= tree_target:
 			break
 		var x := ox + rng.randf() * WorldMath.CHUNK_SIZE
 		var z := oz + rng.randf() * WorldMath.CHUNK_SIZE
+		# Natural organic grove clustering (leaves open sunlit flower meadows + dense tree pockets!)
+		var grove := WorldMath.get_forest_density(x, z)
+		if rng.randf() > clampf((grove - 0.24) * 1.9, 0.06, 1.0):
+			continue
 		if not _can_place_tree_fast(x, z):
 			continue
 		var h := sample_height_fast(x, z)
-		if sample_normal_fast(x, z).y < 0.80:
+		if sample_normal_fast(x, z).y < 0.78:
 			continue
 		var yaw := rng.randf() * TAU
-		if rng.randf() < 0.72:
-			var sc := rng.randf_range(0.85, 1.32)
+		if rng.randf() < 0.52:
+			var sc := rng.randf_range(0.82, 1.28)
 			var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc * rng.randf_range(0.92, 1.18), sc))
-			pine_xforms.append(Transform3D(b, Vector3(x, h - 0.45, z)))
+			pine_xforms.append(Transform3D(b, Vector3(x, h - 0.55, z)))
 		else:
-			var sc := rng.randf_range(0.85, 1.28)
-			var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc * rng.randf_range(0.92, 1.12), sc))
-			broad_xforms.append(Transform3D(b, Vector3(x, h - 0.35, z)))
+			var sc := rng.randf_range(0.88, 1.38)
+			var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc * rng.randf_range(0.90, 1.15), sc))
+			broad_xforms.append(Transform3D(b, Vector3(x, h - 0.45, z)))
 
 	for _i in range(60):
 		var x := ox + rng.randf() * WorldMath.CHUNK_SIZE
@@ -612,7 +617,7 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 		var sc := rng.randf_range(0.85, 1.45)
 		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc))
 		reed_xforms.append(Transform3D(b, Vector3(x, h - 0.06, z)))
-		reed_cols.append(Color(0.46, 0.43, 0.18) if rng.randf() < 0.45 else Color(0.20, 0.43, 0.18))
+		reed_cols.append(Color(0.56, 0.54, 0.22) if rng.randf() < 0.45 else Color(0.28, 0.58, 0.24))
 
 	for _i in range(5):
 		var x := ox + rng.randf() * WorldMath.CHUNK_SIZE
@@ -622,33 +627,44 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 			continue
 		if (Vector2(x, z) - WorldMath.PLAYER_SPAWN_XZ).length() < 12.0:
 			continue
-		var sc := rng.randf_range(1.3, 3.2)
-		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.6, 0.95), sc * rng.randf_range(0.85, 1.25)))
-		rock_xforms.append(Transform3D(b, Vector3(x, h + sc * 0.22, z)))
+		var sc := rng.randf_range(1.2, 3.0)
+		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.55, 0.88), sc * rng.randf_range(0.85, 1.25)))
+		rock_xforms.append(Transform3D(b, Vector3(x, h + sc * 0.14, z)))
 
-	_spawn_mm(parent, TreeMeshes.get_pine_trunk(), _trunk_mat, pine_xforms, [], false, 150.0)
-	_spawn_mm(parent, TreeMeshes.get_pine_canopy(), _tree_mat, pine_xforms, [], true, 260.0)
-	_spawn_mm(parent, TreeMeshes.get_broadleaf_trunk(), _trunk_mat, broad_xforms, [], false, 130.0)
-	_spawn_mm(parent, TreeMeshes.get_broadleaf_canopy(), _tree_mat, broad_xforms, [], true, 240.0)
+	_spawn_mm(parent, TreeMeshes.get_pine_trunk(), _trunk_mat, pine_xforms, [], false, 165.0)
+	_spawn_mm(parent, TreeMeshes.get_pine_canopy(), _tree_mat, pine_xforms, [], false, 290.0)
+	_spawn_mm(parent, TreeMeshes.get_broadleaf_trunk(), _trunk_mat, broad_xforms, [], false, 155.0)
+	_spawn_mm(parent, TreeMeshes.get_broadleaf_canopy(), _tree_mat, broad_xforms, [], false, 290.0)
 	_spawn_mm(parent, TreeMeshes.get_reed_cluster(), _reed_mat, reed_xforms, reed_cols, false, 85.0)
-	_spawn_mm(parent, TreeMeshes.get_faceted_boulder(101), _rock_mat, rock_xforms, [], false, 140.0)
+	_spawn_mm(parent, TreeMeshes.get_faceted_boulder(101), _rock_mat, rock_xforms, [], false, 145.0)
 
 func _populate_far_horizon_trees(parent: Node3D, cc: Vector2i, ox: float, oz: float) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(cc) ^ 0x123456
 	var p_xforms: Array[Transform3D] = []
-	for _i in range(18):
+	var b_xforms: Array[Transform3D] = []
+	for _i in range(42):
 		var x := ox + rng.randf() * WorldMath.CHUNK_SIZE
 		var z := oz + rng.randf() * WorldMath.CHUNK_SIZE
+		var grove := WorldMath.get_forest_density(x, z)
+		if rng.randf() > clampf((grove - 0.18) * 1.85, 0.15, 1.0):
+			continue
 		if not _can_place_tree_fast(x, z):
 			continue
 		var h := sample_height_fast(x, z)
-		if sample_normal_fast(x, z, 2.0).y < 0.80:
+		if sample_normal_fast(x, z, 2.5).y < 0.78:
 			continue
-		var sc := rng.randf_range(0.95, 1.38)
-		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc))
-		p_xforms.append(Transform3D(b, Vector3(x, h - 1.4, z)))
-	_spawn_mm(parent, TreeMeshes.get_pine_canopy(), _tree_mat, p_xforms, [], false, 360.0)
+		if rng.randf() < 0.45:
+			var sc := rng.randf_range(0.95, 1.40)
+			var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc))
+			p_xforms.append(Transform3D(b, Vector3(x, h - 1.2, z)))
+		else:
+			var sc := rng.randf_range(1.05, 1.55)
+			var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc, sc))
+			b_xforms.append(Transform3D(b, Vector3(x, h - 1.6, z)))
+	_spawn_mm(parent, TreeMeshes.get_pine_canopy(), _tree_mat, p_xforms, [], false, 410.0)
+	_spawn_mm(parent, TreeMeshes.get_broadleaf_trunk(), _trunk_mat, b_xforms, [], false, 410.0)
+	_spawn_mm(parent, TreeMeshes.get_broadleaf_canopy(), _tree_mat, b_xforms, [], false, 410.0)
 
 func _can_place_tree_fast(x: float, z: float) -> bool:
 	var h := sample_height_fast(x, z)
@@ -772,16 +788,16 @@ func _build_starting_sanctuary_landmarks() -> void:
 	wf_mi.layers = 1
 	add_child(wf_mi)
 
-	# 3. Monumental Waterfall Cliff Boulders batched into 1 SINGLE DRAW CALL!
+	# 3. Sculpted Waterfall Cliff Boulders snugly embedded into gorge banks (1 draw call!)
 	var b_specs := [
-		[Vector3(-19.2, 8.2, -93.8), Vector3(11.8, 9.8, 10.2), 0.2],
-		[Vector3(-28.5, 6.8, -90.8), Vector3(10.2, 8.4, 9.0), 1.4],
-		[Vector3(-15.8, 2.2, -87.2), Vector3(6.0, 4.8, 5.8), 2.6],
-		[Vector3(7.6, 8.4, -93.8), Vector3(12.0, 9.8, 10.2), 3.7],
-		[Vector3(17.8, 6.6, -90.2), Vector3(10.5, 8.2, 8.8), 4.9],
-		[Vector3(4.0, 2.1, -86.8), Vector3(5.6, 4.6, 5.6), 5.5],
-		[Vector3(-23.0, 0.5, -78.5), Vector3(4.2, 2.3, 3.8), 0.9],
-		[Vector3(12.5, 0.4, -79.5), Vector3(3.8, 2.1, 3.5), 2.1],
+		[Vector3(-19.5, 6.4, -95.2), Vector3(11.6, 10.8, 11.4), 0.3],
+		[Vector3(-29.5, 5.2, -93.0), Vector3(10.8, 9.2, 10.4), 1.4],
+		[Vector3(-16.2, 1.4, -89.4), Vector3(6.2, 4.6, 5.8), 2.6],
+		[Vector3(7.8, 6.6, -95.2), Vector3(11.8, 10.8, 11.2), 3.7],
+		[Vector3(18.2, 5.0, -92.4), Vector3(11.0, 9.0, 10.2), 4.9],
+		[Vector3(4.2, 1.3, -88.8), Vector3(5.8, 4.4, 5.4), 5.5],
+		[Vector3(-23.0, -0.85, -81.0), Vector3(4.6, 2.2, 4.0), 0.9],
+		[Vector3(12.2, -0.95, -81.5), Vector3(4.2, 2.0, 3.8), 2.1],
 	]
 	var wf_boulders: Array[Transform3D] = []
 	for bs in b_specs:
