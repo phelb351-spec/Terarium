@@ -156,7 +156,7 @@ func _update_enemy_culling(cam: Camera3D) -> bool:
 		var vis := false
 		if d < 16.0:
 			vis = true
-		elif d < 64.0 and (diff.dot(cfwd) / maxf(d, 0.001)) > 0.28:
+		elif d < 58.0 and (diff.dot(cfwd) / maxf(d, 0.001)) > 0.28:
 			vis = cam.is_position_in_frustum(eroot.global_position) or cam.is_position_in_frustum(eroot.global_position + Vector3(0.0, 4.0, 0.0))
 		eroot.visible = vis
 		if vis:
@@ -188,8 +188,10 @@ func _process(delta: float) -> void:
 			enemy_pixel_viewport.size = Vector2i(target_w, target_h)
 
 	_status_timer += delta
-	if _status_timer >= 0.25:
+	if _status_timer >= 0.45:
 		_status_timer = 0.0
+		if enemies != null and hero != null:
+			enemies.update_biome_spawns(hero.global_position)
 		_refresh_hud()
 
 func _refresh_hud() -> void:

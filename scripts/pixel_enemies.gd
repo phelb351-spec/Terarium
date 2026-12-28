@@ -14,31 +14,39 @@ var enemies: Array[Dictionary] = []
 
 var _pixel_shader: Shader
 var _time := 0.0
+var _spawned_chunks: Dictionary = {}
+const MAX_DYNAMIC_CREATURES := 14
 
 func build_all(hero: Node3D, w_ref: InfiniteWorld = null) -> void:
 	hero_ref = hero
 	world_ref = w_ref
 	_pixel_shader = load("res://shaders/enemy_pixel3d.gdshader")
 
-	# 1. Organic Sculpted Swamp Gators (Print 11!) prowling shallow lake coves & reeds
-	_spawn_swamp_gator(Vector2(62.0, -14.0), -2.4)
-	_spawn_swamp_gator(Vector2(2.0, 2.0), -0.75) # Floating in shallow crystal lake cove!
+	# 1. Margem do Lago / Enseada: Swamp Gators (spaced nicely, no flood!)
+	_spawn_swamp_gator(Vector2(68.0, -16.0), -2.4)
+	_spawn_swamp_gator(Vector2(2.0, 2.0), -0.75)
 
-	# 2. Organic Sculpted Bone Wyrm Boss (Print 26!) rising from the Ancient Ruins Altar
+	# 2. Ruinas Antigas: Bone Wyrm Boss + Ember Wisp
 	_spawn_bone_wyrm(WorldMath.RUINS_CENTER)
+	_spawn_ember_wisp(WorldMath.RUINS_CENTER + Vector2(16.0, 10.0))
 
-	# 3. Organic Sculpted Shadow Scarecrow (Print 25!) near the western meadow trail
-	_spawn_scarecrow(Vector2(-46.0, 34.0))
+	# 3. Floresta dos Pinheiros: Scarecrow, Mushroom Imps & Forest Fox
+	_spawn_scarecrow(Vector2(-48.0, 34.0))
+	_spawn_mushroom_imp(Vector2(-56.0, 18.0))
+	_spawn_forest_fox(Vector2(-40.0, 26.0))
 
-	# 4. Sculpted Organic Teardrop Slimes (Terraria!) hopping around the sunny meadow
-	var slimes := [
-		[Vector2(-4.0, 46.0), "cyan", -0.3],
-		[Vector2(-32.0, 52.0), "ruby", 0.5],
-		[Vector2(12.0, 38.0), "emerald", -0.8],
-		[Vector2(-68.0, 12.0), "purple", 0.9],
-	]
-	for s in slimes:
-		_spawn_pixel_slime(s[0], s[1], s[2])
+	# 4. Prado das Flores / Planicie: Friendly Sheep + 2 calm Slimes (not flooded!)
+	_spawn_meadow_sheep(Vector2(-28.0, 44.0), 0.7)
+	_spawn_meadow_sheep(Vector2(-24.0, 48.0), -0.4)
+	_spawn_pixel_slime(Vector2(-4.0, 46.0), "cyan", -0.3)
+	_spawn_pixel_slime(Vector2(18.0, 36.0), "emerald", -0.8)
+
+	# 5. Picos Alpinos: Moss Golem guardian
+	_spawn_moss_golem(Vector2(-64.0, -112.0))
+
+	# 6. Ambient Alpine Birds soaring gently across lake & valley
+	_spawn_alpine_bird(Vector2(-10.0, 12.0), 18.0, 22.0, 0.0)
+	_spawn_alpine_bird(Vector2(26.0, -28.0), 21.0, 26.0, 2.1)
 
 func on_hero_dash(world_pos: Vector3) -> void:
 	for e in enemies:
@@ -114,6 +122,10 @@ func _add_batched_parts(parent: Node3D, mesh: Mesh, mat: Material, xforms: Array
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mmi)
 
+func _add_pixel_sparkles_ret(parent: Node3D, col: Color, pos: Vector3, radius := 2.6, count := 14) -> CPUParticles3D:
+	_add_pixel_sparkles(parent, col, pos, radius, count)
+	return parent.get_child(parent.get_child_count() - 1) as CPUParticles3D
+
 func _add_pixel_sparkles(parent: Node3D, col: Color, pos: Vector3, radius := 2.6, count := 14) -> void:
 	var p := CPUParticles3D.new()
 	p.amount = count
@@ -142,7 +154,7 @@ func _add_pixel_sparkles(parent: Node3D, col: Color, pos: Vector3, radius := 2.6
 # =========================================================================
 # 1. ORGANIC SCULPTED SWAMP GATOR (Print 11 Homage — ZERO Box Bricks!)
 # =========================================================================
-func _spawn_swamp_gator(xz: Vector2, yaw: float) -> void:
+func _spawn_swamp_gator(xz: Vector2, yaw: float, is_dyn := false) -> void:
 	var root := Node3D.new()
 	root.name = "PixelSwampGator"
 	var y := maxf(WorldMath.get_height(xz.x, xz.y), WorldMath.WATER_Y - 0.15)
@@ -269,7 +281,7 @@ func _spawn_swamp_gator(xz: Vector2, yaw: float) -> void:
 	var t2_ry: Array[float] = [0.26, 0.18, 0.06]
 	_add_part(tail2, MeshSculptor.loft_tube(t2_sp, t2_rx, t2_ry, 8, 0.45, 0.2), body_mat)
 
-	_add_pixel_sparkles(root, Color(0.84, 1.0, 0.45), Vector3(0.0, 1.2, 0.8), 2.8, 12)
+	var _gsp := _add_pixel_sparkles_ret(root, Color(0.84, 1.0, 0.45), Vector3(0.0, 1.2, 0.8), 2.8, 12)
 
 	enemies.append({
 		"type": "gator",
@@ -593,6 +605,8 @@ func _process(delta: float) -> void:
 	_time += delta
 	for e in enemies:
 		var root: Node3D = e["root"]
+		if e.has("sparkles"):
+			(e["sparkles"] as CPUParticles3D).emitting = root.visible
 		if not root.visible:
 			continue
 		if e["flash"] > 0.0:
@@ -637,6 +651,50 @@ func _process(delta: float) -> void:
 			body.rotation_degrees.z = sin(t * 1.6) * 6.0
 			body.rotation_degrees.y = sin(t * 0.8) * 12.0
 
+		elif etype == "golem":
+			var body: Node3D = e["body"]
+			body.position.y = sin(t * 1.4) * 0.08
+			(e["fl"] as Node3D).position.y = 1.25 + sin(t * 2.2) * 0.16
+			(e["fr"] as Node3D).position.y = 1.25 + cos(t * 2.2) * 0.16
+
+		elif etype == "mushroom":
+			var body: Node3D = e["body"]
+			var bhop := absf(sin(t * 3.1))
+			body.position.y = bhop * 0.42
+			var sq := 0.86 + bhop * 0.20
+			body.scale = Vector3(1.0 / sqrt(sq), sq, 1.0 / sqrt(sq))
+
+		elif etype == "wisp":
+			root.position.y = float(e["base_y"]) + sin(t * 2.4) * 0.45
+			(e["ring"] as Node3D).rotation.y = t * 1.9
+
+		elif etype == "sheep":
+			var head: Node3D = e["head"]
+			head.rotation_degrees.x = 18.0 + sin(t * 1.1) * 16.0
+			head.rotation_degrees.y = sin(t * 0.7) * 14.0
+
+		elif etype == "fox":
+			var home: Vector3 = e["home"]
+			var tx := home.x + sin(t * 0.42) * 4.5
+			var tz := home.z + cos(t * 0.36) * 3.8
+			var dir := Vector3(tx - root.position.x, 0.0, tz - root.position.z)
+			if dir.length() > 0.15:
+				root.rotation.y = lerp_angle(root.rotation.y, atan2(dir.x, dir.z), delta * 3.5)
+			root.position.x = lerpf(root.position.x, tx, delta * 0.9)
+			root.position.z = lerpf(root.position.z, tz, delta * 0.9)
+			root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
+			(e["tail"] as Node3D).rotation_degrees.y = sin(t * 4.2) * 20.0
+
+		elif etype == "bird":
+			var c: Vector2 = e["center"]
+			var r: float = e["rad"]
+			var ang := t * 0.38
+			root.position = Vector3(c.x + cos(ang) * r, float(e["alt"]) + sin(t * 1.5) * 1.2, c.y + sin(ang) * r)
+			root.rotation.y = -ang + PI
+			var flap := sin(t * 6.8) * 36.0
+			(e["wl"] as Node3D).rotation_degrees.z = flap
+			(e["wr"] as Node3D).rotation_degrees.z = -flap
+
 		elif etype == "slime":
 			var hop := absf(sin(t * 2.6))
 			var body: Node3D = e["body"]
@@ -648,3 +706,259 @@ func _process(delta: float) -> void:
 				to_hero.y = 0.0
 				if to_hero.length() < 24.0 and to_hero.length() > 2.0:
 					root.rotation.y = lerp_angle(root.rotation.y, atan2(to_hero.x, to_hero.z), delta * 4.0)
+
+# =========================================================================
+# 5. NEW BIOME MONSTERS & WILDLIFE (100% Sculpted 3D Pixel-Art!)
+# =========================================================================
+func _sample_ground_y(xz: Vector2) -> float:
+	if world_ref != null:
+		return world_ref.sample_height_fast(xz.x, xz.y)
+	return WorldMath.get_height(xz.x, xz.y)
+
+func _spawn_moss_golem(xz: Vector2, is_dyn := false) -> Dictionary:
+	var root := Node3D.new()
+	root.name = "PixelMossGolem"
+	var y := _sample_ground_y(xz)
+	root.position = Vector3(xz.x, y, xz.y)
+	add_child(root)
+
+	var pal_stone: Array[Color] = [
+		Color(0.06, 0.08, 0.11), Color(0.18, 0.22, 0.27),
+		Color(0.36, 0.41, 0.46), Color(0.56, 0.62, 0.66), Color(0.78, 0.82, 0.84)
+	]
+	var pal_moss: Array[Color] = [
+		Color(0.05, 0.12, 0.07), Color(0.11, 0.28, 0.14),
+		Color(0.20, 0.46, 0.20), Color(0.38, 0.66, 0.28), Color(0.66, 0.86, 0.42)
+	]
+	var s_mat := _make_pixel_mat(pal_stone)
+	var m_mat := _make_pixel_mat(pal_moss)
+	var eye_mat := _make_pixel_mat(pal_stone, null, true, Color(1.0, 0.72, 0.18))
+
+	var body := Node3D.new()
+	root.add_child(body)
+	var torso := SphereMesh.new(); torso.radius = 1.15; torso.height = 2.0; torso.radial_segments = 10; torso.rings = 6
+	var head := SphereMesh.new(); head.radius = 0.56; head.height = 0.92; head.radial_segments = 8; head.rings = 5
+	var fist := SphereMesh.new(); fist.radius = 0.48; fist.height = 0.96; fist.radial_segments = 8; fist.rings = 5
+	var eye := SphereMesh.new(); eye.radius = 0.12; eye.height = 0.18; eye.radial_segments = 6; eye.rings = 4
+	_add_part(body, torso, s_mat, Vector3(0.0, 1.45, 0.0))
+	_add_part(body, torso, m_mat, Vector3(0.0, 1.88, 0.0), Vector3.ZERO, Vector3(0.92, 0.44, 0.90))
+	_add_part(body, head, s_mat, Vector3(0.0, 2.55, 0.15))
+	for sx in [-0.20, 0.20]:
+		_add_part(body, eye, eye_mat, Vector3(sx, 2.58, 0.62))
+	var f_l := _add_part(body, fist, s_mat, Vector3(-1.55, 1.25, 0.35))
+	var f_r := _add_part(body, fist, s_mat, Vector3(1.55, 1.25, 0.35))
+	var rec := {"type": "golem", "root": root, "body": body, "fl": f_l, "fr": f_r, "mats": [s_mat, m_mat], "flash": 0.0, "knock_vel": Vector3.ZERO, "phase": xz.x * 0.13, "dynamic": is_dyn}
+	enemies.append(rec)
+	return rec
+
+func _spawn_mushroom_imp(xz: Vector2, is_dyn := false) -> Dictionary:
+	var root := Node3D.new()
+	root.name = "PixelMushroomImp"
+	var y := _sample_ground_y(xz)
+	root.position = Vector3(xz.x, y, xz.y)
+	add_child(root)
+
+	var pal_cap: Array[Color] = [
+		Color(0.18, 0.04, 0.06), Color(0.46, 0.10, 0.10),
+		Color(0.74, 0.18, 0.16), Color(0.92, 0.38, 0.30), Color(0.98, 0.80, 0.72)
+	]
+	var pal_stem: Array[Color] = [
+		Color(0.18, 0.14, 0.11), Color(0.48, 0.40, 0.32),
+		Color(0.72, 0.64, 0.54), Color(0.88, 0.82, 0.72), Color(0.98, 0.94, 0.86)
+	]
+	var cap_mat := _make_pixel_mat(pal_cap)
+	var stem_mat := _make_pixel_mat(pal_stem)
+	var eye_mat := _make_pixel_mat(pal_cap, null, true, Color(1.0, 0.92, 0.42))
+
+	var body := Node3D.new()
+	root.add_child(body)
+	var stem := CylinderMesh.new(); stem.top_radius = 0.28; stem.bottom_radius = 0.38; stem.height = 0.68; stem.radial_segments = 10
+	var cap := SphereMesh.new(); cap.radius = 0.68; cap.height = 0.82; cap.radial_segments = 12; cap.rings = 6
+	var spot := SphereMesh.new(); spot.radius = 0.14; spot.height = 0.16; spot.radial_segments = 6; spot.rings = 4
+	var eye := SphereMesh.new(); eye.radius = 0.08; eye.height = 0.12; eye.radial_segments = 6; eye.rings = 4
+	_add_part(body, stem, stem_mat, Vector3(0.0, 0.34, 0.0))
+	_add_part(body, cap, cap_mat, Vector3(0.0, 0.82, 0.0))
+	for sp in [Vector3(0.32, 1.04, 0.25), Vector3(-0.34, 1.00, 0.22), Vector3(0.0, 1.15, -0.26)]:
+		_add_part(body, spot, stem_mat, sp)
+	for sx in [-0.14, 0.14]:
+		_add_part(body, eye, eye_mat, Vector3(sx, 0.46, 0.31))
+	var rec := {"type": "mushroom", "root": root, "body": body, "mats": [cap_mat, stem_mat], "flash": 0.0, "knock_vel": Vector3.ZERO, "phase": xz.x * 0.3 + xz.y * 0.2, "dynamic": is_dyn}
+	enemies.append(rec)
+	return rec
+
+func _spawn_ember_wisp(xz: Vector2, is_dyn := false) -> Dictionary:
+	var root := Node3D.new()
+	root.name = "PixelEmberWisp"
+	var y := _sample_ground_y(xz) + 1.8
+	root.position = Vector3(xz.x, y, xz.y)
+	add_child(root)
+
+	var pal_wisp: Array[Color] = [
+		Color(0.04, 0.14, 0.22), Color(0.10, 0.38, 0.56),
+		Color(0.22, 0.68, 0.86), Color(0.56, 0.90, 0.98), Color(0.92, 0.98, 1.0)
+	]
+	var core_mat := _make_pixel_mat(pal_wisp, null, true, Color(0.42, 0.88, 1.0))
+	var ring_mat := _make_pixel_mat(pal_wisp, null, true, Color(1.0, 0.74, 0.26))
+	var core := SphereMesh.new(); core.radius = 0.42; core.height = 0.92; core.radial_segments = 10; core.rings = 6
+	var shard := SphereMesh.new(); shard.radius = 0.13; shard.height = 0.26; shard.radial_segments = 6; shard.rings = 4
+	_add_part(root, core, core_mat)
+	var ring := Node3D.new()
+	root.add_child(ring)
+	for i in range(4):
+		var a := float(i) * PI * 0.5
+		_add_part(ring, shard, ring_mat, Vector3(cos(a) * 0.95, 0.0, sin(a) * 0.95))
+	var rec := {"type": "wisp", "root": root, "ring": ring, "base_y": y, "mats": [core_mat], "flash": 0.0, "knock_vel": Vector3.ZERO, "phase": xz.x * 0.4, "dynamic": is_dyn}
+	enemies.append(rec)
+	return rec
+
+func _spawn_meadow_sheep(xz: Vector2, yaw := 0.0, is_dyn := false) -> Dictionary:
+	var root := Node3D.new()
+	root.name = "PixelMeadowSheep"
+	var y := _sample_ground_y(xz)
+	root.position = Vector3(xz.x, y, xz.y)
+	root.rotation.y = yaw
+	add_child(root)
+
+	var pal_wool: Array[Color] = [
+		Color(0.24, 0.24, 0.28), Color(0.56, 0.56, 0.58),
+		Color(0.78, 0.77, 0.74), Color(0.90, 0.89, 0.85), Color(0.98, 0.97, 0.94)
+	]
+	var pal_face: Array[Color] = [
+		Color(0.05, 0.05, 0.07), Color(0.14, 0.13, 0.15),
+		Color(0.26, 0.24, 0.26), Color(0.40, 0.37, 0.38), Color(0.56, 0.52, 0.52)
+	]
+	var w_mat := _make_pixel_mat(pal_wool)
+	var f_mat := _make_pixel_mat(pal_face)
+	var body := Node3D.new()
+	root.add_child(body)
+	var fluff := SphereMesh.new(); fluff.radius = 0.56; fluff.height = 0.96; fluff.radial_segments = 10; fluff.rings = 6
+	var head := SphereMesh.new(); head.radius = 0.26; head.height = 0.48; head.radial_segments = 8; head.rings = 5
+	var leg := CylinderMesh.new(); leg.top_radius = 0.07; leg.bottom_radius = 0.06; leg.height = 0.42; leg.radial_segments = 6
+	_add_part(body, fluff, w_mat, Vector3(0.0, 0.68, 0.0), Vector3.ZERO, Vector3(0.96, 0.92, 1.24))
+	_add_part(body, fluff, w_mat, Vector3(0.0, 0.92, 0.46), Vector3.ZERO, Vector3(0.55, 0.50, 0.55))
+	var head_p := Node3D.new(); head_p.position = Vector3(0.0, 0.78, 0.68); body.add_child(head_p)
+	_add_part(head_p, head, f_mat, Vector3(0.0, 0.0, 0.18))
+	for sx in [-0.26, 0.26]:
+		for sz in [-0.30, 0.30]:
+			_add_part(body, leg, f_mat, Vector3(sx, 0.21, sz))
+	var rec := {"type": "sheep", "root": root, "body": body, "head": head_p, "home": root.position, "mats": [w_mat], "flash": 0.0, "knock_vel": Vector3.ZERO, "phase": xz.x * 0.4 + xz.y * 0.2, "dynamic": is_dyn}
+	enemies.append(rec)
+	return rec
+
+func _spawn_forest_fox(xz: Vector2, is_dyn := false) -> Dictionary:
+	var root := Node3D.new()
+	root.name = "PixelForestFox"
+	var y := _sample_ground_y(xz)
+	root.position = Vector3(xz.x, y, xz.y)
+	add_child(root)
+
+	var pal_fur: Array[Color] = [
+		Color(0.20, 0.07, 0.04), Color(0.48, 0.18, 0.06),
+		Color(0.76, 0.34, 0.10), Color(0.92, 0.54, 0.20), Color(0.98, 0.78, 0.52)
+	]
+	var pal_tip: Array[Color] = [
+		Color(0.26, 0.22, 0.20), Color(0.60, 0.56, 0.52),
+		Color(0.84, 0.80, 0.76), Color(0.94, 0.92, 0.88), Color(0.99, 0.98, 0.95)
+	]
+	var fur_mat := _make_pixel_mat(pal_fur)
+	var tip_mat := _make_pixel_mat(pal_tip)
+	var body := Node3D.new(); root.add_child(body)
+	var torso_sp: Array[Vector3] = [Vector3(0, 0.42, -0.58), Vector3(0, 0.46, 0.0), Vector3(0, 0.44, 0.52)]
+	_add_part(body, MeshSculptor.loft_tube(torso_sp, [0.22, 0.28, 0.20], [0.20, 0.26, 0.22], 8), fur_mat)
+	var head := SphereMesh.new(); head.radius = 0.23; head.height = 0.38; head.radial_segments = 8; head.rings = 5
+	var ear := CylinderMesh.new(); ear.top_radius = 0.01; ear.bottom_radius = 0.09; ear.height = 0.22; ear.radial_segments = 5
+	var leg := CylinderMesh.new(); leg.top_radius = 0.05; leg.bottom_radius = 0.045; leg.height = 0.40; leg.radial_segments = 6
+	_add_part(body, head, fur_mat, Vector3(0.0, 0.62, 0.62))
+	_add_part(body, head, tip_mat, Vector3(0.0, 0.54, 0.82), Vector3.ZERO, Vector3(0.42, 0.32, 0.52))
+	for sx in [-0.14, 0.14]:
+		_add_part(body, ear, fur_mat, Vector3(sx, 0.82, 0.56))
+	for sx in [-0.14, 0.14]:
+		for sz in [-0.42, 0.38]:
+			_add_part(body, leg, fur_mat, Vector3(sx, 0.20, sz))
+	var tail := Node3D.new(); tail.position = Vector3(0.0, 0.44, -0.58); body.add_child(tail)
+	var tsp: Array[Vector3] = [Vector3(0, 0, 0), Vector3(0, 0.12, -0.45), Vector3(0, 0.16, -0.92)]
+	_add_part(tail, MeshSculptor.loft_tube(tsp, [0.12, 0.22, 0.10], [0.12, 0.20, 0.10], 8), fur_mat)
+	var t_tip := SphereMesh.new(); t_tip.radius = 0.14; t_tip.height = 0.28; t_tip.radial_segments = 6; t_tip.rings = 4
+	_add_part(tail, t_tip, tip_mat, Vector3(0.0, 0.16, -0.92))
+	var rec := {"type": "fox", "root": root, "body": body, "tail": tail, "home": root.position, "mats": [fur_mat], "flash": 0.0, "knock_vel": Vector3.ZERO, "phase": xz.x * 0.25, "dynamic": is_dyn}
+	enemies.append(rec)
+	return rec
+
+func _spawn_alpine_bird(center_xz: Vector2, altitude: float, orbit_r: float, phase: float) -> void:
+	var root := Node3D.new()
+	root.name = "PixelAlpineBird"
+	root.position = Vector3(center_xz.x + cos(phase) * orbit_r, altitude, center_xz.y + sin(phase) * orbit_r)
+	add_child(root)
+
+	var pal_bird: Array[Color] = [
+		Color(0.08, 0.10, 0.18), Color(0.22, 0.30, 0.48),
+		Color(0.46, 0.56, 0.72), Color(0.76, 0.82, 0.90), Color(0.96, 0.96, 0.98)
+	]
+	var b_mat := _make_pixel_mat(pal_bird)
+	var body := SphereMesh.new(); body.radius = 0.22; body.height = 0.44; body.radial_segments = 6; body.rings = 4
+	_add_part(root, body, b_mat, Vector3.ZERO, Vector3.ZERO, Vector3(0.75, 0.65, 1.5))
+	var wing_m := BoxMesh.new(); wing_m.size = Vector3(0.95, 0.08, 0.38)
+	var wl := Node3D.new(); wl.position = Vector3(-0.14, 0.02, 0.0); root.add_child(wl)
+	var wr := Node3D.new(); wr.position = Vector3(0.14, 0.02, 0.0); root.add_child(wr)
+	_add_part(wl, wing_m, b_mat, Vector3(-0.46, 0.0, 0.0))
+	_add_part(wr, wing_m, b_mat, Vector3(0.46, 0.0, 0.0))
+	enemies.append({"type": "bird", "root": root, "wl": wl, "wr": wr, "center": center_xz, "alt": altitude, "rad": orbit_r, "mats": [b_mat], "flash": 0.0, "knock_vel": Vector3.ZERO, "phase": phase, "dynamic": false})
+
+func update_biome_spawns(player_pos: Vector3) -> void:
+	# Despawn far dynamic creatures cleanly (prevents unbounded growth during infinite exploration!)
+	var keep: Array[Dictionary] = []
+	var dyn_count := 0
+	for e in enemies:
+		var root: Node3D = e["root"]
+		if bool(e.get("dynamic", false)) and root.global_position.distance_to(player_pos) > 155.0:
+			root.queue_free()
+			continue
+		if bool(e.get("dynamic", false)):
+			dyn_count += 1
+		keep.append(e)
+	enemies = keep
+
+	if dyn_count >= MAX_DYNAMIC_CREATURES:
+		return
+
+	var pc := InfiniteWorld.world_to_chunk(player_pos)
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			if dx == 0 and dz == 0:
+				continue
+			var cc := Vector2i(pc.x + dx, pc.y + dz)
+			if _spawned_chunks.has(cc):
+				continue
+			_spawned_chunks[cc] = true
+			# Deterministic sparse spawn (~65% chance, max 1 creature per chunk -> NEVER floods!)
+			var h_val := absi(cc.x * 73856093 ^ cc.y * 19349663)
+			if (h_val % 100) > 65:
+				continue
+			var wx := (float(cc.x) + 0.25 + float(h_val % 50) / 100.0) * WorldMath.CHUNK_SIZE
+			var wz := (float(cc.y) + 0.25 + float((h_val / 50) % 50) / 100.0) * WorldMath.CHUNK_SIZE
+			if (Vector2(wx, wz) - WorldMath.PLAYER_SPAWN_XZ).length() < 42.0:
+				continue
+			var wy := _sample_ground_y(Vector2(wx, wz))
+			var bname := WorldMath.get_biome_name(Vector3(wx, wy, wz))
+			var pick := h_val % 3
+			if bname == "Margem do Lago" or bname == "Enseada do Jacare":
+				if wy > -1.2 and wy < 2.2:
+					_spawn_swamp_gator(Vector2(wx, wz), float(h_val % 6), true)
+			elif bname == "Picos Alpinos":
+				if wy > 28.0:
+					_spawn_moss_golem(Vector2(wx, wz), true)
+			elif bname == "Floresta dos Pinheiros":
+				if pick == 0:
+					_spawn_mushroom_imp(Vector2(wx, wz), true)
+				elif pick == 1:
+					_spawn_forest_fox(Vector2(wx, wz), true)
+				else:
+					_spawn_scarecrow(Vector2(wx, wz))
+			elif bname == "Ruinas Antigas":
+				_spawn_ember_wisp(Vector2(wx, wz), true)
+			else:
+				if pick == 0:
+					_spawn_meadow_sheep(Vector2(wx, wz), float(h_val % 6), true)
+				else:
+					var cols := ["cyan", "emerald", "ruby", "purple"]
+					_spawn_pixel_slime(Vector2(wx, wz), cols[h_val % 4], float(h_val % 6))

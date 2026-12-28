@@ -2,17 +2,15 @@ shader_type spatial;
 render_mode unshaded, fog_disabled, cull_disabled;
 
 // =========================================================================
-// TERARIUM v0.7 — LEAF-DAPPLED PAINTERLY GHIBLI FOLIAGE (ZERO PLASTIC!)
-// - Cheap procedural watercolor leaf-brush dappling breaks up smooth spheres!
-// - Strong warm sunlit top-right crown vs rich cool teal-blue shadow underside!
+// TERARIUM v0.8 — MATTE LEAF-DAPPLED GHIBLI FOLIAGE (NO GLOW!)
 // =========================================================================
 
-uniform vec3 shadow_tint : source_color = vec3(0.42, 0.64, 0.84);
-uniform vec3 sun_tint : source_color = vec3(1.14, 1.06, 0.78);
+uniform vec3 shadow_tint : source_color = vec3(0.46, 0.64, 0.80);
+uniform vec3 sun_tint : source_color = vec3(1.00, 0.98, 0.84);
 uniform vec3 fog_color : source_color = vec3(0.46, 0.74, 0.96);
 uniform float wind_strength = 0.14;
 uniform float wind_speed = 1.5;
-uniform float darken_bottom = 0.30;
+uniform float darken_bottom = 0.28;
 
 const vec3 SUN_DIR = vec3(0.54, 0.66, 0.52);
 
@@ -31,9 +29,8 @@ void vertex() {
 
 	vec3 wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	float ndl = dot(wn, normalize(SUN_DIR));
-	float band = smoothstep(-0.18, 0.42, ndl);
-	v_lit = band;
-	float ao = mix(1.0 - darken_bottom, 1.12, ht);
+	v_lit = smoothstep(-0.18, 0.44, ndl);
+	float ao = mix(1.0 - darken_bottom, 1.02, ht);
 	v_col = COLOR.rgb * ao;
 
 	float cam_d = length(wp - CAMERA_POSITION_WORLD);
@@ -41,14 +38,13 @@ void vertex() {
 }
 
 void fragment() {
-	// Soft organic painterly leaf-clump dappling (no striping!)
 	float d1 = sin(v_local.x * 1.9 + v_local.z * 1.5) * cos(v_local.y * 1.8 - v_local.x * 1.4);
 	float d2 = sin(v_local.y * 3.1 + v_local.z * 2.9 + v_local.x * 2.2) * 0.5 + 0.5;
-	float dapple = clamp(0.88 + d1 * 0.14 + (d2 - 0.5) * 0.12, 0.76, 1.14);
+	float dapple = clamp(0.90 + d1 * 0.10 + (d2 - 0.5) * 0.10, 0.80, 1.06);
 
-	float lit_val = clamp(v_lit + d1 * 0.18, 0.0, 1.0);
-	float shade_step = mix(0.46, 1.10, smoothstep(0.22, 0.76, lit_val));
+	float lit_val = clamp(v_lit + d1 * 0.14, 0.0, 1.0);
+	float shade_step = mix(0.50, 0.98, smoothstep(0.22, 0.76, lit_val));
 	vec3 tint = mix(shadow_tint, sun_tint, smoothstep(0.24, 0.78, lit_val));
-	vec3 col = clamp(v_col * dapple * shade_step * tint, vec3(0.0), vec3(1.0));
+	vec3 col = clamp(v_col * dapple * shade_step * tint, vec3(0.0), vec3(0.92));
 	ALBEDO = mix(col, fog_color, v_fog);
 }
