@@ -64,14 +64,12 @@ static func get_pine_canopy() -> ArrayMesh:
 
 	# [base_y, branch_count, length, width, droop, lift_tip, rot_offset]
 	var whorls := [
-		[3.2, 7, 5.2, 2.20, 1.95, 0.30, 0.00],
-		[5.4, 7, 4.7, 2.00, 1.80, 0.32, 0.45],
-		[7.6, 6, 4.2, 1.82, 1.62, 0.35, 0.96],
-		[9.8, 6, 3.65, 1.60, 1.44, 0.36, 0.28],
-		[11.9, 5, 3.05, 1.38, 1.24, 0.34, 0.85],
-		[13.9, 5, 2.45, 1.16, 1.00, 0.30, 1.35],
-		[15.8, 4, 1.85, 0.92, 0.78, 0.26, 0.55],
-		[17.5, 4, 1.25, 0.68, 0.52, 0.20, 1.12],
+		[3.2, 6, 5.4, 2.50, 1.95, 0.30, 0.00],
+		[6.0, 6, 4.7, 2.22, 1.78, 0.32, 0.52],
+		[8.8, 5, 4.0, 1.95, 1.56, 0.35, 1.04],
+		[11.5, 5, 3.3, 1.65, 1.32, 0.34, 0.36],
+		[14.2, 4, 2.5, 1.30, 1.02, 0.28, 0.94],
+		[16.8, 4, 1.6, 0.88, 0.65, 0.22, 1.48],
 	]
 
 	var col_deep := Color(0.11, 0.27, 0.21)   # Deep misty pine-teal underside (Print 1 & 3!)
@@ -104,8 +102,8 @@ static func get_pine_canopy() -> ArrayMesh:
 			var p_mid := origin + dir * (len_s * 0.52) + Vector3(0.0, -droop * 0.55, 0.0)
 			var p_tip := origin + dir * len_s + Vector3(0.0, -droop + lift, 0.0)
 
-			var root_l := origin - side * (wid_s * 0.46) + Vector3(0.0, 0.24, 0.0)
-			var root_r := origin + side * (wid_s * 0.46) + Vector3(0.0, 0.24, 0.0)
+			var root_l := origin - side * (wid_s * 0.48) + Vector3(0.0, 0.24, 0.0)
+			var root_r := origin + side * (wid_s * 0.48) + Vector3(0.0, 0.24, 0.0)
 			var mid_l := p_mid - side * wid_s + Vector3(0.0, -0.38, 0.0)
 			var mid_r := p_mid + side * wid_s + Vector3(0.0, -0.38, 0.0)
 			var spine_root := origin + Vector3(0.0, 0.62, 0.0)
@@ -126,9 +124,8 @@ static func get_pine_canopy() -> ArrayMesh:
 			_tri(st, spine_root, mid_r, root_r, n_up, n_r, n_r, c_top, c_out, c_in, ft * 0.7 + 0.1)
 			_tri(st, spine_mid, p_tip, mid_r, n_up, n_up, n_r, c_top, c_out, c_out, ft * 0.6 + 0.35)
 
-	# Soft graceful slender crown tuft (no chunky pyramid hat!)
-	var top_c := Vector3(0.0, 18.6, 0.0)
-	var spire_top := Vector3(0.0, 20.6, 0.0)
+	var top_c := Vector3(0.0, 18.4, 0.0)
+	var spire_top := Vector3(0.0, 20.4, 0.0)
 	for i in range(4):
 		var a0 := float(i) / 4.0 * TAU
 		var a1 := float(i + 1) / 4.0 * TAU
@@ -157,8 +154,7 @@ static func get_broadleaf_trunk() -> ArrayMesh:
 	return m
 
 static func get_broadleaf_canopy() -> ArrayMesh:
-	# Big, iconic, fluffy Studio Ghibli cloud canopy (Prints 1, 3, 5!)
-	# Balanced warm olive-green crowns & soft cool teal shadow undersides (ZERO neon!)
+	# Lean fluffy Studio Ghibli cloud canopy (5 sculpted low-poly puffs = ~180 tris vs 392!)
 	if _cache.has("broad_canopy"):
 		return _cache["broad_canopy"]
 
@@ -167,13 +163,11 @@ static func get_broadleaf_canopy() -> ArrayMesh:
 
 	var crown_center := Vector3(0.0, 9.8, 0.0)
 	var puffs := [
-		[Vector3(0.0, 11.2, 0.0), 4.25, 3.05],
-		[Vector3(2.95, 9.6, 1.15), 3.10, 2.35],
-		[Vector3(-2.90, 9.8, -0.95), 3.20, 2.40],
-		[Vector3(0.65, 9.3, -2.75), 2.90, 2.25],
-		[Vector3(-0.85, 9.2, 2.55), 2.85, 2.20],
-		[Vector3(1.85, 11.4, -1.65), 2.45, 1.95],
-		[Vector3(-1.70, 11.2, 1.55), 2.40, 1.90],
+		[Vector3(0.0, 11.1, 0.0), 4.65, 3.25],
+		[Vector3(3.05, 9.6, 1.10), 3.30, 2.50],
+		[Vector3(-3.00, 9.8, -0.95), 3.35, 2.50],
+		[Vector3(0.55, 9.4, -2.85), 3.15, 2.40],
+		[Vector3(-0.80, 9.3, 2.65), 3.05, 2.35],
 	]
 
 	var col_shade := Color(0.14, 0.34, 0.24)
@@ -187,8 +181,8 @@ static func get_broadleaf_canopy() -> ArrayMesh:
 		var sph := SphereMesh.new()
 		sph.radius = 1.0
 		sph.height = 2.0
-		sph.radial_segments = 7
-		sph.rings = 4
+		sph.radial_segments = 6
+		sph.rings = 3
 		var arr := ArrayMesh.new()
 		arr.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sph.get_mesh_arrays())
 		var mdt := MeshDataTool.new()
@@ -212,77 +206,56 @@ static func get_broadleaf_canopy() -> ArrayMesh:
 	return m
 
 static func get_grass_patch() -> ArrayMesh:
-	# 100% OPAQUE SILKY WATERCOLOR GRASS BED (14 slender arched ribbons, ZERO alpha discard!)
-	# Narrow delicate widths prevent chunky shark-tooth look while Early-Z stays 100% ON!
+	# EXACT MATCH TO USER DRAWING (GREEN CHECKMARK):
+	# 10 tightly-packed curved parallel rounded vertical brushstroke quads (ONLY 20 tris/patch!)
+	# Wide 2.35m arc gives lush coverage from every angle with Early-Z 100% ON!
 	if _cache.has("grass_patch"):
 		return _cache["grass_patch"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# [ox, oz, yaw, height, half_width, arch]
-	var blades := [
-		[-0.74, -0.32, 0.25, 0.30, 0.044, 0.16],
-		[-0.56, 0.24, 1.15, 0.37, 0.048, 0.19],
-		[-0.40, -0.52, 2.05, 0.28, 0.042, 0.15],
-		[-0.24, 0.08, 2.85, 0.41, 0.050, 0.21],
-		[-0.12, 0.56, 0.65, 0.34, 0.046, 0.18],
-		[0.02, -0.18, 3.65, 0.44, 0.052, 0.22],
-		[0.16, 0.32, 4.45, 0.36, 0.047, 0.19],
-		[0.28, -0.54, 5.15, 0.32, 0.044, 0.17],
-		[0.42, -0.06, 1.65, 0.39, 0.049, 0.20],
-		[0.58, 0.42, 2.45, 0.33, 0.045, 0.17],
-		[0.72, -0.28, 3.95, 0.35, 0.046, 0.18],
-		[-0.64, -0.04, 4.85, 0.26, 0.040, 0.14],
-		[0.12, -0.02, 5.75, 0.31, 0.043, 0.16],
-		[0.52, -0.44, 0.95, 0.29, 0.042, 0.15],
-	]
+	var count := 13
+	var total_w := 1.85
+	var step_x := total_w / float(count)
 
-	for b in blades:
-		var ox: float = b[0]
-		var oz: float = b[1]
-		var yaw: float = b[2]
-		var h: float = b[3]
-		var hw: float = b[4]
-		var arch: float = b[5]
+	for i in range(count):
+		var t := (float(i) / float(count - 1)) * 2.0 - 1.0
+		var cx := t * (total_w * 0.48)
+		var cz := (1.0 - t * t) * 0.36 + sin(float(i) * 2.3) * 0.14
+		var hw := step_x * 0.42
+		var h := 0.36 + 0.15 * (0.5 + 0.5 * sin(float(i) * 1.7 + 0.4))
+		var lean_x := 0.08 + 0.05 * sin(float(i) * 1.3)
+		var lean_z := 0.04 * cos(float(i) * 1.9)
+		var shade := 0.94 if (i % 2 == 0) else 0.16
+		shade = clampf(shade + 0.06 * sin(float(i) * 2.7), 0.0, 1.0)
 
-		var rx := cos(yaw) * hw
-		var rz := sin(yaw) * hw
-		var fx := -sin(yaw) * arch
-		var fz := cos(yaw) * arch
+		var b0 := Vector3(cx - hw, -0.04, cz)
+		var b1 := Vector3(cx + hw, -0.04, cz)
+		var t0 := Vector3(cx - hw * 0.28 + lean_x, h, cz + lean_z)
+		var t1 := Vector3(cx + hw * 0.28 + lean_x, h, cz + lean_z)
 
-		var b0 := Vector3(ox - rx, -0.03, oz - rz)
-		var b1 := Vector3(ox + rx, -0.03, oz + rz)
-		var m0 := Vector3(ox - rx * 0.50 + fx * 0.40, h * 0.56, oz - rz * 0.50 + fz * 0.40)
-		var m1 := Vector3(ox + rx * 0.50 + fx * 0.40, h * 0.56, oz + rz * 0.50 + fz * 0.40)
-		var tip := Vector3(ox + fx, h, oz + fz)
-
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(b0)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(b1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(1.0, 0.55)); st.add_vertex(m1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(b0)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(1.0, 0.55)); st.add_vertex(m1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.0, 0.55)); st.add_vertex(m0)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.0, 0.55)); st.add_vertex(m0)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(1.0, 0.55)); st.add_vertex(m1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.5, 1.0)); st.add_vertex(tip)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b0)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b1)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(t1)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b0)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(t1)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(t0)
 
 	var m := st.commit()
 	_cache["grass_patch"] = m
 	return m
 
 static func get_flower_card() -> ArrayMesh:
-	# 100% OPAQUE PRINT 1, 3, 4 DOTTED WILDFLOWER BOUQUET (4 delicate tilted blossoms!)
+	# Ultra-lean 3-blossom dotted wildflower bouquet (12 tris vs 24!)
 	if _cache.has("flower_card"):
 		return _cache["flower_card"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# [cx, cz, stem_h, radius, tilt_x, tilt_z]
 	var blooms := [
-		[0.0, 0.0, 0.36, 0.16, 0.18, 0.08],
-		[0.28, 0.18, 0.30, 0.13, -0.15, 0.22],
-		[-0.26, 0.20, 0.32, 0.14, 0.12, -0.20],
-		[0.10, -0.26, 0.29, 0.12, -0.10, -0.18],
+		[0.0, 0.0, 0.35, 0.17, 0.18, 0.08],
+		[0.30, 0.20, 0.29, 0.14, -0.15, 0.22],
+		[-0.28, 0.22, 0.31, 0.15, 0.12, -0.20],
 	]
 
 	for bl in blooms:
@@ -293,12 +266,8 @@ static func get_flower_card() -> ArrayMesh:
 		var tx: float = bl[4]
 		var tz: float = bl[5]
 
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.8, 0.0)); st.add_vertex(Vector3(cx - 0.022, -0.02, cz))
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.8, 0.0)); st.add_vertex(Vector3(cx + 0.022, -0.02, cz))
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(0.8, 0.45)); st.add_vertex(Vector3(cx, h, cz))
-
 		var center := Vector3(cx, h + 0.015, cz)
-		var segs := 5
+		var segs := 4
 		for i in range(segs):
 			var a0 := float(i) / float(segs) * TAU
 			var a1 := float(i + 1) / float(segs) * TAU

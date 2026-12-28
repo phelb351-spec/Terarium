@@ -175,16 +175,14 @@ func _reconcile_chunks(center: Vector2i) -> void:
 						_build_queue.append({"coord": cc, "lod": want_lod, "col": want_col})
 
 func _setup_lighting_and_sky() -> void:
-	# Bright, crisp Print 1-5 Studio Ghibli daylight!
+	# ZERO DirectionalLight3D shadow map pass & ZERO global engine fog!
+	# All stylized Ghibli shaders are unshaded w/ hardcoded SUN_DIR + inline vertex haze
+	# => MASSIVE mobile Android GPU/driver speedup!
 	var sun := DirectionalLight3D.new()
 	sun.name = "SunLight"
 	sun.light_color = Color(1.0, 0.97, 0.90)
-	sun.light_energy = 1.00
-	sun.shadow_enabled = true
-	sun.shadow_bias = 0.08
-	sun.shadow_normal_bias = 1.4
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 44.0
+	sun.light_energy = 1.0
+	sun.shadow_enabled = false
 	sun.rotation_degrees = Vector3(-44.0, -46.0, 0.0)
 	add_child(sun)
 
@@ -196,24 +194,10 @@ func _setup_lighting_and_sky() -> void:
 	sky.sky_material = sky_mat
 	env.sky = sky
 
-	# Bright airy blue sky bounce so meadows & trees feel sunny & open (NO dark murky mud!)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.56, 0.78, 0.98)
-	env.ambient_light_energy = 0.18
-
-	# Push horizon haze further back so mountains stay crisp sculpted slate-blue (Prints 1, 2, 4, 5!)
-	env.fog_enabled = true
-	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color(0.52, 0.77, 0.97)
-	env.fog_light_energy = 0.88
-	env.fog_density = 0.56
-	env.fog_depth_begin = 185.0
-	env.fog_depth_end = 460.0
-	env.fog_sky_affect = 0.0
-
-	# Linear tonemap = faster on mobile GLES3 + truer, brighter Ghibli greens & skies (NO Filmic mud!)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+	env.fog_enabled = false
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-	env.tonemap_exposure = 0.98
+	env.tonemap_exposure = 1.0
 
 	var we := WorldEnvironment.new()
 	we.name = "WorldEnvironment"
@@ -306,9 +290,9 @@ func _setup_shared_materials() -> void:
 
 	_trunk_mat = StandardMaterial3D.new()
 	_trunk_mat.albedo_texture = bark_tex
-	_trunk_mat.roughness = 0.96
-	_trunk_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT
-	_trunk_mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	_trunk_mat.albedo_color = Color(0.84, 0.78, 0.72)
+	_trunk_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_trunk_mat.disable_fog = true
 
 	_reed_mat = ShaderMaterial.new()
 	_reed_mat.shader = load("res://shaders/stylized_foliage.gdshader")

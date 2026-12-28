@@ -9,13 +9,15 @@ extends Node3D
 # =========================================================================
 
 var hero_ref: Node3D
+var world_ref: InfiniteWorld
 var enemies: Array[Dictionary] = []
 
 var _pixel_shader: Shader
 var _time := 0.0
 
-func build_all(hero: Node3D) -> void:
+func build_all(hero: Node3D, w_ref: InfiniteWorld = null) -> void:
 	hero_ref = hero
+	world_ref = w_ref
 	_pixel_shader = load("res://shaders/enemy_pixel3d.gdshader")
 
 	# 1. Organic Sculpted Swamp Gators (Print 11!) prowling shallow lake coves & reeds
@@ -591,6 +593,8 @@ func _process(delta: float) -> void:
 	_time += delta
 	for e in enemies:
 		var root: Node3D = e["root"]
+		if not root.visible:
+			continue
 		if e["flash"] > 0.0:
 			e["flash"] = maxf(0.0, e["flash"] - delta * 3.5)
 			for m in e["mats"]:
@@ -599,7 +603,8 @@ func _process(delta: float) -> void:
 		var kv: Vector3 = e["knock_vel"]
 		if kv.length() > 0.1:
 			root.position += kv * delta
-			root.position.y = maxf(WorldMath.get_height(root.position.x, root.position.z), WorldMath.WATER_Y)
+			var kh := world_ref.sample_height_fast(root.position.x, root.position.z) if world_ref != null else WorldMath.get_height(root.position.x, root.position.z)
+			root.position.y = maxf(kh, WorldMath.WATER_Y)
 			e["knock_vel"] = kv.lerp(Vector3.ZERO, delta * 5.0)
 
 		var t := _time + float(e["phase"])
@@ -610,7 +615,8 @@ func _process(delta: float) -> void:
 			var sway := sin(t * 0.5) * 3.0
 			root.position.x = lerpf(root.position.x, home.x + cos(float(e["yaw"])) * sway, delta * 1.2)
 			root.position.z = lerpf(root.position.z, home.z - sin(float(e["yaw"])) * sway, delta * 1.2)
-			root.position.y = maxf(WorldMath.get_height(root.position.x, root.position.z), WorldMath.WATER_Y - 0.15) + 0.32 + sin(t * 2.0) * 0.05
+			var gh := world_ref.sample_height_fast(root.position.x, root.position.z) if world_ref != null else WorldMath.get_height(root.position.x, root.position.z)
+			root.position.y = maxf(gh, WorldMath.WATER_Y - 0.15) + 0.32 + sin(t * 2.0) * 0.05
 			(e["head"] as Node3D).rotation_degrees.y = sin(t * 1.2) * 14.0
 			(e["jaw"] as Node3D).rotation_degrees.x = 6.0 + maxf(0.0, sin(t * 2.2)) * 22.0
 			(e["tail1"] as Node3D).rotation_degrees.y = sin(t * 2.8) * 16.0

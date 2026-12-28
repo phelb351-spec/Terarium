@@ -105,7 +105,7 @@ func _build_game_world() -> void:
 	enemies = PixelEnemies.new()
 	enemies.name = "PixelEnemies"
 	world_root.add_child(enemies)
-	enemies.build_all(hero)
+	enemies.build_all(hero, infinite_world)
 
 	hero.dashed.connect(enemies.on_hero_dash)
 
@@ -182,7 +182,7 @@ func _process(delta: float) -> void:
 
 	var vp_sz := get_viewport().get_visible_rect().size
 	if vp_sz.y > 0.0:
-		var target_h := 158
+		var target_h := 136
 		var target_w := maxi(160, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
 		if enemy_pixel_viewport.size != Vector2i(target_w, target_h):
 			enemy_pixel_viewport.size = Vector2i(target_w, target_h)

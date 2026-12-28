@@ -1,21 +1,25 @@
 shader_type spatial;
-render_mode diffuse_lambert, specular_disabled;
+render_mode unshaded, fog_disabled;
 
 // =========================================================================
-// TERARIUM v0.5 PASS 2 — PRINT 3 ("The hero. For now.") MATTE RIVER STONE
-// - Balanced warm matte limestone beige (zero white egg blowout!)
+// TERARIUM v0.6 — UNSHADED PRINT 3 MATTE RIVER STONE HERO
 // =========================================================================
 
-uniform vec3 stone_lit : source_color = vec3(0.68, 0.64, 0.58);
-uniform vec3 stone_mid : source_color = vec3(0.51, 0.48, 0.44);
-uniform vec3 stone_base : source_color = vec3(0.30, 0.28, 0.33);
+uniform vec3 stone_lit : source_color = vec3(0.74, 0.70, 0.64);
+uniform vec3 stone_mid : source_color = vec3(0.55, 0.51, 0.47);
+uniform vec3 stone_base : source_color = vec3(0.34, 0.32, 0.37);
+
+const vec3 SUN_DIR = vec3(0.50, 0.72, 0.48);
 
 varying vec3 v_local_pos;
 varying vec3 v_world_normal;
+varying float v_lit;
 
 void vertex() {
 	v_local_pos = VERTEX;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	float ndl = dot(v_world_normal, normalize(SUN_DIR));
+	v_lit = mix(0.62, 1.02, smoothstep(-0.20, 0.48, ndl));
 }
 
 void fragment() {
@@ -27,13 +31,6 @@ void fragment() {
 	float hemi = smoothstep(-0.75, 0.42, v_world_normal.y);
 	col = mix(stone_base, col, hemi);
 
-	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
-	ROUGHNESS = 1.0;
-}
-
-void light() {
-	float ndl = dot(NORMAL, LIGHT) * ATTENUATION;
-	float soft = mix(0.46, 0.84, smoothstep(-0.18, 0.48, ndl));
-	vec3 tint = mix(vec3(0.68, 0.72, 0.88), vec3(1.02, 0.99, 0.91), smoothstep(0.5, 0.9, soft));
-	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * soft * tint * 0.64;
+	vec3 tint = mix(vec3(0.78, 0.82, 0.92), vec3(1.03, 1.00, 0.92), clamp((v_lit - 0.62) / 0.40, 0.0, 1.0));
+	ALBEDO = clamp(col * v_lit * tint, vec3(0.0), vec3(1.0));
 }
