@@ -1,28 +1,25 @@
 shader_type spatial;
-render_mode unshaded;
+render_mode unshaded, fog_disabled;
 
-// 100% 3D Pixel-Art Technique (Mert Cobanov / Silicon Jungle / fofr):
-// Unshaded deterministic lighting so multi-light additive passes NEVER wash out the palette!
-// Every single pixel is mathematically guaranteed to belong to the exact 5-color curated palette:
-//   1) Hard chunky screen-space pixels (pixel_block) + crisp dark ink outline (next_pass)
-//   2) Strict 5-color curated pixel-art palette (pal_ink -> pal_dark -> pal_mid -> pal_lit -> pal_hi)
-//   3) 4x4 Ordered Bayer Dithering ("pontilhado") on ALL shadow, light & rim transitions!
+// 100% 3D Pixel-Art Technique rendered inside the dedicated 320x180 EnemyPixelViewport!
+// Because the viewport itself rasterizes at true chunky pixel-art resolution (320x180),
+// pixel_block = 1.0 produces razor-sharp 1:1 authentic pixel-art dithering,
+// strict 5-tone curated Silicon Jungle palettes, and real organic 3D rotation!
 
 uniform sampler2D pixel_tex : source_color, filter_nearest;
-uniform bool use_texture = true;
-uniform float tex_strength : hint_range(0.0, 1.0) = 0.42;
+uniform bool use_texture = false;
+uniform float tex_strength : hint_range(0.0, 1.0) = 0.28;
 
-uniform vec3 pal_ink : source_color = vec3(0.05, 0.08, 0.08);
-uniform vec3 pal_dark : source_color = vec3(0.11, 0.22, 0.16);
-uniform vec3 pal_mid : source_color = vec3(0.20, 0.44, 0.22);
-uniform vec3 pal_lit : source_color = vec3(0.42, 0.68, 0.30);
-uniform vec3 pal_hi : source_color = vec3(0.76, 0.88, 0.50);
+uniform vec3 pal_ink : source_color = vec3(0.04, 0.08, 0.07);
+uniform vec3 pal_dark : source_color = vec3(0.09, 0.22, 0.14);
+uniform vec3 pal_mid : source_color = vec3(0.18, 0.44, 0.21);
+uniform vec3 pal_lit : source_color = vec3(0.38, 0.66, 0.28);
+uniform vec3 pal_hi : source_color = vec3(0.72, 0.88, 0.48);
 
-uniform vec3 sun_dir = vec3(0.46, 0.72, 0.52);
-uniform float pixel_block = 2.0;
-uniform float dither_amount : hint_range(0.0, 1.0) = 0.92;
+uniform vec3 sun_dir = vec3(0.45, 0.72, 0.52);
+uniform float dither_amount : hint_range(0.0, 1.0) = 0.94;
 uniform bool is_emissive = false;
-uniform vec3 emissive_color : source_color = vec3(1.0, 0.72, 0.16);
+uniform vec3 emissive_color : source_color = vec3(1.0, 0.70, 0.16);
 uniform float flash_white : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_normal;
@@ -55,38 +52,32 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 px = floor(FRAGCOORD.xy / pixel_block);
-	float bayer = bayer4x4(px);
+	float bayer = bayer4x4(FRAGCOORD.xy);
 
 	if (is_emissive) {
 		float pulse = 0.85 + 0.15 * sin(TIME * 5.0);
-		vec3 glow = mix(emissive_color, vec3(1.0, 0.96, 0.76), step(0.62, bayer * pulse));
-		ALBEDO = glow;
+		ALBEDO = mix(emissive_color, vec3(1.0, 0.96, 0.78), step(0.60, bayer * pulse));
 	} else {
 		vec3 wn = normalize(v_world_normal);
 		float ndl = dot(wn, normalize(sun_dir));
-		// Strong moody dark undersides + crisp top/sun illumination (Silicon Jungle style!)
-		float hemi = wn.y * 0.22 + 0.10;
-		float rim = pow(1.0 - max(dot(normalize(NORMAL), normalize(VIEW)), 0.0), 3.0) * 0.24;
+		// Moody Silicon Jungle dramatic shading (deep shadows + crisp bright rim!)
+		float hemi = wn.y * 0.20 + 0.06;
+		float rim = pow(1.0 - max(dot(normalize(NORMAL), normalize(VIEW)), 0.0), 2.8) * 0.26;
 
 		float tex_mod = 0.0;
 		if (use_texture) {
 			vec3 tc = texture(pixel_tex, v_uv).rgb;
-			float tl = dot(tc, vec3(0.299, 0.587, 0.114));
-			tex_mod = (tl - 0.5) * tex_strength;
+			tex_mod = (dot(tc, vec3(0.299, 0.587, 0.114)) - 0.5) * tex_strength;
 		}
 
-		// Map total shade into 0..4 across the exact 5-color curated palette!
-		float shade = clamp(ndl * 0.50 + 0.42 + hemi + rim + tex_mod, 0.0, 1.0);
+		float shade = clamp(ndl * 0.52 + 0.38 + hemi + rim + tex_mod, 0.0, 1.0);
 		float scaled = shade * 4.0;
 		int low_i = int(floor(scaled));
 		int high_i = min(low_i + 1, 4);
 		float frac = fract(scaled);
 
-		// Crisp ordered Bayer 4x4 dithering ("3 pontilhado")
 		int chosen = (frac > mix(0.5, bayer, dither_amount)) ? high_i : low_i;
 		vec3 col = get_palette(chosen);
-
 		if (flash_white > 0.05) {
 			col = mix(col, vec3(1.0, 1.0, 1.0), flash_white);
 		}

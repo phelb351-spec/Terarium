@@ -1,46 +1,65 @@
 shader_type spatial;
-render_mode diffuse_toon, specular_disabled;
+render_mode diffuse_lambert, specular_disabled;
 
-uniform sampler2D albedo_tex : source_color, filter_nearest;
-uniform float dither_strength : hint_range(0.0, 1.0) = 0.28;
+// EXACT Print 3 ("The hero. For now.") matte velvety painted river stone!
+// Warm matte beige-taupe stone (NO shiny pearl blowout, NO ugly black dots!)
+uniform vec3 stone_lit : source_color = vec3(0.74, 0.69, 0.62);
+uniform vec3 stone_mid : source_color = vec3(0.56, 0.51, 0.46);
+uniform vec3 stone_dark : source_color = vec3(0.34, 0.32, 0.35);
 
+varying vec3 v_local_pos;
 varying vec3 v_world_normal;
 
-float bayer4x4(vec2 frag_coord) {
-	int x = int(mod(floor(frag_coord.x), 4.0));
-	int y = int(mod(floor(frag_coord.y), 4.0));
-	int idx = y * 4 + x;
-	const float m[16] = float[16](
-		0.0/16.0,  8.0/16.0,  2.0/16.0, 10.0/16.0,
-		12.0/16.0, 4.0/16.0, 14.0/16.0,  6.0/16.0,
-		3.0/16.0, 11.0/16.0,  1.0/16.0,  9.0/16.0,
-		15.0/16.0, 7.0/16.0, 13.0/16.0,  5.0/16.0
-	);
-	return m[idx];
+float hash31(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.yzx + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+
+float noise3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float n000 = hash31(i + vec3(0, 0, 0));
+	float n100 = hash31(i + vec3(1, 0, 0));
+	float n010 = hash31(i + vec3(0, 1, 0));
+	float n110 = hash31(i + vec3(1, 1, 0));
+	float n001 = hash31(i + vec3(0, 0, 1));
+	float n101 = hash31(i + vec3(1, 0, 1));
+	float n011 = hash31(i + vec3(0, 1, 1));
+	float n111 = hash31(i + vec3(1, 1, 1));
+	float nx00 = mix(n000, n100, f.x);
+	float nx10 = mix(n010, n110, f.x);
+	float nx01 = mix(n001, n101, f.x);
+	float nx11 = mix(n011, n111, f.x);
+	return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
 }
 
 void vertex() {
+	v_local_pos = VERTEX;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
 void fragment() {
-	vec3 tex = texture(albedo_tex, UV).rgb;
-	// Soft warm ambient grounding gradient (darker underbelly like Print 3!)
-	float bottom_ao = smoothstep(-0.85, 0.45, v_world_normal.y);
-	ALBEDO = tex * mix(0.58, 1.0, bottom_ao);
-	ROUGHNESS = 0.92;
+	// Soft organic painterly stone brushwork in object space
+	float m1 = noise3(v_local_pos * 3.8 + vec3(1.4, 2.7, 0.9));
+	float m2 = noise3(v_local_pos * 8.5 + vec3(5.1, 1.3, 4.2));
+	float paint = m1 * 0.65 + m2 * 0.35;
+
+	vec3 col = mix(stone_mid, stone_lit, smoothstep(0.24, 0.76, paint));
+
+	// Soft grounded ambient occlusion on lower half (Print 3!)
+	float hemi = smoothstep(-0.72, 0.45, v_world_normal.y);
+	col = mix(stone_dark * 0.86, col, hemi);
+
+	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
+	ROUGHNESS = 0.98;
 }
 
 void light() {
+	// Balanced matte lighting — never blows out to white!
 	float ndl = dot(NORMAL, LIGHT) * ATTENUATION;
-	float bayer = bayer4x4(FRAGCOORD.xy) - 0.5;
-	float d = ndl + bayer * dither_strength * 0.24;
-	float lit = 0.34;
-	if (d > 0.44) {
-		lit = 0.92;
-	} else if (d > 0.06) {
-		lit = 0.64;
-	}
-	vec3 tint = mix(vec3(0.72, 0.78, 0.92), vec3(1.04, 0.99, 0.90), smoothstep(0.34, 0.92, lit));
-	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * lit * tint * 0.65;
+	float soft = smoothstep(-0.22, 0.55, ndl) * 0.58 + 0.34;
+	vec3 tint = mix(vec3(0.76, 0.80, 0.92), vec3(1.02, 0.99, 0.92), smoothstep(0.35, 0.90, soft));
+	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * soft * tint * 0.46;
 }

@@ -1,9 +1,9 @@
 shader_type canvas_item;
 
-// Subtle hybrid post-process for the SubViewport:
-// mode 0 = Hybrid (crisp low-res retro-3D feel + slight warm vibrance, Prints 1-5 + 21-24)
-// mode 1 = Full Pixel 3D (chunkier pixels + Bayer dithered color quantization, Prints 6-20)
-// mode 2 = Clean Stylized (pure Prints 1-5)
+// Subtle 13% stylized touch over the full-res Prints 1-5 world:
+// mode 0 = Padrao (87% Prints 1-5 limpo + 13% toque estilizado sutil)
+// mode 1 = Pixel 3D (modo retro opcional com dithering mais forte)
+// mode 2 = Puro 3D (100% suave)
 uniform int style_mode = 0;
 
 float bayer4x4(vec2 p) {
@@ -23,21 +23,19 @@ void fragment() {
 	vec2 tex_size = vec2(textureSize(TEXTURE, 0));
 	vec2 uv = UV;
 	if (style_mode == 1) {
-		// Chunky pixel-art grid snap
-		vec2 grid = max(tex_size * 0.55, vec2(160.0, 90.0));
+		vec2 grid = max(tex_size * 0.32, vec2(240.0, 135.0));
 		uv = (floor(UV * grid) + 0.5) / grid;
 	}
 	vec4 c = texture(TEXTURE, uv);
 	vec3 col = c.rgb;
 
 	if (style_mode == 0) {
-		// Hybrid: vibrant clean colors with very subtle crisp tonal punch
-		float b = (bayer4x4(UV * tex_size) - 0.5) / 28.0;
-		col = clamp(floor((col + b) * 24.0 + 0.5) / 24.0, 0.0, 1.0);
+		// Ultra-subtle ~13% stylized tonal crispness (keeps Prints 1-5 smooth & lush!)
+		float b = (bayer4x4(UV * tex_size * 0.5) - 0.5) / 56.0;
+		col = clamp(col + b, 0.0, 1.0);
 	} else if (style_mode == 1) {
-		// Strong retro pixel-art palette + Bayer dither
-		float b = (bayer4x4(UV * tex_size * 0.55) - 0.5) / 7.5;
-		col = clamp(floor((col + b) * 8.0 + 0.5) / 8.0, 0.0, 1.0);
+		float b = (bayer4x4(UV * tex_size * 0.32) - 0.5) / 9.0;
+		col = clamp(floor((col + b) * 9.0 + 0.5) / 9.0, 0.0, 1.0);
 	}
 
 	COLOR = vec4(col, c.a);

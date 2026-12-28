@@ -1,14 +1,17 @@
 shader_type spatial;
-render_mode diffuse_toon, specular_disabled;
+render_mode diffuse_lambert, specular_disabled;
 
-uniform vec3 grass_bright : source_color = vec3(0.32, 0.62, 0.16);
-uniform vec3 grass_mid : source_color = vec3(0.18, 0.48, 0.15);
-uniform vec3 grass_deep : source_color = vec3(0.11, 0.34, 0.13);
-uniform vec3 sand_color : source_color = vec3(0.76, 0.66, 0.46);
-uniform vec3 wet_sand_color : source_color = vec3(0.46, 0.39, 0.28);
-uniform vec3 cliff_light : source_color = vec3(0.46, 0.48, 0.52);
-uniform vec3 cliff_dark : source_color = vec3(0.26, 0.29, 0.34);
-uniform float dither_strength : hint_range(0.0, 1.0) = 0.22;
+// 87% Prints 1-5 (Velvety painterly Ghibli grass, golden sand, sculpted alpine cliffs)
+// + ~13% Prints 21-24 (subtle crisp rock stratification & soft dithered shadow edge)
+
+uniform vec3 grass_sunlit : source_color = vec3(0.45, 0.71, 0.22);
+uniform vec3 grass_meadow : source_color = vec3(0.24, 0.59, 0.21);
+uniform vec3 grass_deep : source_color = vec3(0.16, 0.45, 0.19);
+uniform vec3 sand_dry : source_color = vec3(0.82, 0.73, 0.54);
+uniform vec3 sand_wet : source_color = vec3(0.55, 0.47, 0.34);
+uniform vec3 rock_lit : source_color = vec3(0.58, 0.61, 0.66);
+uniform vec3 rock_mid : source_color = vec3(0.41, 0.45, 0.52);
+uniform vec3 rock_dark : source_color = vec3(0.28, 0.33, 0.41);
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -20,7 +23,7 @@ float hash21(vec2 p) {
 	return fract(p.x * p.y);
 }
 
-float value_noise(vec2 p) {
+float vnoise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
@@ -31,17 +34,12 @@ float value_noise(vec2 p) {
 	);
 }
 
-float bayer4x4(vec2 frag_coord) {
-	int x = int(mod(floor(frag_coord.x), 4.0));
-	int y = int(mod(floor(frag_coord.y), 4.0));
-	int idx = y * 4 + x;
-	const float m[16] = float[16](
-		0.0/16.0,  8.0/16.0,  2.0/16.0, 10.0/16.0,
-		12.0/16.0, 4.0/16.0, 14.0/16.0,  6.0/16.0,
-		3.0/16.0, 11.0/16.0,  1.0/16.0,  9.0/16.0,
-		15.0/16.0, 7.0/16.0, 13.0/16.0,  5.0/16.0
-	);
-	return m[idx];
+float fbm(vec2 p) {
+	float v = 0.0;
+	v += 0.55 * vnoise(p);
+	v += 0.30 * vnoise(p * 2.13 + vec2(5.2, 1.3));
+	v += 0.15 * vnoise(p * 4.41 + vec2(9.1, 6.7));
+	return v;
 }
 
 void vertex() {
@@ -51,57 +49,45 @@ void vertex() {
 }
 
 void fragment() {
-	// Painterly Ghibli macro sunlit meadow patches (Prints 1, 3, 5)
-	float macro_n = value_noise(v_world_pos.xz * 0.045);
-	float mid_n = value_noise(v_world_pos.xz * 0.14 + vec2(11.3, 4.7));
+	// Smooth, sweeping painterly meadow patches (EXACT Prints 1, 3, 4, 5 grass feel!)
+	float macro_patch = fbm(v_world_pos.xz * 0.018);
+	float brush = fbm(v_world_pos.xz * 0.14);
 
-	// Fine subtle retro-3D texel grain (crisp without giant checkerboards!)
-	vec2 pixel_uv = floor(v_world_pos.xz * 9.0);
-	float grain = (hash21(pixel_uv) - 0.5) * 0.032;
+	vec3 grass = mix(grass_meadow, grass_sunlit, smoothstep(0.32, 0.72, macro_patch));
+	grass = mix(grass_deep, grass, smoothstep(0.22, 0.65, brush * 0.55 + macro_patch * 0.45));
 
-	float patch_t = smoothstep(0.28, 0.76, macro_n * 0.65 + mid_n * 0.35);
-	vec3 grass = mix(grass_mid, grass_bright, patch_t);
-	grass = mix(grass_deep, grass, smoothstep(0.16, 0.58, mid_n + v_color.a * 0.28));
-	grass += vec3(grain * 0.5, grain, grain * 0.3);
+	// Golden shoreline beach sand & wet rim near water level
+	float sand_t = clamp(v_color.r, 0.0, 1.0);
+	float wet_t = clamp(v_color.b, 0.0, 1.0);
+	vec3 sand = mix(sand_dry, sand_wet, wet_t) * (0.94 + brush * 0.12);
 
-	// Slope-based rocky cliffs (stratified look blending Prints 1, 2, 21)
+	// Sculpted alpine cliff rock on steep faces & high peaks (Prints 1, 2, 4 + 13% Print 21 strata!)
 	float slope = 1.0 - clamp(v_world_normal.y, 0.0, 1.0);
-	float rock_mask = clamp(smoothstep(0.24, 0.45, slope) + v_color.g, 0.0, 1.0);
-	float rock_band = value_noise(vec2(v_world_pos.x * 0.18 + v_world_pos.z * 0.18, v_world_pos.y * 0.48));
-	float strata = floor(rock_band * 3.5) / 3.5;
-	vec3 rock = mix(cliff_dark, cliff_light, strata) + grain * 0.6;
+	float rock_t = clamp(smoothstep(0.20, 0.40, slope) + v_color.g, 0.0, 1.0);
 
-	// Golden beach sand + damp dark shoreline
-	float sand_mask = clamp(v_color.r, 0.0, 1.0);
-	float wet_mask = clamp(v_color.b, 0.0, 1.0);
-	vec3 sand = mix(sand_color, wet_sand_color, wet_mask) + grain * 0.4;
+	// Organic craggy rock shading (NO zebra stripes!)
+	float rock_var = fbm(vec2(v_world_pos.x * 0.06 + v_world_pos.z * 0.06, v_world_pos.y * 0.04));
+	float micro_strata = vnoise(vec2(v_world_pos.x * 0.18 + v_world_pos.z * 0.18, v_world_pos.y * 0.22));
+	vec3 rock = mix(rock_dark, rock_mid, smoothstep(0.25, 0.65, rock_var));
+	rock = mix(rock, rock_lit, smoothstep(0.52, 0.84, rock_var * 0.7 + micro_strata * 0.3));
 
-	vec3 col = mix(grass, sand, sand_mask);
-	col = mix(col, rock, rock_mask);
+	vec3 col = mix(grass, sand, sand_t);
+	col = mix(col, rock, rock_t);
 
-	// Mossy ledges on upward rock surfaces
-	if (rock_mask > 0.3 && v_world_normal.y > 0.68 && v_world_pos.y > 1.0) {
-		col = mix(col, grass_mid, 0.60);
+	// Grassy moss shelves clinging to flatter mountain ledges (Print 2!)
+	if (rock_t > 0.35 && v_world_normal.y > 0.74 && v_world_pos.y > 4.0 && v_world_pos.y < 75.0) {
+		col = mix(col, grass_meadow, 0.65);
 	}
 
 	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
-	ROUGHNESS = 0.94;
+	ROUGHNESS = 0.96;
 }
 
 void light() {
-	// Balanced stylized cel lighting with subtle Bayer 4x4 dither transition
-	float ndl = dot(NORMAL, LIGHT);
-	float atten_ndl = ndl * ATTENUATION;
-	float bayer = bayer4x4(FRAGCOORD.xy) - 0.5;
-	float dithered = atten_ndl + bayer * dither_strength * 0.24;
-
-	float lit = 0.36;
-	if (dithered > 0.38) {
-		lit = 0.92;
-	} else if (dithered > 0.04) {
-		lit = 0.66;
-	}
-
-	vec3 shadow_tint = mix(vec3(0.74, 0.85, 1.02), vec3(1.03, 1.0, 0.92), smoothstep(0.36, 0.92, lit));
-	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * lit * shadow_tint * 0.68;
+	// Soft painterly Ghibli cel-lambert hybrid lighting (velvety smooth + subtle stylized contrast!)
+	float ndl = dot(NORMAL, LIGHT) * ATTENUATION;
+	float soft_cel = smoothstep(-0.12, 0.25, ndl) * 0.58 + smoothstep(0.28, 0.62, ndl) * 0.34 + 0.22;
+	// Cool sky-blue shadow tint + warm golden sunlit highlight
+	vec3 light_tint = mix(vec3(0.68, 0.80, 1.0), vec3(1.04, 1.01, 0.92), smoothstep(0.25, 0.88, soft_cel));
+	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * soft_cel * light_tint * 0.58;
 }

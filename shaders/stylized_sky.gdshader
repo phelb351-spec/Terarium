@@ -1,14 +1,16 @@
 shader_type sky;
 
-uniform vec3 zenith_color : source_color = vec3(0.24, 0.56, 0.92);
-uniform vec3 horizon_color : source_color = vec3(0.62, 0.84, 0.98);
-uniform vec3 ground_color : source_color = vec3(0.32, 0.55, 0.42);
-uniform vec3 sun_color : source_color = vec3(1.0, 0.97, 0.84);
-uniform vec3 cloud_lit_color : source_color = vec3(0.98, 0.99, 1.0);
-uniform vec3 cloud_shadow_color : source_color = vec3(0.68, 0.81, 0.96);
-uniform float cloud_speed = 0.008;
-uniform float cloud_coverage = 0.48;
-uniform float pixel_steps = 0.0;
+// Prints 1-5 Sky: luminous Ghibli cerulean zenith, soft pastel sky horizon,
+// and big billowing painted cumulus clouds with crisp sunlit tops & cool blue undersides!
+
+uniform vec3 zenith_color : source_color = vec3(0.24, 0.57, 0.93);
+uniform vec3 mid_sky_color : source_color = vec3(0.42, 0.72, 0.96);
+uniform vec3 horizon_color : source_color = vec3(0.72, 0.89, 0.99);
+uniform vec3 sun_color : source_color = vec3(1.0, 0.97, 0.86);
+uniform vec3 cloud_lit_color : source_color = vec3(0.99, 0.995, 1.0);
+uniform vec3 cloud_mid_color : source_color = vec3(0.84, 0.91, 0.98);
+uniform vec3 cloud_shadow_color : source_color = vec3(0.64, 0.78, 0.95);
+uniform float cloud_speed = 0.005;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -20,20 +22,20 @@ float noise2(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+	return mix(
+		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+		f.y
+	);
 }
 
 float fbm(vec2 p) {
 	float v = 0.0;
-	float a = 0.52;
+	float a = 0.54;
 	mat2 m = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 5; i++) {
 		v += a * noise2(p);
-		p = m * p * 2.03 + vec2(17.1, 31.7);
+		p = m * p * 2.02 + vec2(17.1, 31.7);
 		a *= 0.48;
 	}
 	return v;
@@ -43,52 +45,36 @@ void sky() {
 	vec3 dir = normalize(EYEDIR);
 	float up = clamp(dir.y, 0.0, 1.0);
 
-	// Bright Ghibli sky gradient
-	float sky_t = pow(up, 0.52);
-	vec3 col = mix(horizon_color, zenith_color, sky_t);
+	// Smooth Ghibli 3-stop sky gradient
+	vec3 col = mix(horizon_color, mid_sky_color, smoothstep(0.0, 0.28, up));
+	col = mix(col, zenith_color, smoothstep(0.22, 0.85, up));
 
-	// Soft horizon warm glow
-	float horizon_band = exp(-abs(dir.y) * 9.0);
-	col = mix(col, vec3(0.76, 0.90, 0.99), horizon_band * 0.45);
-
-	// Sun disc & soft halo
+	// Warm sun disc + atmospheric scatter
 	vec3 sun_dir = normalize(LIGHT0_DIRECTION);
 	float sun_dot = max(dot(dir, sun_dir), 0.0);
-	float sun_disc = smoothstep(0.9975, 0.9988, sun_dot);
-	float sun_halo = pow(sun_dot, 22.0) * 0.35 + pow(sun_dot, 5.0) * 0.12;
-	col += sun_color * sun_halo;
-	col = mix(col, sun_color, sun_disc);
+	col += sun_color * (pow(sun_dot, 18.0) * 0.25 + pow(sun_dot, 4.0) * 0.08);
+	col = mix(col, sun_color, smoothstep(0.9982, 0.9992, sun_dot));
 
-	// Painted fluffy cumulus clouds (Prints 1, 2, 4, 5 style)
-	if (dir.y > 0.035) {
-		vec2 uv = dir.xz / (dir.y + 0.18);
-		if (pixel_steps > 1.0) {
-			uv = floor(uv * pixel_steps) / pixel_steps;
-		}
-		vec2 t_offset = vec2(TIME * cloud_speed, TIME * cloud_speed * 0.35);
+	// Big billowing Ghibli painted cumulus clouds (Prints 2, 4, 5!)
+	if (dir.y > 0.03) {
+		vec2 uv = dir.xz / (dir.y + 0.16);
+		vec2 drift = vec2(TIME * cloud_speed, TIME * cloud_speed * 0.3);
 
-		// Main billowing shapes + puff detail
-		float base_n = fbm(uv * 0.55 + t_offset);
-		float puff_n = fbm(uv * 1.45 - t_offset * 0.6 + vec2(5.2, 2.7));
-		float density = base_n * 0.72 + puff_n * 0.28;
+		float shape = fbm(uv * 0.42 + drift);
+		float puffs = fbm(uv * 1.35 - drift * 0.5 + vec2(4.2, 8.1));
+		float d = shape * 0.72 + puffs * 0.28;
 
-		// Horizon fade so clouds sit naturally above the mountains
-		float fade = smoothstep(0.035, 0.22, dir.y) * (1.0 - smoothstep(0.72, 0.98, dir.y) * 0.35);
+		float horizon_fade = smoothstep(0.03, 0.16, dir.y) * (1.0 - smoothstep(0.75, 0.98, dir.y) * 0.35);
+		// Crisp painted Ghibli cumulus edge (Prints 2 & 4!)
+		float mask = smoothstep(0.505, 0.528, d) * horizon_fade;
 
-		// Crisp stylized cloud silhouette with soft painted edge
-		float cloud_mask = smoothstep(cloud_coverage, cloud_coverage + 0.09, density) * fade;
+		// Sunlit top vs cool painterly blue underside
+		float lit_d = fbm((uv - sun_dir.xz * 0.14) * 0.42 + drift) * 0.72 + puffs * 0.28;
+		float shade = smoothstep(-0.05, 0.09, (lit_d - d) + 0.035);
+		vec3 cloud_col = mix(cloud_shadow_color, cloud_mid_color, smoothstep(0.15, 0.55, shade));
+		cloud_col = mix(cloud_col, cloud_lit_color, smoothstep(0.50, 0.85, shade));
 
-		// Stylized 2-tone cel lighting on clouds (sunlit top vs cool underside)
-		vec2 sun_uv = uv - sun_dir.xz * 0.12;
-		float lit_sample = fbm(sun_uv * 0.55 + t_offset) * 0.72 + puff_n * 0.28;
-		float shade = smoothstep(-0.04, 0.08, lit_sample - density + 0.035);
-		// Stepped painterly shading
-		shade = floor(shade * 3.0 + 0.5) / 3.0;
-		vec3 cloud_col = mix(cloud_shadow_color, cloud_lit_color, shade);
-
-		col = mix(col, cloud_col, cloud_mask * 0.94);
-	} else if (dir.y < 0.0) {
-		col = mix(horizon_color * 0.85, ground_color, clamp(-dir.y * 4.0, 0.0, 1.0));
+		col = mix(col, cloud_col, mask * 0.96);
 	}
 
 	COLOR = col;

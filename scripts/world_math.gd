@@ -1,21 +1,33 @@
 class_name WorldMath
 extends RefCounted
 
-const WORLD_SIZE := 220.0
-const HALF_WORLD := 110.0
+# =========================================================================
+# INFINITE PROCEDURAL WORLD MATH (True Open-World Scale!)
+# - Rock Hero diameter: ~1.1m
+# - Tall Pine trees: 16m - 26m
+# - Starting Lake: ~150m wide!
+# - Waterfall cliff drop: 18m sheer rocky cascade!
+# - Mountain peaks: 95m - 190m towering into the clouds!
+# - Infinite seamless streaming in ALL directions (-inf .. +inf)
+# =========================================================================
+
+const CHUNK_SIZE := 64.0
 const WATER_Y := 0.0
-const UPPER_WATER_Y := 5.8
+const UPPER_WATER_Y := 17.2
 
-const LAKE_CENTER := Vector2(10.0, 6.0)
-const WATERFALL_POS := Vector2(-2.0, -16.5)
-const RUINS_CENTER := Vector2(-42.0, -4.0)
-const GATOR_COVE := Vector2(36.0, 12.0)
-const PLAYER_SPAWN_XZ := Vector2(-10.0, 32.0)
-const BRIDGE_POS := Vector2(-22.0, 26.0)
+# Iconic Starting Sanctuary landmarks around origin (blends seamlessly into infinite world!)
+const LAKE_CENTER := Vector2(18.0, -35.0)
+const WATERFALL_POS := Vector2(-6.0, -98.0)
+const PLAYER_SPAWN_XZ := Vector2(-18.0, 58.0)
+const BRIDGE_POS := Vector2(-62.0, 26.0)
+const RUINS_CENTER := Vector2(-115.0, -30.0)
+const GATOR_COVE := Vector2(82.0, -18.0)
 
-static var _noise_macro: FastNoiseLite
-static var _noise_detail: FastNoiseLite
-static var _noise_ridge: FastNoiseLite
+static var _n_continent: FastNoiseLite
+static var _n_hills: FastNoiseLite
+static var _n_detail: FastNoiseLite
+static var _n_mountain: FastNoiseLite
+static var _n_biome: FastNoiseLite
 static var _initialized := false
 
 static func ensure_init() -> void:
@@ -23,130 +35,163 @@ static func ensure_init() -> void:
 		return
 	_initialized = true
 
-	_noise_macro = FastNoiseLite.new()
-	_noise_macro.seed = 4207
-	_noise_macro.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_noise_macro.frequency = 0.014
-	_noise_macro.fractal_octaves = 3
+	_n_continent = FastNoiseLite.new()
+	_n_continent.seed = 104729
+	_n_continent.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_n_continent.frequency = 0.0022
+	_n_continent.fractal_octaves = 3
 
-	_noise_detail = FastNoiseLite.new()
-	_noise_detail.seed = 9183
-	_noise_detail.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_noise_detail.frequency = 0.048
-	_noise_detail.fractal_octaves = 2
+	_n_hills = FastNoiseLite.new()
+	_n_hills.seed = 224737
+	_n_hills.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_n_hills.frequency = 0.0085
+	_n_hills.fractal_octaves = 3
 
-	_noise_ridge = FastNoiseLite.new()
-	_noise_ridge.seed = 1337
-	_noise_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	_noise_ridge.frequency = 0.022
-	_noise_ridge.fractal_octaves = 3
+	_n_detail = FastNoiseLite.new()
+	_n_detail.seed = 350377
+	_n_detail.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_n_detail.frequency = 0.028
+	_n_detail.fractal_octaves = 2
 
-static func upper_river_center_x(z: float) -> float:
-	return -2.0 + sin((z + 16.5) * 0.065) * 7.5 + sin((z + 16.5) * 0.14) * 2.2
+	_n_mountain = FastNoiseLite.new()
+	_n_mountain.seed = 611953
+	_n_mountain.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_n_mountain.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_n_mountain.frequency = 0.0034
+	_n_mountain.fractal_octaves = 4
 
-static func lower_stream_center_z(x: float) -> float:
-	# Flows SW from lake edge around (-10, 18) through bridge at (-22, 26) toward (-65, 58)
-	var t := (-10.0 - x)
-	return 18.0 + t * 0.68 + sin(t * 0.11) * 3.8
-
-static func lake_signed_dist(x: float, z: float) -> float:
-	# Organic lake silhouette (main body + northern waterfall cove + eastern gator cove)
-	var p := Vector2(x, z)
-	var d_main := Vector2((p.x - 10.0) / 26.0, (p.y - 6.0) / 19.0).length() - 1.0
-	var d_north := Vector2((p.x + 2.0) / 9.5, (p.y + 10.5) / 8.5).length() - 1.0
-	var d_east := Vector2((p.x - 32.0) / 12.0, (p.y - 11.0) / 9.0).length() - 1.0
-
-	# Smooth minimum of ellipses
-	var d := _smin(d_main, d_north, 0.25)
-	d = _smin(d, d_east, 0.25)
-
-	# Small sandy palm/reed islet at (18, 8) (nod to Print 23!)
-	var d_islet := (p - Vector2(18.5, 8.5)).length() - 5.2
-	if d_islet < 0.0:
-		# Push shoreline outward to form a cute sandbar island
-		d = maxf(d, -d_islet * 0.055)
-
-	# Slight organic shoreline wobble
-	var wob := _noise_detail.get_noise_2d(x * 0.9, z * 0.9) * 0.08
-	return d + wob
-
-static func _smin(a: float, b: float, k: float) -> float:
-	var h := clampf(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
-	return lerpf(b, a, h) - k * h * (1.0 - h)
+	_n_biome = FastNoiseLite.new()
+	_n_biome.seed = 881723
+	_n_biome.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_n_biome.frequency = 0.0018
+	_n_biome.fractal_octaves = 2
 
 static func _smoothstep(edge0: float, edge1: float, x: float) -> float:
 	var t := clampf((x - edge0) / (edge1 - edge0), 0.0, 1.0)
 	return t * t * (3.0 - 2.0 * t)
 
+static func _smin(a: float, b: float, k: float) -> float:
+	var h := clampf(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+	return lerpf(b, a, h) - k * h * (1.0 - h)
+
+static func upper_river_center_x(z: float) -> float:
+	return -6.0 + sin((z + 98.0) * 0.025) * 18.0 + sin((z + 98.0) * 0.06) * 5.0
+
+static func lake_signed_dist(x: float, z: float) -> float:
+	var p := Vector2(x, z)
+	# Sweeping wide alpine lake (~155m across, Print 2 & Print 3 scale!)
+	var d_main := Vector2((p.x - 18.0) / 76.0, (p.y + 34.0) / 56.0).length() - 1.0
+	var d_north := Vector2((p.x + 6.0) / 26.0, (p.y + 82.0) / 22.0).length() - 1.0
+	var d_east := Vector2((p.x - 84.0) / 34.0, (p.y + 20.0) / 26.0).length() - 1.0
+	var d := _smin(d_main, d_north, 0.25)
+	d = _smin(d, d_east, 0.25)
+	var wob := _n_detail.get_noise_2d(x * 0.65, z * 0.65) * 0.09
+	return d + wob
+
+static func get_infinite_height(x: float, z: float) -> float:
+	# Pure infinite procedural terrain for anywhere in the endless world
+	var cont := _n_continent.get_noise_2d(x, z) # -1..1
+	var hills := _n_hills.get_noise_2d(x, z)
+	var detail := _n_detail.get_noise_2d(x, z)
+	var mtn_raw := clampf(_n_mountain.get_noise_2d(x, z), 0.0, 1.0)
+
+	# Rolling meadows + natural valleys that dip below WATER_Y to form infinite lakes!
+	var base_h := 8.5 + cont * 16.0 + hills * 6.5 + detail * 1.4
+
+	# Dramatic alpine mountain ranges where continent + mountain mask peak (Prints 1, 2, 4!)
+	var mtn_mask := _smoothstep(0.18, 0.68, cont + 0.12 * _n_biome.get_noise_2d(x, z))
+	var peaks := pow(mtn_raw, 1.55) * 145.0 * mtn_mask
+	return base_h + peaks
+
 static func get_height(x: float, z: float) -> float:
 	ensure_init()
 
-	# Base rolling Ghibli meadow
-	var n_macro := _noise_macro.get_noise_2d(x, z)
-	var n_detail := _noise_detail.get_noise_2d(x, z)
-	var h := 2.4 + n_macro * 3.0 + n_detail * 0.75
+	var inf_h := get_infinite_height(x, z)
+	var dist_origin := Vector2(x, z).length()
 
-	# Highland terrace in the North (z < -16.5) so the river cascades down a waterfall!
-	# Steep rocky cliff shelf right around z = -17.5 .. -15.0 (except curving north on the east/west)
-	var cliff_z := -16.8 + sin(x * 0.045) * 3.8 + _noise_detail.get_noise_2d(x * 1.4, 0.0) * 1.8
-	var highland_t := 1.0 - _smoothstep(cliff_z - 3.6, cliff_z + 2.4, z)
-	h += highland_t * 5.8
+	# Beyond 320m from origin, 100% pure infinite procedural terrain!
+	if dist_origin > 340.0:
+		return inf_h
 
-	# Carve the Upper Highland River channel (north of waterfall)
-	if z < -14.5:
+	# Smoothly blend the handcrafted Starting Sanctuary Valley (0..220m) into the infinite world (220..340m)
+	var sanctuary_weight := 1.0 - _smoothstep(210.0, 335.0, dist_origin)
+
+	var hills := _n_hills.get_noise_2d(x, z)
+	var detail := _n_detail.get_noise_2d(x, z)
+
+	# Gentle sweeping sunlit Ghibli meadow (Print 3 & 4!)
+	var h := 6.5 + hills * 5.2 + detail * 1.1
+
+	# Northern Highland Plateau (z < -98) so the river plunges down an 18m rocky waterfall!
+	var cliff_z := -98.0 + sin(x * 0.022) * 14.0 + detail * 5.0
+	var highland_t := 1.0 - _smoothstep(cliff_z - 12.0, cliff_z + 10.0, z)
+	h += highland_t * 17.5
+
+	# Upper Highland River carving toward waterfall lip
+	if z < -90.0 and z > -290.0:
 		var rx := upper_river_center_x(z)
 		var rdist := absf(x - rx)
-		var river_width := 4.4 + sin(z * 0.08) * 0.8
-		var river_cut := 1.0 - _smoothstep(river_width * 0.45, river_width * 1.35, rdist)
-		var target_river_bed := UPPER_WATER_Y - 1.25
-		# Smooth lip drop right at the waterfall edge (z between -18.5 and -14.5)
-		var lip_t := _smoothstep(-18.5, -14.8, z)
-		target_river_bed = lerpf(target_river_bed, -2.2, lip_t)
-		h = lerpf(h, target_river_bed, river_cut * (1.0 - _smoothstep(-16.0, -13.5, z) * 0.25))
+		var rwidth := 11.0 + sin(z * 0.03) * 2.5
+		var rcut := 1.0 - _smoothstep(rwidth * 0.45, rwidth * 1.45, rdist)
+		var bed := UPPER_WATER_Y - 2.4
+		var lip_t := _smoothstep(-104.0, -93.0, z)
+		bed = lerpf(bed, -5.5, lip_t)
+		h = lerpf(h, bed, rcut * (1.0 - _smoothstep(-96.0, -90.0, z) * 0.3))
 
-	# Carve the Main Lake basin
+	# Sweeping Alpine Lake Basin (Prints 1, 2, 3!)
 	var ld := lake_signed_dist(x, z)
-	if ld < 0.28:
-		var lake_t := 1.0 - _smoothstep(-0.22, 0.24, ld)
-		var depth_extra := clampf(-ld * 4.5, 0.0, 2.8)
-		var lake_bed := -1.1 - depth_extra
-		# Keep small gentle sandy islet poking slightly above water (Print 23!)
-		var d_islet := (Vector2(x, z) - Vector2(18.5, 8.5)).length()
-		if d_islet < 7.5:
-			var isl_t := 1.0 - _smoothstep(1.5, 7.2, d_islet)
-			lake_bed = lerpf(lake_bed, 0.58 + n_detail * 0.14, isl_t)
+	if ld < 0.30:
+		var lake_t := 1.0 - _smoothstep(-0.24, 0.28, ld)
+		var depth_extra := clampf(-ld * 9.0, 0.0, 6.5)
+		var lake_bed := -2.2 - depth_extra
+		# Gentle sandy beach islet (Print 23!)
+		var d_islet := (Vector2(x, z) - Vector2(46.0, -24.0)).length()
+		if d_islet < 18.0:
+			var isl_t := 1.0 - _smoothstep(4.0, 17.5, d_islet)
+			lake_bed = lerpf(lake_bed, 1.35 + detail * 0.25, isl_t)
 		h = lerpf(h, lake_bed, lake_t)
 
-	# Carve the Lower Winding Stream (SW out of lake, under wooden bridge)
-	if x < -6.0 and x > -72.0 and z > 10.0 and z < 70.0:
-		var sz := lower_stream_center_z(x)
-		var sdist := absf(z - sz)
-		var stream_t := 1.0 - _smoothstep(2.4, 6.2, sdist)
-		var fade_ends := _smoothstep(-70.0, -56.0, x) * (1.0 - _smoothstep(-12.0, -6.5, x))
-		h = lerpf(h, -1.15, stream_t * fade_ends)
-
-	# Ancient Ruins Plateau (West at (-42, -4)) — elevated flat-ish sanctuary
-	var d_ruins := (Vector2(x, z) - RUINS_CENTER).length()
-	if d_ruins < 24.0:
-		var ruins_t := 1.0 - _smoothstep(10.0, 23.0, d_ruins)
-		h = lerpf(h, 6.6 + n_detail * 0.22, ruins_t)
-
-	# Gentle scenic Spawn Hill (South-West overlooking lake + waterfall!)
+	# Scenic Starting Meadow Hill (overlooking the entire lake, waterfall & distant mountains!)
 	var d_spawn := (Vector2(x, z) - PLAYER_SPAWN_XZ).length()
-	if d_spawn < 22.0:
-		var sp_t := 1.0 - _smoothstep(6.0, 21.0, d_spawn)
-		h = lerpf(h, 3.6 + n_detail * 0.28, sp_t * 0.72)
+	if d_spawn < 52.0:
+		var sp_t := 1.0 - _smoothstep(14.0, 50.0, d_spawn)
+		h = lerpf(h, 6.8 + detail * 0.45, sp_t * 0.78)
 
-	# Gentle outer valley hills (leaves sky open for sculptural mountain peaks!)
-	var edge_dist := maxf(absf(x), absf(z))
-	if edge_dist > 84.0:
-		var rim_t := _smoothstep(84.0, 110.0, edge_dist)
-		var ridge := absf(_noise_ridge.get_noise_2d(x * 1.1, z * 1.1))
-		h += rim_t * rim_t * (5.0 + ridge * 7.5)
+	# Western Ancient Ruins Sanctuary Plateau
+	var d_ruins := (Vector2(x, z) - RUINS_CENTER).length()
+	if d_ruins < 44.0:
+		var r_t := 1.0 - _smoothstep(16.0, 42.0, d_ruins)
+		h = lerpf(h, 14.5 + detail * 0.3, r_t)
 
-	return h
+	# Colossal Iconic Alpine Peaks framing the distant northern horizon (Prints 1, 2, 4, 5!)
+	var peaks := [
+		# [center_xz, radius, height, plateau_cap]
+		[Vector2(-12.0, -265.0), 82.0, 155.0, 0.0],   # Towering sharp central peak (Print 1 & 4!)
+		[Vector2(62.0, -278.0), 74.0, 118.0, 0.12],   # Flanking eastern spire
+		[Vector2(-92.0, -258.0), 78.0, 96.0, 0.42],   # Flat-topped cliff shoulder (Print 4!)
+		[Vector2(175.0, -220.0), 92.0, 138.0, 0.15],  # Eastern lake mountain wall (Print 2!)
+		[Vector2(245.0, -110.0), 86.0, 110.0, 0.28],
+		[Vector2(-210.0, -195.0), 88.0, 122.0, 0.20],
+	]
+	for pk in peaks:
+		var pc: Vector2 = pk[0]
+		var prad: float = pk[1]
+		var ph: float = pk[2]
+		var pflat: float = pk[3]
+		var pd := (Vector2(x, z) - pc).length()
+		if pd < prad:
+			var t := 1.0 - pd / prad
+			# Sharp craggy alpine ridges!
+			var ridge := 0.72 + 0.36 * clampf(_n_mountain.get_noise_2d(x * 1.4, z * 1.4), 0.0, 1.0)
+			var rise := pow(t, 1.25) * ph * ridge
+			if pflat > 0.0:
+				var cap := ph * (1.0 - pflat * 0.35)
+				rise = minf(rise, cap)
+			h += rise
 
-static func get_normal(x: float, z: float, eps := 0.5) -> Vector3:
+	return lerpf(inf_h, h, sanctuary_weight)
+
+static func get_normal(x: float, z: float, eps := 1.0) -> Vector3:
 	var hl := get_height(x - eps, z)
 	var hr := get_height(x + eps, z)
 	var hd := get_height(x, z - eps)
@@ -155,23 +200,33 @@ static func get_normal(x: float, z: float, eps := 0.5) -> Vector3:
 
 static func is_in_water(x: float, z: float) -> bool:
 	var h := get_height(x, z)
-	if h < WATER_Y + 0.15:
+	if h < WATER_Y + 0.35:
 		return true
-	if z < -16.0:
+	if z < -92.0 and z > -290.0:
 		var rx := upper_river_center_x(z)
-		if absf(x - rx) < 4.5 and h < UPPER_WATER_Y + 0.2:
+		if absf(x - rx) < 12.5 and h < UPPER_WATER_Y + 0.35:
 			return true
 	return false
 
+static func get_biome_value(x: float, z: float) -> float:
+	ensure_init()
+	return _n_biome.get_noise_2d(x, z)
+
 static func get_biome_name(pos: Vector3) -> String:
-	if (Vector2(pos.x, pos.z) - RUINS_CENTER).length() < 19.0:
+	var p := Vector2(pos.x, pos.z)
+	if (p - RUINS_CENTER).length() < 34.0:
 		return "Ruinas Antigas"
-	if (Vector2(pos.x, pos.z) - GATOR_COVE).length() < 16.0:
+	if (p - GATOR_COVE).length() < 36.0:
 		return "Enseada do Jacare"
-	if (Vector2(pos.x, pos.z) - WATERFALL_POS).length() < 15.0:
+	if (p - WATERFALL_POS).length() < 38.0:
 		return "Cachoeira Cristal"
-	if pos.z < -20.0:
-		return "Planalto do Rio"
-	if lake_signed_dist(pos.x, pos.z) < 0.15:
-		return "Lago Azul"
+	if pos.y > 46.0:
+		return "Picos Alpinos"
+	if pos.y < 1.5:
+		return "Margem do Lago"
+	var bv := get_biome_value(pos.x, pos.z)
+	if bv > 0.25:
+		return "Floresta dos Pinheiros"
+	if bv < -0.25:
+		return "Planicie Infinita"
 	return "Prado das Flores"

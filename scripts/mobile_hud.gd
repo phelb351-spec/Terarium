@@ -103,7 +103,7 @@ func _build_top_bar() -> void:
 	root_ctrl.add_child(top_right)
 
 	style_btn = Button.new()
-	style_btn.text = "HIBRIDO"
+	style_btn.text = "PADRAO"
 	_style_button(style_btn, Color(0.92, 0.86, 0.72, 0.94), Color(0.80, 0.72, 0.56, 0.96), Color(0.20, 0.14, 0.10), 15, 12)
 	style_btn.pressed.connect(func(): style_cycled.emit())
 	top_right.add_child(style_btn)
@@ -122,7 +122,7 @@ func _build_top_bar() -> void:
 
 	# Subtle bottom-center helper banner
 	hint_label = Label.new()
-	hint_label.text = "Arraste a direita para girar camera  |  Explore a Cachoeira, Enseada e Ruinas"
+	hint_label.text = "Arraste a direita para girar camera  |  Mundo Infinito: explore em qualquer direcao"
 	hint_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	hint_label.offset_top = -34
 	hint_label.offset_bottom = -8
