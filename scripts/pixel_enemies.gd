@@ -96,6 +96,22 @@ func _add_part(parent: Node3D, mesh: Mesh, mat: Material, pos := Vector3.ZERO, r
 	parent.add_child(mi)
 	return mi
 
+func _add_batched_parts(parent: Node3D, mesh: Mesh, mat: Material, xforms: Array[Transform3D]) -> void:
+	if xforms.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.layers = 2
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mmi)
+
 func _add_pixel_sparkles(parent: Node3D, col: Color, pos: Vector3, radius := 2.6, count := 14) -> void:
 	var p := CPUParticles3D.new()
 	p.amount = count
@@ -164,12 +180,15 @@ func _spawn_swamp_gator(xz: Vector2, yaw: float) -> void:
 	var body_ry: Array[float] = [0.42, 0.56, 0.62, 0.54, 0.44]
 	_add_part(root, MeshSculptor.loft_tube(body_spine, body_rx, body_ry, 12, 0.32, 0.55), body_mat)
 
-	# Curved Dorsal Osteoderm Spines along back
+	# Curved Dorsal Osteoderm Spines batched into 1 SINGLE DRAW CALL (was 14!)
+	var horn := MeshSculptor.build_curved_horn(0.38, 0.14, -0.10, 0.0, 6)
+	var horn_xfs: Array[Transform3D] = []
 	for iz in range(7):
 		var z := -1.4 + float(iz) * 0.46
-		var horn := MeshSculptor.build_curved_horn(0.38, 0.14, -0.10, 0.0, 6)
 		for sx in [-0.26, 0.26]:
-			_add_part(root, horn, body_mat, Vector3(sx, 0.68, z), Vector3(-68.0, 0.0, sx * 25.0))
+			var hb := Basis.from_euler(Vector3(deg_to_rad(-68.0), 0.0, deg_to_rad(sx * 25.0)))
+			horn_xfs.append(Transform3D(hb, Vector3(sx, 0.68, z)))
+	_add_batched_parts(root, horn, body_mat, horn_xfs)
 
 	# Articulated Sculpted Crocodile Skull + Long Narrow Snout (Print 11!)
 	var head_pivot := Node3D.new()
@@ -196,13 +215,15 @@ func _spawn_swamp_gator(xz: Vector2, yaw: float) -> void:
 		_add_part(head_pivot, brow_sph, body_mat, Vector3(sx, 0.42, 0.42))
 		_add_part(head_pivot, eye_sph, eye_mat, Vector3(sx * 1.12, 0.44, 0.56))
 
-	# Curved Conical Serrated Fangs along the upper snout (EXACT Print 11!)
+	# Curved Conical Serrated Fangs batched into 1 SINGLE DRAW CALL (was 16!)
 	var fang := MeshSculptor.build_curved_fang(0.30, 0.075)
+	var fang_xfs: Array[Transform3D] = []
 	for it in range(8):
 		var tz := 0.82 + float(it) * 0.24
 		var wx := lerpf(0.42, 0.28, float(it) / 7.0)
 		for sx in [-1.0, 1.0]:
-			_add_part(head_pivot, fang, tooth_mat, Vector3(sx * wx, -0.02, tz))
+			fang_xfs.append(Transform3D(Basis.IDENTITY, Vector3(sx * wx, -0.02, tz)))
+	_add_batched_parts(head_pivot, fang, tooth_mat, fang_xfs)
 
 	# Hinged Sculpted Lower Jaw
 	var jaw_pivot := Node3D.new()

@@ -3,14 +3,14 @@ extends CharacterBody3D
 
 signal dashed(world_pos: Vector3)
 
-# EXACT Print 3 ("The hero. For now.") realistic river boulder scale!
-const RADIUS := 0.56 # ~1.12m boulder dwarfed by 16-26m pines & 150m lake!
+const RADIUS := 0.56
 const MOVE_SPEED := 11.5
 const DASH_SPEED := 23.0
 const JUMP_VELOCITY := 10.5
 const GRAVITY := 25.0
 const FLY_SPEED := 42.0
 
+var world_ref: InfiniteWorld
 var visual_pivot: Node3D
 var rock_mesh_instance: MeshInstance3D
 var shadow_disc: MeshInstance3D
@@ -20,15 +20,13 @@ var dust_particles: CPUParticles3D
 var splash_particles: CPUParticles3D
 
 var move_input := Vector2.ZERO
-var cam_yaw := -0.14 # Facing straight across the lush meadow toward Lake + Waterfall + Central Peak!
+var cam_yaw := -0.14
 var cam_pitch := -0.14
-var cam_distance := 5.4
+var cam_distance := 5.2
 var fly_mode := false
 
 var _dash_timer := 0.0
 var _dash_cooldown := 0.0
-var _squash := Vector3.ONE
-var _was_on_floor := true
 
 func _ready() -> void:
 	name = "RockHero"
@@ -41,15 +39,25 @@ func _ready() -> void:
 
 	var sx := WorldMath.PLAYER_SPAWN_XZ.x
 	var sz := WorldMath.PLAYER_SPAWN_XZ.y
-	var sy := WorldMath.get_height(sx, sz)
-	position = Vector3(sx, sy + RADIUS + 0.15, sz)
+	var sy := _sample_h(sx, sz)
+	position = Vector3(sx, sy + RADIUS + 0.12, sz)
+
+func _sample_h(x: float, z: float) -> float:
+	if world_ref != null:
+		return world_ref.sample_height_fast(x, z)
+	return WorldMath.get_height(x, z)
+
+func _sample_n(x: float, z: float) -> Vector3:
+	if world_ref != null:
+		return world_ref.sample_normal_fast(x, z)
+	return WorldMath.get_normal(x, z)
 
 func _build_hero_mesh() -> void:
 	visual_pivot = Node3D.new()
 	visual_pivot.name = "VisualPivot"
 	add_child(visual_pivot)
 
-	# TRUE RIGID ROUND RIVER STONE (Print 3 — perfectly round, NEVER warps or squishes while rolling!)
+	# 100% RIGID PERFECTLY ROUND RIVER STONE (Print 3 — NEVER warps or squishes!)
 	var sphere := SphereMesh.new()
 	sphere.radius = RADIUS
 	sphere.height = RADIUS * 2.0
@@ -68,23 +76,21 @@ func _build_hero_mesh() -> void:
 	visual_pivot.add_child(rock_mesh_instance)
 
 func _build_contact_shadow() -> void:
-	# Soft velvety dark-green grounded shadow right under the boulder (Print 3 grounding!)
 	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
 	for y in range(32):
 		for x in range(32):
 			var d := Vector2((float(x) - 15.5) / 15.5, (float(y) - 15.5) / 15.5).length()
 			var a := clampf(1.0 - d, 0.0, 1.0)
-			a = a * a * 0.48
-			img.set_pixel(x, y, Color(0.05, 0.14, 0.07, a))
+			a = a * a * 0.56
+			img.set_pixel(x, y, Color(0.04, 0.11, 0.07, a))
 	var tex := ImageTexture.create_from_image(img)
 
 	var quad := PlaneMesh.new()
-	quad.size = Vector2(RADIUS * 2.9, RADIUS * 2.9)
+	quad.size = Vector2(RADIUS * 3.0, RADIUS * 3.0)
 	var smat := StandardMaterial3D.new()
 	smat.albedo_texture = tex
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	smat.no_depth_test = false
 
 	shadow_disc = MeshInstance3D.new()
 	shadow_disc.mesh = quad
@@ -109,30 +115,30 @@ func _build_camera_rig() -> void:
 
 	camera = Camera3D.new()
 	camera.name = "HeroCamera"
-	camera.fov = 56.0
+	camera.fov = 55.0
 	camera.near = 0.15
-	camera.far = 700.0
-	camera.cull_mask = 1 # ONLY Layer 1 (full-res world + Rock Hero!)
+	camera.far = 650.0
+	camera.cull_mask = 1
 	camera_rig.add_child(camera)
 	camera.make_current()
 
 func _build_particles() -> void:
 	dust_particles = CPUParticles3D.new()
 	dust_particles.emitting = false
-	dust_particles.amount = 16
-	dust_particles.lifetime = 0.45
+	dust_particles.amount = 14
+	dust_particles.lifetime = 0.42
 	dust_particles.direction = Vector3(0.0, 1.0, 0.0)
-	dust_particles.spread = 50.0
+	dust_particles.spread = 48.0
 	dust_particles.initial_velocity_min = 1.4
-	dust_particles.initial_velocity_max = 3.2
+	dust_particles.initial_velocity_max = 3.0
 	dust_particles.gravity = Vector3(0.0, -3.5, 0.0)
 	var sph := SphereMesh.new()
-	sph.radius = 0.12
-	sph.height = 0.24
+	sph.radius = 0.11
+	sph.height = 0.22
 	sph.radial_segments = 6
 	sph.rings = 3
 	var dmat := StandardMaterial3D.new()
-	dmat.albedo_color = Color(0.92, 0.90, 0.82)
+	dmat.albedo_color = Color(0.92, 0.89, 0.80)
 	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sph.material = dmat
 	dust_particles.mesh = sph
@@ -142,16 +148,16 @@ func _build_particles() -> void:
 
 	splash_particles = CPUParticles3D.new()
 	splash_particles.emitting = false
-	splash_particles.amount = 20
-	splash_particles.lifetime = 0.50
+	splash_particles.amount = 16
+	splash_particles.lifetime = 0.48
 	splash_particles.direction = Vector3(0.0, 1.0, 0.0)
-	splash_particles.spread = 60.0
-	splash_particles.initial_velocity_min = 2.4
-	splash_particles.initial_velocity_max = 4.8
+	splash_particles.spread = 58.0
+	splash_particles.initial_velocity_min = 2.2
+	splash_particles.initial_velocity_max = 4.4
 	splash_particles.gravity = Vector3(0.0, -10.5, 0.0)
 	var ssph := SphereMesh.new()
-	ssph.radius = 0.11
-	ssph.height = 0.22
+	ssph.radius = 0.10
+	ssph.height = 0.20
 	ssph.radial_segments = 6
 	ssph.rings = 3
 	var smat := StandardMaterial3D.new()
@@ -189,7 +195,7 @@ func toggle_fly_mode() -> bool:
 	fly_mode = not fly_mode
 	if fly_mode:
 		velocity = Vector3.ZERO
-		position.y = maxf(position.y + 8.0, WorldMath.get_height(position.x, position.z) + 12.0)
+		position.y = maxf(position.y + 8.0, _sample_h(position.x, position.z) + 12.0)
 	return fly_mode
 
 func rotate_camera(delta_x: float, delta_y: float) -> void:
@@ -235,8 +241,7 @@ func _physics_process(delta: float) -> void:
 			target.y -= FLY_SPEED * 0.6
 		velocity = velocity.lerp(target, delta * 6.0)
 		position += velocity * delta
-		# NO X/Z CLAMPING — TRUE INFINITE WORLD!!
-		var gh := WorldMath.get_height(position.x, position.z)
+		var gh := _sample_h(position.x, position.z)
 		position.y = maxf(position.y, gh + 2.0)
 		dust_particles.emitting = false
 		splash_particles.emitting = false
@@ -260,14 +265,11 @@ func _physics_process(delta: float) -> void:
 
 		move_and_slide()
 
-		# NO X/Z WORLD BOUNDARY — ROLL INFINITELY IN ANY DIRECTION!
-		var gh := WorldMath.get_height(position.x, position.z)
+		var gh := _sample_h(position.x, position.z)
 		if position.y < gh + RADIUS * 0.65:
 			position.y = gh + RADIUS
 			if velocity.y < 0.0:
 				velocity.y = 0.0
-
-		_was_on_floor = is_on_floor()
 
 		var horiz := Vector3(velocity.x, 0.0, velocity.z)
 		var speed := horiz.length()
@@ -280,29 +282,27 @@ func _physics_process(delta: float) -> void:
 		dust_particles.emitting = (is_on_floor() and not in_water and speed > 6.5) or _dash_timer > 0.0
 		splash_particles.emitting = in_water and speed > 1.8
 
-		# Grounded contact shadow follows terrain slope right under the stone!
-		shadow_disc.global_position = Vector3(position.x, gh + 0.06, position.z)
-		var gn := WorldMath.get_normal(position.x, position.z)
+		shadow_disc.global_position = Vector3(position.x, gh + 0.05, position.z)
+		var gn := _sample_n(position.x, position.z)
 		var sx := Vector3.RIGHT.cross(gn).normalized()
 		var sz := gn.cross(sx).normalized()
 		shadow_disc.global_basis = Basis(sz, gn, sx)
 
 	visual_pivot.scale = Vector3.ONE
-
 	_update_camera(delta)
 
 func _update_camera(delta: float) -> void:
-	var target_fov := 64.0 if _dash_timer > 0.0 else (62.0 if fly_mode else 56.0)
+	var target_fov := 63.0 if _dash_timer > 0.0 else (61.0 if fly_mode else 55.0)
 	camera.fov = lerpf(camera.fov, target_fov, delta * 7.0)
 
-	var anchor := global_position + Vector3(0.0, 0.85 if not fly_mode else 0.5, 0.0)
+	var anchor := global_position + Vector3(0.0, 0.82 if not fly_mode else 0.5, 0.0)
 	var dist := 6.0 if fly_mode else cam_distance
 	var cam_rot := Basis(Vector3.UP, cam_yaw) * Basis(Vector3.RIGHT, cam_pitch)
 	var desired_pos := anchor + cam_rot.z * dist
 
-	var min_cam_y := WorldMath.get_height(desired_pos.x, desired_pos.z) + 1.0
+	var min_cam_y := _sample_h(desired_pos.x, desired_pos.z) + 1.0
 	if desired_pos.y < min_cam_y:
 		desired_pos.y = min_cam_y
 
 	camera_rig.global_position = camera_rig.global_position.lerp(desired_pos, minf(1.0, delta * 12.0))
-	camera_rig.look_at(anchor + Vector3(0.0, 0.45, 0.0), Vector3.UP)
+	camera_rig.look_at(anchor + Vector3(0.0, 0.42, 0.0), Vector3.UP)
