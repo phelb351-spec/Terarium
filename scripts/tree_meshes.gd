@@ -246,16 +246,19 @@ static func get_grass_patch() -> ArrayMesh:
 	return m
 
 static func get_flower_card() -> ArrayMesh:
-	# Ultra-lean 3-blossom dotted wildflower bouquet (12 tris vs 24!)
+	# Delicate rounded 6-petal wildflower specks (EXACT 0om895 & 1dsdtw look — NO big squares!)
 	if _cache.has("flower_card"):
 		return _cache["flower_card"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
+	# [cx, cz, stem_h, radius, tilt_x, tilt_z]
 	var blooms := [
-		[0.0, 0.0, 0.35, 0.17, 0.18, 0.08],
-		[0.30, 0.20, 0.29, 0.14, -0.15, 0.22],
-		[-0.28, 0.22, 0.31, 0.15, 0.12, -0.20],
+		[0.00, 0.00, 0.34, 0.095, 0.16, 0.08],
+		[0.24, 0.16, 0.28, 0.075, -0.14, 0.18],
+		[-0.22, 0.18, 0.30, 0.080, 0.10, -0.16],
+		[0.12, -0.22, 0.27, 0.070, -0.12, -0.14],
+		[-0.16, -0.14, 0.32, 0.068, 0.14, 0.12],
 	]
 
 	for bl in blooms:
@@ -266,8 +269,8 @@ static func get_flower_card() -> ArrayMesh:
 		var tx: float = bl[4]
 		var tz: float = bl[5]
 
-		var center := Vector3(cx, h + 0.015, cz)
-		var segs := 4
+		var center := Vector3(cx, h + 0.014, cz)
+		var segs := 6
 		for i in range(segs):
 			var a0 := float(i) / float(segs) * TAU
 			var a1 := float(i + 1) / float(segs) * TAU

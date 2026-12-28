@@ -12,8 +12,8 @@ extends Node3D
 
 const TILE_SIZE := 24.0
 const TILE_RADIUS := 2 # ~13-17 cached tiles for lush flowers & grass around player
-const GRASS_PER_SIDE := 9 # 81 wide curved brushstroke curtains/tile (lowest mobile tris!)
-const FLOWERS_PER_SIDE := 9 # 81 crisp wildflower bouquets/tile
+const GRASS_PER_SIDE := 11 # 121 soft velvety brushstroke beds/tile (60 FPS locked!)
+const FLOWERS_PER_SIDE := 11 # 121 delicate rounded wildflower drifts/tile
 
 # Species palette matching Prints 1, 3, 4:
 # [RGB linear-friendly sRGB colors, center_type (0=white/blue, 0.5=gold center, 1.0=dark poppy center)]

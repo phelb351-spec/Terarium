@@ -26,6 +26,8 @@ var _tree_mat: ShaderMaterial
 var _trunk_mat: StandardMaterial3D
 var _reed_mat: ShaderMaterial
 var _occluder_mat: Material
+var _shadow_mat: StandardMaterial3D
+var _shadow_mesh: PlaneMesh
 
 var _cloud_ring: Node3D
 var chunks_loaded_count := 0
@@ -303,6 +305,22 @@ func _setup_shared_materials() -> void:
 	occ_sh.shader = load("res://shaders/depth_occluder.gdshader")
 	_occluder_mat = occ_sh
 
+	# Zero-shadow-map soft painted Ghibli tree & boulder contact shadows (1 draw call/chunk!)
+	var simg := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	for sy in range(32):
+		for sx in range(32):
+			var d := Vector2((float(sx) - 15.5) / 15.5, (float(sy) - 15.5) / 15.5).length()
+			var a := clampf(1.0 - d, 0.0, 1.0)
+			a = pow(a, 1.55) * 0.44
+			simg.set_pixel(sx, sy, Color(0.08, 0.24, 0.30, a))
+	_shadow_mat = StandardMaterial3D.new()
+	_shadow_mat.albedo_texture = ImageTexture.create_from_image(simg)
+	_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shadow_mat.disable_fog = true
+	_shadow_mesh = PlaneMesh.new()
+	_shadow_mesh.size = Vector2(1.0, 1.0)
+
 func _build_indexed_terrain_mesh(ox: float, oz: float, res: int) -> Dictionary:
 	var step := WorldMath.CHUNK_SIZE / float(res)
 	var stride := res + 1
@@ -564,6 +582,7 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 	var reed_xforms: Array[Transform3D] = []
 	var reed_cols: Array[Color] = []
 	var rock_xforms: Array[Transform3D] = []
+	var shadow_xforms: Array[Transform3D] = []
 
 	var bv := WorldMath.get_biome_value(ox + 46.0, oz + 46.0)
 	var tree_target := 24 if bv > 0.0 else 18
@@ -580,17 +599,24 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 		if not _can_place_tree_fast(x, z):
 			continue
 		var h := sample_height_fast(x, z)
-		if sample_normal_fast(x, z).y < 0.78:
+		var gn := sample_normal_fast(x, z)
+		if gn.y < 0.78:
 			continue
 		var yaw := rng.randf() * TAU
+		var s_right := Vector3.FORWARD.cross(gn).normalized()
+		var s_fwd := gn.cross(s_right).normalized()
 		if rng.randf() < 0.52:
 			var sc := rng.randf_range(0.82, 1.28)
 			var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc * rng.randf_range(0.92, 1.18), sc))
 			pine_xforms.append(Transform3D(b, Vector3(x, h - 0.55, z)))
+			var sh_b := Basis(s_right, gn, s_fwd).scaled(Vector3(sc * 9.5, 1.0, sc * 12.0))
+			shadow_xforms.append(Transform3D(sh_b, Vector3(x - 2.1 * sc, h + 0.14, z - 2.0 * sc)))
 		else:
 			var sc := rng.randf_range(0.88, 1.38)
 			var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc * rng.randf_range(0.90, 1.15), sc))
 			broad_xforms.append(Transform3D(b, Vector3(x, h - 0.45, z)))
+			var sh_b := Basis(s_right, gn, s_fwd).scaled(Vector3(sc * 11.2, 1.0, sc * 13.4))
+			shadow_xforms.append(Transform3D(sh_b, Vector3(x - 2.4 * sc, h + 0.14, z - 2.2 * sc)))
 
 	for _i in range(60):
 		var x := ox + rng.randf() * WorldMath.CHUNK_SIZE
@@ -614,6 +640,10 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 		var sc := rng.randf_range(1.2, 3.0)
 		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.55, 0.88), sc * rng.randf_range(0.85, 1.25)))
 		rock_xforms.append(Transform3D(b, Vector3(x, h + sc * 0.14, z)))
+		var rgn := sample_normal_fast(x, z)
+		var rr := Vector3.FORWARD.cross(rgn).normalized()
+		var rf := rgn.cross(rr).normalized()
+		shadow_xforms.append(Transform3D(Basis(rr, rgn, rf).scaled(Vector3(sc * 3.0, 1.0, sc * 3.3)), Vector3(x - 0.7 * sc, h + 0.10, z - 0.65 * sc)))
 
 	_spawn_mm(parent, TreeMeshes.get_pine_trunk(), _trunk_mat, pine_xforms, [], false, 165.0)
 	_spawn_mm(parent, TreeMeshes.get_pine_canopy(), _tree_mat, pine_xforms, [], false, 290.0)
@@ -621,6 +651,7 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 	_spawn_mm(parent, TreeMeshes.get_broadleaf_canopy(), _tree_mat, broad_xforms, [], false, 290.0)
 	_spawn_mm(parent, TreeMeshes.get_reed_cluster(), _reed_mat, reed_xforms, reed_cols, false, 85.0)
 	_spawn_mm(parent, TreeMeshes.get_faceted_boulder(101), _rock_mat, rock_xforms, [], false, 145.0)
+	_spawn_mm(parent, _shadow_mesh, _shadow_mat, shadow_xforms, [], false, 210.0)
 
 func _populate_far_horizon_trees(parent: Node3D, cc: Vector2i, ox: float, oz: float) -> void:
 	var rng := RandomNumberGenerator.new()
