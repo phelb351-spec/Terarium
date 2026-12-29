@@ -298,4 +298,47 @@ func _run_screenshot_tour() -> void:
 		var prims := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		print("CAPTURED: ", fname, " | draw_calls=", dc, " | tris=", prims)
 
+	# 2. 3/4 MID-ANIMATION QA CHECK (Verify separated free hair, waving arm, swinging lantern & grazing head!)
+	hud.visible = false
+	var e_fox: Dictionary = by_type["fox_witch"]
+	(e_fox["arm_l"] as Node3D).rotation = Vector3(-0.35, 0.0, -2.05)
+	(e_fox["arm_r"] as Node3D).rotation = Vector3(-0.22, 0.0, 0.14)
+	(e_fox["hair_back"] as Node3D).rotation = Vector3(0.45, 0.0, -0.15)
+	(e_fox["head"] as Node3D).rotation = Vector3(0.0, 0.15, 0.14)
+	(e_fox["leg_l"] as Node3D).rotation = Vector3(0.50, 0.0, 0.0)
+	(e_fox["leg_r"] as Node3D).rotation = Vector3(-0.45, 0.0, 0.0)
+	var pf: Vector3 = (e_fox["root"] as Node3D).position
+
+	var e_gol: Dictionary = by_type["mech_golem"]
+	(e_gol["arm_heavy"] as Node3D).rotation = Vector3(-1.75, 0.0, -0.38)
+	(e_gol["arm_lantern"] as Node3D).rotation = Vector3(-0.52, 0.0, 0.12)
+	(e_gol["lantern"] as Node3D).rotation = Vector3(0.52, 0.0, 0.18)
+	(e_gol["head"] as Node3D).rotation = Vector3(0.0, 0.22, 0.15)
+	var pg: Vector3 = (e_gol["root"] as Node3D).position
+
+	var e_cow: Dictionary = by_type["zelda_cow"]
+	(e_cow["head"] as Node3D).rotation = Vector3(0.62, 0.10, 0.0)
+	(e_cow["bell"] as Node3D).rotation = Vector3(0.0, 0.0, 0.35)
+	(e_cow["leg_fl"] as Node3D).rotation = Vector3(0.42, 0.0, 0.0)
+	(e_cow["leg_fr"] as Node3D).rotation = Vector3(-0.38, 0.0, 0.0)
+	var pc: Vector3 = (e_cow["root"] as Node3D).position
+
+	var anim_views := [
+		["anim_fox_34", pf + Vector3(2.45, 1.35, 2.75), pf + Vector3(0.0, 1.15, 0.0)],
+		["anim_golem_34", pg + Vector3(3.4, 2.25, 4.6), pg + Vector3(0.0, 2.00, 0.0)],
+		["anim_cow_34", pc + Vector3(2.8, 1.35, 2.6), pc + Vector3(0.0, 0.95, 0.0)],
+	]
+	for av in anim_views:
+		_tour_cam.position = av[1]
+		_tour_cam.look_at(av[2], Vector3.UP)
+		infinite_world.update_streaming(hero.global_position, _tour_cam, 0.016)
+		dynamic_grass.update_center(av[1], _tour_cam, true)
+		enemy_pixel_camera.global_transform = _tour_cam.global_transform
+		enemy_pixel_camera.fov = _tour_cam.fov
+		for _f in range(3):
+			await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(_capture_dir.path_join(String(av[0]) + ".png"))
+		print("CAPTURED_ANIM: ", av[0])
+
 	get_tree().quit(0)
