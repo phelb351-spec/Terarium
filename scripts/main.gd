@@ -187,8 +187,8 @@ func _process(delta: float) -> void:
 
 	var vp_sz := get_viewport().get_visible_rect().size
 	if vp_sz.y > 0.0:
-		var target_h := 216
-		var target_w := maxi(240, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
+		var target_h := 300
+		var target_w := maxi(320, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
 		if enemy_pixel_viewport.size != Vector2i(target_w, target_h):
 			enemy_pixel_viewport.size = Vector2i(target_w, target_h)
 
@@ -209,7 +209,6 @@ func _refresh_hud() -> void:
 func _run_screenshot_tour() -> void:
 	DirAccess.make_dir_recursive_absolute(_capture_dir)
 
-	# 1. LIVE WALK-STRESS BENCHMARK (Move hero 65m across grass tiles & chunk border!)
 	var walk_max_us := 0
 	var walk_sum_us := 0
 	var walk_steps := 45
@@ -226,19 +225,18 @@ func _run_screenshot_tour() -> void:
 		walk_max_us = maxi(walk_max_us, dt_us)
 	print("WALK_BENCHMARK: steps=", walk_steps, " | avg_cpu_ms=", snappedf(float(walk_sum_us) / float(walk_steps) / 1000.0, 0.01), " | max_cpu_ms=", snappedf(float(walk_max_us) / 1000.0, 0.01))
 
-	# Reset hero to spawn for clean visual QA captures
 	_on_reset_hero()
 	infinite_world.update_streaming(hero.global_position, hero.camera, 0.016)
 
 	_tour_cam = Camera3D.new()
-	_tour_cam.fov = 48.0
+	_tour_cam.fov = 46.0
 	_tour_cam.near = 0.15
 	_tour_cam.far = 650.0
 	_tour_cam.cull_mask = 1
 	world_root.add_child(_tour_cam)
 	_tour_cam.make_current()
 
-	# Align the 5 showcase creatures cleanly toward +Z camera for exact side-by-side QA!
+	# Align all 13 showcase creatures cleanly toward +Z camera for exact side-by-side QA!
 	enemies.showcase_freeze = true
 	var by_type: Dictionary = {}
 	for e in enemies.enemies:
@@ -251,20 +249,29 @@ func _run_screenshot_tour() -> void:
 			r.rotation = Vector3.ZERO
 
 	var hp := hero.global_position
-	var p_golem: Vector3 = (by_type["mech_golem"]["root"] as Node3D).position
-	var p_fox: Vector3 = (by_type["fox_witch"]["root"] as Node3D).position
-	var p_slime: Vector3 = (by_type["zelda_slime"]["root"] as Node3D).position
-	var p_scare: Vector3 = (by_type["floating_scarecrow"]["root"] as Node3D).position
-	var p_seelie: Vector3 = (by_type["seelie_spirit"]["root"] as Node3D).position
-
 	var views := [
 		["01_playable_meadow", hp + Vector3(-1.3, 1.32, 3.6), Vector3(8.0, 2.8, -45.0), true],
-		["02_mech_golem", p_golem + Vector3(0.0, 2.10, 5.9), p_golem + Vector3(0.0, 1.95, 0.0), false],
-		["03_fox_witch", p_fox + Vector3(0.0, 1.35, 3.85), p_fox + Vector3(0.0, 1.20, 0.0), false],
-		["04_zelda_slime", p_slime + Vector3(0.0, 0.95, 2.95), p_slime + Vector3(0.0, 0.80, 0.0), false],
-		["05_floating_scarecrow", p_scare + Vector3(0.0, 2.15, 5.10), p_scare + Vector3(0.0, 2.02, 0.0), false],
-		["06_seelie_spirit", p_seelie + Vector3(0.0, 2.25, 3.20), p_seelie + Vector3(0.0, 2.15, 0.0), false],
 	]
+	var shots := [
+		["mech_golem", 2.05, 1.95, 5.8],
+		["fox_witch", 1.30, 1.18, 3.8],
+		["zelda_slime", 0.92, 0.78, 2.85],
+		["floating_scarecrow", 2.12, 2.02, 5.0],
+		["seelie_spirit", 2.25, 2.15, 3.1],
+		["zelda_cow", 1.30, 1.08, 4.1],
+		["retro_zombie", 1.25, 1.12, 3.7],
+		["retro_fox", 0.85, 0.70, 2.75],
+		["skeleton_crossbow", 1.42, 1.28, 4.15],
+		["cute_bird", 0.60, 0.48, 1.95],
+		["retro_owl", 0.78, 0.65, 2.45],
+		["mushroom_sprite", 0.86, 0.72, 2.65],
+		["crystal_crab", 1.05, 0.85, 3.30],
+	]
+	for s in shots:
+		var cid: String = s[0]
+		if by_type.has(cid):
+			var p: Vector3 = (by_type[cid]["root"] as Node3D).position
+			views.append(["c_" + cid, p + Vector3(0.0, float(s[1]), float(s[3])), p + Vector3(0.0, float(s[2]), 0.0), false])
 
 	for _i in range(4):
 		await get_tree().process_frame
@@ -281,7 +288,7 @@ func _run_screenshot_tour() -> void:
 		dynamic_grass.update_center(cam_pos, _tour_cam, true)
 		enemy_pixel_camera.global_transform = _tour_cam.global_transform
 		enemy_pixel_camera.fov = _tour_cam.fov
-		for _f in range(4):
+		for _f in range(3):
 			await get_tree().process_frame
 		await RenderingServer.frame_post_draw
 		var img := get_viewport().get_texture().get_image()
@@ -289,6 +296,6 @@ func _run_screenshot_tour() -> void:
 		img.save_png(out_path)
 		var dc := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		var prims := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
-		print("CAPTURED: ", out_path, " | chunks=", infinite_world.chunks_visible_count, "/", infinite_world.chunks_loaded_count, " | grass_tiles=", dynamic_grass.tiles_visible_count, " | draw_calls=", dc, " | tris=", prims)
+		print("CAPTURED: ", fname, " | draw_calls=", dc, " | tris=", prims)
 
 	get_tree().quit(0)
