@@ -2,15 +2,16 @@ shader_type spatial;
 render_mode unshaded, fog_disabled;
 
 // =========================================================================
-// TERARIUM v0.8 — MATTE PRINT 3 LIMESTONE HERO STONE (NO GLOW!)
+// TERARIUM v0.9 — MATTE PRINT 3 LIMESTONE HERO STONE w/ WARM SUNLIGHT
+// - Unified SUN_DIR + soft sunlit crown + cool lavender-grey underside!
 // =========================================================================
 
-uniform vec3 stone_hi : source_color = vec3(0.76, 0.72, 0.65);
-uniform vec3 stone_mid : source_color = vec3(0.60, 0.56, 0.51);
-uniform vec3 stone_patch : source_color = vec3(0.46, 0.43, 0.42);
-uniform vec3 stone_base : source_color = vec3(0.30, 0.28, 0.34);
+uniform vec3 stone_hi : source_color = vec3(0.84, 0.80, 0.72);
+uniform vec3 stone_mid : source_color = vec3(0.68, 0.64, 0.58);
+uniform vec3 stone_patch : source_color = vec3(0.52, 0.49, 0.47);
+uniform vec3 stone_base : source_color = vec3(0.36, 0.35, 0.42);
 
-const vec3 SUN_DIR = vec3(0.54, 0.66, 0.52);
+const vec3 SUN_DIR = vec3(0.68, 0.62, 0.38);
 
 varying vec3 v_local_pos;
 varying vec3 v_world_normal;
@@ -20,7 +21,7 @@ void vertex() {
 	v_local_pos = VERTEX;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	float ndl = dot(v_world_normal, normalize(SUN_DIR));
-	v_lit = smoothstep(-0.22, 0.55, ndl);
+	v_lit = smoothstep(-0.20, 0.52, ndl);
 }
 
 void fragment() {
@@ -33,10 +34,10 @@ void fragment() {
 	vec3 col = mix(stone_patch, stone_mid, smoothstep(0.18, 0.56, mott));
 	col = mix(col, stone_hi, smoothstep(0.52, 0.88, mott));
 
-	float hemi = smoothstep(-0.70, 0.35, v_world_normal.y);
+	float hemi = smoothstep(-0.68, 0.36, v_world_normal.y);
 	col = mix(stone_base, col, hemi);
 
-	float shade = mix(0.58, 0.98, v_lit);
-	vec3 tint = mix(vec3(0.72, 0.76, 0.90), vec3(1.01, 0.99, 0.92), v_lit);
-	ALBEDO = clamp(col * shade * tint, vec3(0.0), vec3(0.90));
+	float shade = mix(0.64, 1.04, v_lit);
+	vec3 tint = mix(vec3(0.76, 0.82, 0.96), vec3(1.06, 1.02, 0.92), v_lit);
+	ALBEDO = clamp(col * shade * tint, vec3(0.0), vec3(0.92));
 }

@@ -86,11 +86,10 @@ func _build_contact_shadow() -> void:
 	var tex := ImageTexture.create_from_image(img)
 
 	var quad := PlaneMesh.new()
-	quad.size = Vector2(RADIUS * 3.0, RADIUS * 3.0)
-	var smat := StandardMaterial3D.new()
-	smat.albedo_texture = tex
-	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	quad.size = Vector2(RADIUS * 2.8, RADIUS * 3.8)
+	var smat := ShaderMaterial.new()
+	smat.shader = load("res://shaders/ground_shadow.gdshader")
+	smat.set_shader_parameter("shadow_color", Color(0.09, 0.28, 0.28, 0.48))
 
 	shadow_disc = MeshInstance3D.new()
 	shadow_disc.mesh = quad
@@ -282,11 +281,16 @@ func _physics_process(delta: float) -> void:
 		dust_particles.emitting = (is_on_floor() and not in_water and speed > 6.5) or _dash_timer > 0.0
 		splash_particles.emitting = in_water and speed > 1.8
 
-		shadow_disc.global_position = Vector3(position.x, gh + 0.05, position.z)
-		var gn := _sample_n(position.x, position.z)
-		var sx := Vector3.RIGHT.cross(gn).normalized()
-		var sz := gn.cross(sx).normalized()
-		shadow_disc.global_basis = Basis(sz, gn, sx)
+		# Cast hero shadow opposite SUN_DIR.xz (0.68, 0.38) => (-0.36, -0.20)
+		var sh_x := position.x - 0.36
+		var sh_z := position.z - 0.20
+		var sh_y := _sample_h(sh_x, sh_z)
+		shadow_disc.global_position = Vector3(sh_x, sh_y + 0.06, sh_z)
+		var gn := _sample_n(sh_x, sh_z)
+		var sun_flat := Vector3(-0.873, 0.0, -0.488)
+		var sz := (sun_flat - gn * sun_flat.dot(gn)).normalized()
+		var sx := gn.cross(sz).normalized()
+		shadow_disc.global_basis = Basis(sx, gn, sz)
 
 	visual_pivot.scale = Vector3.ONE
 	_update_camera(delta)

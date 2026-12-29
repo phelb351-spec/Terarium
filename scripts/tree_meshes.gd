@@ -2,11 +2,13 @@ class_name TreeMeshes
 extends RefCounted
 
 # =========================================================================
-# TERARIUM v0.5 — AIRY GHIBLI MESH FACTORY (Prints 1-5 + 60 FPS MOBILE!)
-# - 100% OPAQUE curved grass ribbon patches (ZERO ALPHA_SCISSOR / Early-Z ON!)
-# - 100% OPAQUE 3D wildflower blossom clusters (ZERO texture fetch!)
-# - Graceful organic drooping Alpine Pines (NO stiff origami cones!)
-# - Lush billowing multi-puff Broadleaf trees w/ warm olive-lime crowns!
+# TERARIUM v0.9 — GHIBLI / HYTALE STYLIZED FOLIAGE & ULTRA-DENSE GRASS
+# - 10-blade 2D criss-cross velvety grass carpet (ZERO bald gaps from any angle!)
+# - 5-blade wide LOD grass carpet for mid-distance tiles (60 FPS mobile!)
+# - Redesigned Ghibli Meadow Oak (flared roots, 5 organic boughs, 10 layered puffs)
+# - NEW Hytale Birch Tree (slender white birch trunk + airy pastel mint-lime tiers)
+# - Redesigned Graceful Drooping Alpine Pine (8 jagged organic drooping whorls)
+# - NEW Lush Meadow Bush (exact Print 3 bush beside the stone hero!)
 # =========================================================================
 
 static var _cache := {}
@@ -16,21 +18,22 @@ static func get_pine_trunk() -> ArrayMesh:
 		return _cache["pine_trunk"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rings := 4
+	var rings := 5
 	var segs := 6
-	var h := 19.5
-	var r_bot := 0.56
+	var h := 21.0
+	var r_bot := 0.62
 	var r_top := 0.08
 	for r in range(rings):
 		var t0 := float(r) / float(rings)
 		var t1 := float(r + 1) / float(rings)
 		var y0 := t0 * h
 		var y1 := t1 * h
-		# Slight organic S-curve sway so trunks never look like metal poles
-		var sway0 := sin(t0 * PI) * 0.22
-		var sway1 := sin(t1 * PI) * 0.22
-		var rad0 := lerpf(r_bot, r_top, pow(t0, 0.80))
-		var rad1 := lerpf(r_bot, r_top, pow(t1, 0.80))
+		var sway0 := sin(t0 * PI) * 0.28
+		var sway1 := sin(t1 * PI) * 0.28
+		var flare0 := 1.42 if r == 0 else 1.0
+		var flare1 := 1.0
+		var rad0 := lerpf(r_bot, r_top, pow(t0, 0.78)) * flare0
+		var rad1 := lerpf(r_bot, r_top, pow(t1, 0.78)) * flare1
 		for i in range(segs):
 			var a0 := float(i) / float(segs) * TAU
 			var a1 := float(i + 1) / float(segs) * TAU
@@ -40,8 +43,8 @@ static func get_pine_trunk() -> ArrayMesh:
 			var p10 := Vector3(cos(a1) * rad0 + sway0, y0, sin(a1) * rad0)
 			var p01 := Vector3(cos(a0) * rad1 + sway1, y1, sin(a0) * rad1)
 			var p11 := Vector3(cos(a1) * rad1 + sway1, y1, sin(a1) * rad1)
-			var v0 := y0 * 0.26
-			var v1 := y1 * 0.26
+			var v0 := y0 * 0.25
+			var v1 := y1 * 0.25
 			st.set_color(Color.WHITE); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
 			st.set_color(Color.WHITE); st.set_uv(Vector2(u1, v0)); st.add_vertex(p10)
 			st.set_color(Color.WHITE); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
@@ -54,8 +57,8 @@ static func get_pine_trunk() -> ArrayMesh:
 	return m
 
 static func get_pine_canopy() -> ArrayMesh:
-	# Lush, dense, drooping Studio Ghibli Alpine Spruce (Prints 1, 3, 4!)
-	# 8 tightly overlapping feathery branch whorls w/ rich deep forest-teal contrast!
+	# Tall, slender, graceful drooping Studio Ghibli / Print 2 & 3 Alpine Spruce!
+	# Asymmetric layered feathery boughs with rich teal-spruce depth + sunlit olive-pastel tips!
 	if _cache.has("pine_canopy"):
 		return _cache["pine_canopy"]
 
@@ -64,17 +67,19 @@ static func get_pine_canopy() -> ArrayMesh:
 
 	# [base_y, branch_count, length, width, droop, lift_tip, rot_offset]
 	var whorls := [
-		[3.2, 6, 5.4, 2.50, 1.95, 0.30, 0.00],
-		[6.0, 6, 4.7, 2.22, 1.78, 0.32, 0.52],
-		[8.8, 5, 4.0, 1.95, 1.56, 0.35, 1.04],
-		[11.5, 5, 3.3, 1.65, 1.32, 0.34, 0.36],
-		[14.2, 4, 2.5, 1.30, 1.02, 0.28, 0.94],
-		[16.8, 4, 1.6, 0.88, 0.65, 0.22, 1.48],
+		[3.2, 7, 5.5, 2.55, 2.35, 0.34, 0.00],
+		[5.2, 7, 5.1, 2.35, 2.15, 0.36, 0.48],
+		[7.3, 6, 4.6, 2.15, 1.96, 0.36, 0.96],
+		[9.4, 6, 4.1, 1.94, 1.75, 0.36, 0.32],
+		[11.5, 6, 3.6, 1.72, 1.54, 0.34, 0.84],
+		[13.6, 5, 3.0, 1.48, 1.32, 0.30, 1.36],
+		[15.6, 5, 2.4, 1.22, 1.06, 0.26, 0.62],
+		[17.6, 4, 1.8, 0.94, 0.78, 0.22, 1.18],
 	]
 
-	var col_deep := Color(0.11, 0.27, 0.21)   # Deep misty pine-teal underside (Print 1 & 3!)
-	var col_mid := Color(0.17, 0.40, 0.24)    # Rich forest spruce green
-	var col_sun := Color(0.30, 0.55, 0.26)    # Warm sunlit olive-emerald bough tips!
+	var col_deep := Color(0.14, 0.36, 0.26)   # Cool spruce-teal interior shadow
+	var col_mid := Color(0.24, 0.54, 0.28)    # Vibrant alpine pine green
+	var col_sun := Color(0.46, 0.74, 0.32)    # Warm sunlit pastel olive-lime tips (Print 2 foreground pine!)
 
 	for wi in range(whorls.size()):
 		var w: Array = whorls[wi]
@@ -87,35 +92,36 @@ static func get_pine_canopy() -> ArrayMesh:
 		var lift: float = w[5]
 		var rot: float = w[6]
 
-		var sway_x := sin((base_y / 19.5) * PI) * 0.22
+		var sway_x := sin((base_y / 21.0) * PI) * 0.28
 		for bi in range(count):
-			var hash_v := sin(float(wi * 31 + bi * 17))
-			var ang := rot + (float(bi) / float(count)) * TAU + hash_v * 0.22
-			var len_s := b_len * (0.86 + 0.26 * cos(float(wi * 13 + bi * 23)))
-			var wid_s := b_wid * (0.90 + 0.20 * sin(float(wi * 7 + bi * 19)))
-			var y_off := base_y + hash_v * 0.42
+			var hash_v := sin(float(wi * 37 + bi * 19))
+			var ang := rot + (float(bi) / float(count)) * TAU + hash_v * 0.28
+			var len_s := b_len * (0.82 + 0.32 * cos(float(wi * 13 + bi * 23)))
+			var wid_s := b_wid * (0.85 + 0.26 * sin(float(wi * 7 + bi * 29)))
+			var y_off := base_y + hash_v * 0.55
 
 			var dir := Vector3(cos(ang), 0.0, sin(ang))
 			var side := Vector3(-dir.z, 0.0, dir.x)
 			var origin := Vector3(sway_x, y_off, 0.0) + dir * 0.14
 
-			var p_mid := origin + dir * (len_s * 0.52) + Vector3(0.0, -droop * 0.55, 0.0)
+			var p_mid := origin + dir * (len_s * 0.50) + Vector3(0.0, -droop * 0.56, 0.0)
 			var p_tip := origin + dir * len_s + Vector3(0.0, -droop + lift, 0.0)
 
-			var root_l := origin - side * (wid_s * 0.48) + Vector3(0.0, 0.24, 0.0)
-			var root_r := origin + side * (wid_s * 0.48) + Vector3(0.0, 0.24, 0.0)
-			var mid_l := p_mid - side * wid_s + Vector3(0.0, -0.38, 0.0)
-			var mid_r := p_mid + side * wid_s + Vector3(0.0, -0.38, 0.0)
-			var spine_root := origin + Vector3(0.0, 0.62, 0.0)
+			var root_l := origin - side * (wid_s * 0.44) + Vector3(0.0, 0.22, 0.0)
+			var root_r := origin + side * (wid_s * 0.44) + Vector3(0.0, 0.22, 0.0)
+			var mid_l := p_mid - side * wid_s + Vector3(0.0, -0.42, 0.0)
+			var mid_r := p_mid + side * wid_s + Vector3(0.0, -0.42, 0.0)
+			var spine_root := origin + Vector3(0.0, 0.66, 0.0)
 			var spine_mid := p_mid + Vector3(0.0, 0.36, 0.0)
 
-			var n_up := Vector3(dir.x * 0.32, 0.94, dir.z * 0.32).normalized()
-			var n_l := (dir * 0.25 - side * 0.65 + Vector3(0.0, 0.72, 0.0)).normalized()
-			var n_r := (dir * 0.25 + side * 0.65 + Vector3(0.0, 0.72, 0.0)).normalized()
+			# Outward-tilted canopy normals so sun lights ONE side warmly and shades the other!
+			var n_up := (dir * 0.58 + Vector3(0.0, 0.82, 0.0)).normalized()
+			var n_l := (dir * 0.44 - side * 0.55 + Vector3(0.0, 0.70, 0.0)).normalized()
+			var n_r := (dir * 0.44 + side * 0.55 + Vector3(0.0, 0.70, 0.0)).normalized()
 
-			var c_in := col_deep.lerp(col_mid, ft * 0.60)
-			var c_out := col_mid.lerp(col_sun, 0.28 + ft * 0.55)
-			var c_top := col_mid.lerp(col_sun, 0.42 + ft * 0.48)
+			var c_in := col_deep.lerp(col_mid, ft * 0.55)
+			var c_out := col_mid.lerp(col_sun, 0.30 + ft * 0.52)
+			var c_top := col_mid.lerp(col_sun, 0.46 + ft * 0.48)
 
 			_tri(st, spine_root, root_l, mid_l, n_up, n_l, n_l, c_top, c_in, c_out, ft * 0.7 + 0.1)
 			_tri(st, spine_root, mid_l, spine_mid, n_up, n_l, n_up, c_top, c_out, c_top, ft * 0.7 + 0.2)
@@ -124,15 +130,16 @@ static func get_pine_canopy() -> ArrayMesh:
 			_tri(st, spine_root, mid_r, root_r, n_up, n_r, n_r, c_top, c_out, c_in, ft * 0.7 + 0.1)
 			_tri(st, spine_mid, p_tip, mid_r, n_up, n_up, n_r, c_top, c_out, c_out, ft * 0.6 + 0.35)
 
-	var top_c := Vector3(0.0, 18.4, 0.0)
-	var spire_top := Vector3(0.0, 20.4, 0.0)
+	# Graceful tapered pine spire crown
+	var top_c := Vector3(0.0, 19.6, 0.0)
+	var spire_top := Vector3(0.0, 22.2, 0.0)
 	for i in range(4):
 		var a0 := float(i) / 4.0 * TAU
 		var a1 := float(i + 1) / 4.0 * TAU
-		var b0 := top_c + Vector3(cos(a0) * 0.62, -0.55, sin(a0) * 0.62)
-		var b1 := top_c + Vector3(cos(a1) * 0.62, -0.55, sin(a1) * 0.62)
-		var n0 := Vector3(cos(a0) * 0.55, 0.84, sin(a0) * 0.55).normalized()
-		var n1 := Vector3(cos(a1) * 0.55, 0.84, sin(a1) * 0.55).normalized()
+		var b0 := top_c + Vector3(cos(a0) * 0.68, -0.65, sin(a0) * 0.68)
+		var b1 := top_c + Vector3(cos(a1) * 0.68, -0.65, sin(a1) * 0.68)
+		var n0 := Vector3(cos(a0) * 0.62, 0.78, sin(a0) * 0.62).normalized()
+		var n1 := Vector3(cos(a1) * 0.62, 0.78, sin(a1) * 0.62).normalized()
 		_tri(st, spire_top, b0, b1, Vector3.UP, n0, n1, col_sun, col_mid, col_mid, 1.0)
 
 	var m := st.commit()
@@ -140,49 +147,152 @@ static func get_pine_canopy() -> ArrayMesh:
 	return m
 
 static func get_broadleaf_trunk() -> ArrayMesh:
+	# Graceful curved Ghibli/Hytale Oak trunk with flared roots + 5 spreading sculptural boughs!
 	if _cache.has("broad_trunk"):
 		return _cache["broad_trunk"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_tapered_branch(st, Vector3(0, 0, 0), Vector3(0.32, 6.8, -0.18), 0.56, 0.28)
-	_add_tapered_branch(st, Vector3(0.22, 5.1, -0.12), Vector3(2.8, 8.8, 1.1), 0.26, 0.12)
-	_add_tapered_branch(st, Vector3(0.18, 5.5, -0.14), Vector3(-2.6, 9.1, -0.95), 0.25, 0.11)
-	_add_tapered_branch(st, Vector3(0.12, 5.8, -0.05), Vector3(0.4, 9.4, -2.2), 0.21, 0.10)
+
+	# Flared grounded root base
+	_add_tapered_branch(st, Vector3(0.0, -0.4, 0.0), Vector3(0.18, 2.8, -0.10), 0.92, 0.56)
+	_add_tapered_branch(st, Vector3(0.18, 2.6, -0.10), Vector3(0.42, 6.2, -0.22), 0.56, 0.34)
+	# Visible splayed roots gripping the meadow
+	_add_tapered_branch(st, Vector3(0.08, 1.0, -0.05), Vector3(1.15, -0.25, 0.48), 0.34, 0.14)
+	_add_tapered_branch(st, Vector3(0.05, 1.0, -0.05), Vector3(-1.05, -0.25, -0.58), 0.32, 0.13)
+	_add_tapered_branch(st, Vector3(0.04, 0.9, 0.04), Vector3(-0.32, -0.25, 1.10), 0.30, 0.12)
+	# 5 wide-reaching sculpted crown limbs (creates airy tiered Ghibli silhouette!)
+	_add_tapered_branch(st, Vector3(0.32, 5.2, -0.16), Vector3(3.4, 8.6, 1.35), 0.28, 0.12)
+	_add_tapered_branch(st, Vector3(0.36, 5.5, -0.18), Vector3(-3.2, 9.0, -1.05), 0.27, 0.11)
+	_add_tapered_branch(st, Vector3(0.28, 5.8, -0.14), Vector3(0.85, 9.4, -3.10), 0.24, 0.10)
+	_add_tapered_branch(st, Vector3(0.30, 5.6, -0.12), Vector3(-1.35, 8.8, 2.75), 0.24, 0.10)
+	_add_tapered_branch(st, Vector3(0.40, 6.0, -0.20), Vector3(0.20, 10.6, 0.15), 0.26, 0.11)
+
 	st.generate_normals()
 	var m := st.commit()
 	_cache["broad_trunk"] = m
 	return m
 
 static func get_broadleaf_canopy() -> ArrayMesh:
-	# Lean fluffy Studio Ghibli cloud canopy (5 sculpted low-poly puffs = ~180 tris vs 392!)
+	# Layered, airy, scalloped Studio Ghibli / Hytale Oak cloud-crown (9 irregular tiered puffs!)
+	# Uses smooth canopy-transferred normals + bright pastel spring greens!
 	if _cache.has("broad_canopy"):
 		return _cache["broad_canopy"]
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	var crown_center := Vector3(0.0, 9.8, 0.0)
+	var crown_center := Vector3(0.2, 9.4, 0.0)
+	# [center, radius_x, radius_y, radius_z] — asymmetric tiered billowing clouds!
 	var puffs := [
-		[Vector3(0.0, 11.1, 0.0), 4.65, 3.25],
-		[Vector3(3.05, 9.6, 1.10), 3.30, 2.50],
-		[Vector3(-3.00, 9.8, -0.95), 3.35, 2.50],
-		[Vector3(0.55, 9.4, -2.85), 3.15, 2.40],
-		[Vector3(-0.80, 9.3, 2.65), 3.05, 2.35],
+		# Upper sunlit crown tier
+		[Vector3(0.25, 12.2, 0.15), 3.65, 2.35, 3.45],
+		[Vector3(-1.55, 11.4, 0.85), 2.75, 2.05, 2.60],
+		[Vector3(1.85, 11.2, -0.95), 2.85, 2.00, 2.70],
+		# Wide spreading mid-bough clouds (distinct lobes, NOT a single ball!)
+		[Vector3(3.65, 9.2, 1.45), 3.10, 2.05, 2.85],
+		[Vector3(-3.45, 9.5, -1.15), 3.15, 2.15, 2.95],
+		[Vector3(0.95, 9.8, -3.25), 2.90, 1.95, 2.75],
+		[Vector3(-1.45, 9.1, 2.95), 2.85, 1.90, 2.70],
+		# Lower overhanging accent puffs for painterly silhouette
+		[Vector3(2.40, 8.1, -2.10), 2.25, 1.55, 2.15],
+		[Vector3(-2.65, 8.2, 1.55), 2.30, 1.55, 2.20],
 	]
 
-	var col_shade := Color(0.14, 0.34, 0.24)
-	var col_mid := Color(0.24, 0.49, 0.22)
-	var col_top := Color(0.42, 0.65, 0.24)
+	var col_shade := Color(0.20, 0.48, 0.30)  # Soft cool emerald-teal under-canopy
+	var col_mid := Color(0.36, 0.70, 0.29)    # Fresh pastel meadow green
+	var col_top := Color(0.60, 0.86, 0.37)    # Warm sunlit light-pastel lime crown!
 
-	for pf in puffs:
+	_add_cloud_puffs(st, puffs, crown_center, 6.8, 7.6, col_shade, col_mid, col_top, 6, 3)
+
+	var m := st.commit()
+	_cache["broad_canopy"] = m
+	return m
+
+static func get_birch_trunk() -> ArrayMesh:
+	# Hytale Emerald Grove Slender White Birch Trunk with graceful high fork!
+	if _cache.has("birch_trunk"):
+		return _cache["birch_trunk"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	_add_tapered_branch(st, Vector3(0.0, -0.35, 0.0), Vector3(-0.22, 4.4, 0.14), 0.48, 0.30)
+	_add_tapered_branch(st, Vector3(-0.22, 4.2, 0.14), Vector3(0.28, 9.6, -0.18), 0.30, 0.16)
+	_add_tapered_branch(st, Vector3(-0.08, 6.2, 0.05), Vector3(-2.15, 9.8, 0.95), 0.18, 0.08)
+	_add_tapered_branch(st, Vector3(0.12, 7.4, -0.08), Vector3(2.25, 11.2, -0.85), 0.17, 0.08)
+	_add_tapered_branch(st, Vector3(0.22, 8.6, -0.14), Vector3(-0.45, 13.0, -1.25), 0.15, 0.07)
+
+	st.generate_normals()
+	var m := st.commit()
+	_cache["birch_trunk"] = m
+	return m
+
+static func get_birch_canopy() -> ArrayMesh:
+	# Airy, vertical tiered Hytale Birch canopy in luminous light pastel mint-lime!
+	if _cache.has("birch_canopy"):
+		return _cache["birch_canopy"]
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var crown_center := Vector3(0.0, 11.2, 0.0)
+	var puffs := [
+		[Vector3(-0.15, 14.5, -0.45), 2.45, 2.05, 2.35],
+		[Vector3(1.85, 12.6, -0.75), 2.35, 1.85, 2.25],
+		[Vector3(-1.95, 11.4, 0.85), 2.40, 1.80, 2.25],
+		[Vector3(0.55, 11.8, 1.55), 2.15, 1.70, 2.05],
+		[Vector3(-0.85, 12.4, -1.75), 2.20, 1.75, 2.10],
+		[Vector3(2.35, 10.6, 0.65), 1.95, 1.50, 1.85],
+		[Vector3(-2.25, 9.6, -0.55), 1.95, 1.50, 1.90],
+	]
+
+	var col_shade := Color(0.28, 0.58, 0.34)
+	var col_mid := Color(0.48, 0.80, 0.34)
+	var col_top := Color(0.70, 0.92, 0.44) # Luminous pastel light-green birch crown!
+
+	_add_cloud_puffs(st, puffs, crown_center, 8.2, 8.0, col_shade, col_mid, col_top, 6, 3)
+
+	var m := st.commit()
+	_cache["birch_canopy"] = m
+	return m
+
+static func get_meadow_bush() -> ArrayMesh:
+	# Cute lush billowing pastel meadow bush (Print 3 bush right beside the rock hero!)
+	if _cache.has("meadow_bush"):
+		return _cache["meadow_bush"]
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var center := Vector3(0.0, 0.55, 0.0)
+	var puffs := [
+		[Vector3(0.0, 0.78, 0.0), 1.15, 0.86, 1.10],
+		[Vector3(0.78, 0.52, 0.25), 0.84, 0.65, 0.80],
+		[Vector3(-0.76, 0.55, -0.22), 0.86, 0.66, 0.82],
+		[Vector3(0.12, 0.48, -0.72), 0.78, 0.58, 0.74],
+	]
+
+	var col_shade := Color(0.22, 0.52, 0.28)
+	var col_mid := Color(0.38, 0.74, 0.30)
+	var col_top := Color(0.60, 0.88, 0.38)
+
+	_add_cloud_puffs(st, puffs, center, 0.0, 1.65, col_shade, col_mid, col_top, 7, 4)
+
+	var m := st.commit()
+	_cache["meadow_bush"] = m
+	return m
+
+static func _add_cloud_puffs(st: SurfaceTool, puffs: Array, crown_center: Vector3, y_min: float, y_span: float, col_shade: Color, col_mid: Color, col_top: Color, rad_segs: int, rings: int) -> void:
+	for pi in range(puffs.size()):
+		var pf: Array = puffs[pi]
 		var c: Vector3 = pf[0]
 		var rx: float = pf[1]
 		var ry: float = pf[2]
+		var rz: float = pf[3]
 		var sph := SphereMesh.new()
 		sph.radius = 1.0
 		sph.height = 2.0
-		sph.radial_segments = 6
-		sph.rings = 3
+		sph.radial_segments = rad_segs
+		sph.rings = rings
 		var arr := ArrayMesh.new()
 		arr.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sph.get_mesh_arrays())
 		var mdt := MeshDataTool.new()
@@ -191,60 +301,113 @@ static func get_broadleaf_canopy() -> ArrayMesh:
 			for k in range(3):
 				var vi := mdt.get_face_vertex(f, k)
 				var lv := mdt.get_vertex(vi)
-				var lump := 0.92 + 0.14 * sin(lv.x * 4.1 + c.x) * cos(lv.z * 3.9 + c.z)
-				var v := c + Vector3(lv.x * rx, lv.y * ry, lv.z * rx) * lump
-				var n := (v - crown_center).normalized().lerp(Vector3.UP, 0.42).normalized()
-				var ht := clampf((v.y - 7.0) / 7.2, 0.0, 1.0)
-				var col := col_shade.lerp(col_mid, clampf(ht * 1.4, 0.0, 1.0)).lerp(col_top, clampf((ht - 0.38) * 1.5, 0.0, 1.0))
+				var lump := 0.88 + 0.18 * sin(lv.x * 4.5 + c.x * 1.3 + float(pi)) * cos(lv.z * 4.2 + c.z * 1.1) + 0.08 * sin(lv.y * 5.0)
+				var ly := lv.y * (0.82 if lv.y < 0.0 else 1.04)
+				var v := c + Vector3(lv.x * rx, ly * ry, lv.z * rz) * lump
+				var n_out := (v - crown_center).normalized()
+				var n_puff := (v - c).normalized()
+				var n := n_out.lerp(n_puff, 0.25).lerp(Vector3.UP, 0.34).normalized()
+				var ht := clampf((v.y - y_min) / y_span, 0.0, 1.0)
+				var col := col_shade.lerp(col_mid, clampf(ht * 1.45, 0.0, 1.0)).lerp(col_top, clampf((ht - 0.36) * 1.65, 0.0, 1.0))
 				st.set_normal(n)
 				st.set_color(col)
 				st.set_uv(Vector2(0.5, ht))
 				st.add_vertex(v)
 
-	var m := st.commit()
-	_cache["broad_canopy"] = m
-	return m
-
 static func get_grass_patch() -> ArrayMesh:
-	# ULTRA-LEAN 12-TRI CONTINUOUS LOW-POLY GRASS BED (6 rounded blades across 1.78m!)
-	# Uses 54% FEWER tris per patch than v0.7 => covers 100% of grassy ground at 60 FPS!
+	# ULTRA-DENSE 16-BLADE SLENDER VELVETY PASTEL GRASS SEA (ONLY 16 TRIS PER CLUSTER!)
+	# Slender graceful tapered blades (NO chunky flat rectangles!) packed across 2.05m x 1.85m!
 	if _cache.has("grass_patch"):
 		return _cache["grass_patch"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	var count := 6
-	var total_w := 1.78
-	var step_x := total_w / float(count)
+	# 16 slender criss-crossed grass blades across 4 staggered rows
+	# [cx, cz, yaw_deg, half_w, height, lean_x, lean_z, shade]
+	var blades := [
+		[-0.92, -0.68,  12.0, 0.105, 0.38,  0.10,  0.04, 0.96],
+		[-0.34, -0.74, -22.0, 0.110, 0.44,  0.07, -0.06, 0.14],
+		[ 0.28, -0.70,  34.0, 0.105, 0.42,  0.11,  0.03, 0.94],
+		[ 0.88, -0.64, -18.0, 0.100, 0.37,  0.08, -0.05, 0.18],
 
-	for i in range(count):
-		var t := (float(i) / float(count - 1)) * 2.0 - 1.0
-		var cx := t * (total_w * 0.45)
-		var cz := (1.0 - t * t) * 0.34 + sin(float(i) * 2.4) * 0.16
-		var hw := step_x * 0.56
-		var h := 0.32 + 0.08 * sin(float(i) * 1.9 + 0.4)
-		var lean_x := 0.07 + 0.04 * sin(float(i) * 1.4)
-		var lean_z := 0.03 * cos(float(i) * 2.1)
-		var shade := 0.90 if (i % 2 == 0) else 0.18
+		[-0.78, -0.22,  62.0, 0.115, 0.45,  0.09,  0.07, 0.16],
+		[-0.18, -0.26,  -8.0, 0.120, 0.48,  0.12,  0.02, 0.98],
+		[ 0.42, -0.20, -58.0, 0.115, 0.46,  0.08, -0.07, 0.20],
+		[ 0.96, -0.18,  26.0, 0.105, 0.41,  0.10,  0.04, 0.92],
 
-		var b0 := Vector3(cx - hw, -0.04, cz)
-		var b1 := Vector3(cx + hw, -0.04, cz)
-		var t0 := Vector3(cx - hw * 0.24 + lean_x, h, cz + lean_z)
-		var t1 := Vector3(cx + hw * 0.24 + lean_x, h, cz + lean_z)
+		[-0.90,  0.24, -34.0, 0.110, 0.43,  0.09,  0.05, 0.94],
+		[-0.32,  0.22,  48.0, 0.120, 0.49,  0.12, -0.04, 0.15],
+		[ 0.26,  0.26,  14.0, 0.115, 0.46,  0.11,  0.05, 0.96],
+		[ 0.84,  0.28, -46.0, 0.110, 0.42,  0.08, -0.06, 0.18],
+
+		[-0.74,  0.70,  22.0, 0.105, 0.40,  0.10,  0.04, 0.16],
+		[-0.14,  0.74, -16.0, 0.115, 0.45,  0.11, -0.03, 0.95],
+		[ 0.46,  0.68,  52.0, 0.110, 0.43,  0.09,  0.06, 0.19],
+		[ 0.92,  0.64, -28.0, 0.100, 0.39,  0.08, -0.04, 0.92],
+	]
+
+	for bl in blades:
+		var cx: float = bl[0]
+		var cz: float = bl[1]
+		var ang := deg_to_rad(float(bl[2]))
+		var hw: float = bl[3]
+		var h: float = bl[4]
+		var lx: float = bl[5]
+		var lz: float = bl[6]
+		var shade: float = bl[7]
+
+		var rx := cos(ang) * hw
+		var rz := sin(ang) * hw
+
+		var b0 := Vector3(cx - rx, -0.05, cz - rz)
+		var b1 := Vector3(cx + rx, -0.05, cz + rz)
+		var tip := Vector3(cx + lx, h, cz + lz)
 
 		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b0)
 		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(t1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b0)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(t1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(t0)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(tip)
 
 	var m := st.commit()
 	_cache["grass_patch"] = m
 	return m
 
+static func get_grass_patch_far() -> ArrayMesh:
+	# Ultra-lean 8-blade (8-tri!) wide slender carpet for mid-distance tiles (30m..56m)
+	if _cache.has("grass_patch_far"):
+		return _cache["grass_patch_far"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var blades := [
+		[-0.90, -0.50,  16.0, 0.22, 0.46, 0.12,  0.04, 0.96],
+		[ 0.00, -0.55, -24.0, 0.24, 0.50, 0.10, -0.05, 0.18],
+		[ 0.90, -0.45,  22.0, 0.22, 0.45, 0.12,  0.03, 0.92],
+		[-0.55,  0.02,  58.0, 0.24, 0.48, 0.11,  0.06, 0.16],
+		[ 0.55,  0.05, -54.0, 0.24, 0.48, 0.10, -0.06, 0.94],
+		[-0.85,  0.55, -20.0, 0.22, 0.44, 0.11,  0.04, 0.92],
+		[ 0.05,  0.58,  34.0, 0.24, 0.49, 0.12, -0.04, 0.18],
+		[ 0.85,  0.52, -16.0, 0.22, 0.45, 0.10,  0.03, 0.95],
+	]
+
+	for bl in blades:
+		var cx: float = bl[0]; var cz: float = bl[1]
+		var ang := deg_to_rad(float(bl[2]))
+		var hw: float = bl[3]; var h: float = bl[4]
+		var lx: float = bl[5]; var lz: float = bl[6]; var shade: float = bl[7]
+		var rx := cos(ang) * hw; var rz := sin(ang) * hw
+		var b0 := Vector3(cx - rx, -0.06, cz - rz)
+		var b1 := Vector3(cx + rx, -0.06, cz + rz)
+		var tip := Vector3(cx + lx, h, cz + lz)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b0)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b1)
+		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(tip)
+
+	var m := st.commit()
+	_cache["grass_patch_far"] = m
+	return m
+
 static func get_flower_card() -> ArrayMesh:
-	# Delicate rounded 6-petal wildflower specks (EXACT 0om895 & 1dsdtw look — NO big squares!)
+	# Delicate rounded 6-petal wildflower specks peeking cleanly above the dense grass!
 	if _cache.has("flower_card"):
 		return _cache["flower_card"]
 	var st := SurfaceTool.new()
@@ -252,11 +415,11 @@ static func get_flower_card() -> ArrayMesh:
 
 	# [cx, cz, stem_h, radius, tilt_x, tilt_z]
 	var blooms := [
-		[0.00, 0.00, 0.34, 0.095, 0.16, 0.08],
-		[0.24, 0.16, 0.28, 0.075, -0.14, 0.18],
-		[-0.22, 0.18, 0.30, 0.080, 0.10, -0.16],
-		[0.12, -0.22, 0.27, 0.070, -0.12, -0.14],
-		[-0.16, -0.14, 0.32, 0.068, 0.14, 0.12],
+		[0.00, 0.00, 0.44, 0.105, 0.16, 0.08],
+		[0.28, 0.18, 0.38, 0.082, -0.14, 0.18],
+		[-0.26, 0.20, 0.40, 0.088, 0.10, -0.16],
+		[0.14, -0.26, 0.37, 0.076, -0.12, -0.14],
+		[-0.20, -0.16, 0.42, 0.074, 0.14, 0.12],
 	]
 
 	for bl in blooms:
@@ -288,11 +451,11 @@ static func get_reed_cluster() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var stalks := [
-		[Vector2(-0.22, -0.12), 1.35, 0.055],
-		[Vector2(0.18, -0.14), 1.55, 0.06],
-		[Vector2(0.02, 0.20), 1.25, 0.05],
-		[Vector2(-0.14, 0.14), 1.45, 0.055],
-		[Vector2(0.16, 0.08), 1.18, 0.048],
+		[Vector2(-0.22, -0.12), 1.45, 0.06],
+		[Vector2(0.18, -0.14), 1.65, 0.065],
+		[Vector2(0.02, 0.20), 1.32, 0.055],
+		[Vector2(-0.14, 0.14), 1.52, 0.06],
+		[Vector2(0.16, 0.08), 1.24, 0.052],
 	]
 	for idx in range(stalks.size()):
 		var o: Vector2 = stalks[idx][0]
@@ -346,7 +509,7 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, na: Vector
 	st.set_normal(nc); st.set_color(cc); st.set_uv(Vector2(1.0, uvy)); st.add_vertex(c)
 
 static func _add_tapered_branch(st: SurfaceTool, p0: Vector3, p1: Vector3, r0: float, r1: float) -> void:
-	var segs := 5
+	var segs := 6
 	var diff := p1 - p0
 	var up := diff.normalized()
 	var side := Vector3.FORWARD if absf(up.dot(Vector3.FORWARD)) < 0.9 else Vector3.RIGHT

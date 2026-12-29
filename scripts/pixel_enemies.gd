@@ -944,8 +944,8 @@ func update_biome_spawns(player_pos: Vector3) -> void:
 			if bname == "Margem do Lago" or bname == "Enseada do Jacare":
 				if wy > -1.2 and wy < 2.2:
 					_spawn_swamp_gator(Vector2(wx, wz), float(h_val % 6), true)
-			elif bname == "Picos Alpinos":
-				if wy > 28.0:
+			elif bname == "Picos Alpinos" or bname == "Planalto dos Penhascos":
+				if wy > 20.0:
 					_spawn_moss_golem(Vector2(wx, wz), true)
 			elif bname == "Floresta dos Pinheiros":
 				if pick == 0:
@@ -954,6 +954,13 @@ func update_biome_spawns(player_pos: Vector3) -> void:
 					_spawn_forest_fox(Vector2(wx, wz), true)
 				else:
 					_spawn_scarecrow(Vector2(wx, wz))
+			elif bname == "Bosque de Betulas":
+				if pick == 0:
+					_spawn_forest_fox(Vector2(wx, wz), true)
+				elif pick == 1:
+					_spawn_mushroom_imp(Vector2(wx, wz), true)
+				else:
+					_spawn_meadow_sheep(Vector2(wx, wz), float(h_val % 6), true)
 			elif bname == "Ruinas Antigas":
 				_spawn_ember_wisp(Vector2(wx, wz), true)
 			else:

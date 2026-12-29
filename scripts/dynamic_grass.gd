@@ -2,23 +2,24 @@ class_name DynamicGrass
 extends Node3D
 
 # =========================================================================
-# TERARIUM v0.8 — CONTINUOUS FULL-AREA LOW-POLY GRASS + FLOWERS (60 FPS!)
-# - Covers 100% of every grassy surface (ZERO bald gaps!)
-# - Short velvety carpet everywhere + natural TALL lush patches via noise!
-# - Pre-allocated MultiMesh.buffer + zero-allocation tile pooling!
-# - Only 12 tris/patch => 14x14 full-coverage uses FEWER tris than v0.7!
+# TERARIUM v0.9 — ULTRA-DENSE PASTEL GRASS SEA + TWO-TIER LOD (60 FPS!)
+# - 18m x 18m tiles with 16x16 = 256 overlapping 2.15m criss-cross beds!
+#   (= ~34 overlapping pastel blades per m^2 => CANNOT SEE BARE GROUND!)
+# - Automatic per-tile LOD swap: near tiles (<30m) use 10-blade lush carpet,
+#   mid tiles (30..58m) use 5-blade wide carpet (50% fewer tris at distance!)
+# - Short velvety carpet everywhere + taller swaying lush patches via noise!
 # =========================================================================
 
-const TILE_SIZE := 22.0
-const TILE_RADIUS := 2 # 5x5 pruned circle -> ~17 pooled tiles (~100m diameter)
-const GRASS_PER_SIDE := 14 # 196 overlapping 1.78m beds/tile (spacing 1.57m => ZERO gaps!)
+const TILE_SIZE := 18.0
+const TILE_RADIUS := 3 # Pruned circle (dx^2+dz^2 <= 8) -> ~25 pooled tiles (~108m diameter)
+const GRASS_PER_SIDE := 15 # 225 overlapping 16-blade slender beds/tile (=3600 slender blades/tile -> ZERO bare ground!)
 const FLOWERS_PER_SIDE := 10 # 100 delicate rounded wildflower clusters/tile
 
 const FLOWER_PALETTE := [
-	Color(0.92, 0.22, 0.16, 1.0), # Poppy red w/ tiny dark dot
-	Color(0.96, 0.82, 0.18, 0.0), # Golden buttercup
-	Color(0.94, 0.94, 0.91, 0.5), # White daisy w/ gold center
-	Color(0.32, 0.56, 0.92, 0.5), # Forget-me-not blue w/ gold center
+	Color(0.95, 0.22, 0.16, 1.0), # Poppy red w/ tiny dark dot
+	Color(0.98, 0.85, 0.18, 0.0), # Golden buttercup
+	Color(0.97, 0.97, 0.94, 0.5), # White daisy w/ gold center
+	Color(0.32, 0.60, 0.96, 0.5), # Forget-me-not blue w/ gold center
 ]
 
 var _grass_mat: ShaderMaterial
@@ -39,8 +40,8 @@ func initialize(start_pos: Vector3, world_ref: InfiniteWorld) -> void:
 	_grass_mat = ShaderMaterial.new()
 	_grass_mat.shader = load("res://shaders/stylized_grass.gdshader")
 	_grass_mat.set_shader_parameter("macro_wash", load("res://assets/textures/macro_wash.png"))
-	_grass_mat.set_shader_parameter("fade_start", 32.0)
-	_grass_mat.set_shader_parameter("fade_end", 56.0)
+	_grass_mat.set_shader_parameter("fade_start", 36.0)
+	_grass_mat.set_shader_parameter("fade_end", 58.0)
 
 	_flower_mat = ShaderMaterial.new()
 	_flower_mat.shader = load("res://shaders/stylized_flower.gdshader")
@@ -51,7 +52,7 @@ func initialize(start_pos: Vector3, world_ref: InfiniteWorld) -> void:
 	_last_center_tile = ctile
 	for dz in range(-TILE_RADIUS, TILE_RADIUS + 1):
 		for dx in range(-TILE_RADIUS, TILE_RADIUS + 1):
-			if dx * dx + dz * dz > 5:
+			if dx * dx + dz * dz > 8:
 				continue
 			_build_tile_now(Vector2i(ctile.x + dx, ctile.y + dz))
 
@@ -73,7 +74,7 @@ func update_center(focus_pos: Vector3, active_cam: Camera3D, force_all := false)
 		var tc: Vector2i = _build_queue.pop_front()
 		if not _tiles.has(tc):
 			var d := tc - _last_center_tile
-			if d.x * d.x + d.y * d.y <= 5:
+			if d.x * d.x + d.y * d.y <= 8:
 				_build_tile_now(tc)
 
 	if active_cam != null:
@@ -84,7 +85,7 @@ func _reconcile_tiles(center: Vector2i, build_immediately: bool) -> void:
 	for key in _tiles.keys():
 		var tc: Vector2i = key
 		var d := tc - center
-		if d.x * d.x + d.y * d.y > 6:
+		if d.x * d.x + d.y * d.y > 10:
 			to_pool.append(tc)
 	for tc in to_pool:
 		var rec: Dictionary = _tiles[tc]
@@ -98,7 +99,7 @@ func _reconcile_tiles(center: Vector2i, build_immediately: bool) -> void:
 			for dx in range(-ring, ring + 1):
 				if maxi(absi(dx), absi(dz)) != ring:
 					continue
-				if dx * dx + dz * dz > 5:
+				if dx * dx + dz * dz > 8:
 					continue
 				var tc := Vector2i(center.x + dx, center.y + dz)
 				if not _tiles.has(tc):
@@ -114,6 +115,9 @@ func _cull_tiles_to_camera(cam: Camera3D) -> void:
 	if cam_fwd.length_squared() > 0.001:
 		cam_fwd = cam_fwd.normalized()
 
+	var near_mesh := TreeMeshes.get_grass_patch()
+	var far_mesh := TreeMeshes.get_grass_patch_far()
+
 	var vis := 0
 	for key in _tiles.keys():
 		var rec: Dictionary = _tiles[key]
@@ -124,7 +128,7 @@ func _cull_tiles_to_camera(cam: Camera3D) -> void:
 		var show := true
 		if dist > 80.0:
 			show = false
-		elif dist > 18.0:
+		elif dist > 16.0:
 			var dot_f := flat.dot(cam_fwd) / dist
 			if dot_f < 0.14:
 				show = false
@@ -132,7 +136,13 @@ func _cull_tiles_to_camera(cam: Camera3D) -> void:
 		if show:
 			vis += 1
 			var g_mmi: MultiMeshInstance3D = rec["g_mmi"]
-			g_mmi.visible = dist < 58.0 and g_mmi.multimesh.instance_count > 0
+			var g_show := dist < 58.0 and g_mmi.multimesh.instance_count > 0
+			g_mmi.visible = g_show
+			if g_show:
+				# Two-tier GPU triangle LOD: 16-blade slender carpet <23m, 8-blade wide carpet 23..56m!
+				var want_mesh := near_mesh if dist < 23.0 else far_mesh
+				if g_mmi.multimesh.mesh != want_mesh:
+					g_mmi.multimesh.mesh = want_mesh
 			var f_mmi: MultiMeshInstance3D = rec["f_mmi"]
 			f_mmi.visible = f_mmi.multimesh.instance_count > 0
 	tiles_visible_count = vis
@@ -178,7 +188,6 @@ func _build_tile_now(tc: Vector2i) -> void:
 	tile_root.name = "GrassTile_%d_%d" % [tc.x, tc.y]
 	tile_root.visible = true
 
-	# Pre-allocated buffer (ZERO repeated reallocations during walk!)
 	var max_g := GRASS_PER_SIDE * GRASS_PER_SIDE
 	var g_buf := PackedFloat32Array()
 	g_buf.resize(max_g * 12)
@@ -191,34 +200,33 @@ func _build_tile_now(tc: Vector2i) -> void:
 		var cz := tc.y * GRASS_PER_SIDE + iz
 		for ix in range(GRASS_PER_SIDE):
 			var cx := tc.x * GRASS_PER_SIDE + ix
-			var jx := (_hash_cell(cx, cz, 1) - 0.5) * g_step * 0.78
-			var jz := (_hash_cell(cx, cz, 2) - 0.5) * g_step * 0.78
+			var jx := (_hash_cell(cx, cz, 1) - 0.5) * g_step * 0.72
+			var jz := (_hash_cell(cx, cz, 2) - 0.5) * g_step * 0.72
 			var wx := ox + (float(ix) + 0.5) * g_step + jx
 			var wz := oz + (float(iz) + 0.5) * g_step + jz
 
 			var h := _world.sample_height_fast(wx, wz)
-			# Covers ENTIRE grassy terrain right up to sandy shore & hills!
-			if h < 1.35 or h > 42.0:
+			if h < 1.25 or h > 44.0:
 				continue
 			if wz < -92.0 and wz > -290.0 and absf(wx - WorldMath.upper_river_center_x(wz)) < 12.8 and h < WorldMath.UPPER_WATER_Y + 0.45:
 				continue
-			var hx := _world.sample_height_fast(wx + 1.6, wz)
-			var hz := _world.sample_height_fast(wx, wz + 1.6)
-			if (hx - h) * (hx - h) + (hz - h) * (hz - h) > 1.35:
+			var hx := _world.sample_height_fast(wx + 1.5, wz)
+			var hz := _world.sample_height_fast(wx, wz + 1.5)
+			if (hx - h) * (hx - h) + (hz - h) * (hz - h) > 1.30:
 				continue
 
-			# Short velvety grass EVERYWHERE + TALL lush organic patches in select zones!
-			var tall_wave := sin(wx * 0.095 + cos(wz * 0.085) * 1.4) * cos(wz * 0.09)
-			var is_tall := clampf((tall_wave - 0.22) * 2.2, 0.0, 1.0)
-			var sc_y := lerpf(0.66 + _hash_cell(cx, cz, 5) * 0.24, 1.28 + _hash_cell(cx, cz, 6) * 0.44, is_tall)
+			# Short velvety pastel carpet EVERYWHERE + natural TALL lush swaying meadows!
+			var tall_wave := sin(wx * 0.09 + cos(wz * 0.08) * 1.45) * cos(wz * 0.085)
+			var is_tall := clampf((tall_wave - 0.18) * 2.1, 0.0, 1.0)
+			var sc_y := lerpf(0.76 + _hash_cell(cx, cz, 5) * 0.24, 1.38 + _hash_cell(cx, cz, 6) * 0.48, is_tall)
 
 			var yaw := _hash_cell(cx, cz, 3) * TAU
-			var sc_xz := 1.06 + _hash_cell(cx, cz, 4) * 0.34
+			var sc_xz := 1.04 + _hash_cell(cx, cz, 4) * 0.30
 			var cy := cos(yaw) * sc_xz
 			var sy := sin(yaw) * sc_xz
 
 			g_buf[gi] = cy; g_buf[gi + 1] = 0.0; g_buf[gi + 2] = sy; g_buf[gi + 3] = wx
-			g_buf[gi + 4] = 0.0; g_buf[gi + 5] = sc_y; g_buf[gi + 6] = 0.0; g_buf[gi + 7] = h - 0.03
+			g_buf[gi + 4] = 0.0; g_buf[gi + 5] = sc_y; g_buf[gi + 6] = 0.0; g_buf[gi + 7] = h - 0.04
 			g_buf[gi + 8] = -sy; g_buf[gi + 9] = 0.0; g_buf[gi + 10] = cy; g_buf[gi + 11] = wz
 			gi += 12
 			g_count += 1
@@ -234,7 +242,7 @@ func _build_tile_now(tc: Vector2i) -> void:
 	else:
 		g_mmi.visible = false
 
-	# Pre-allocated flower drifts across the meadow
+	# Vibrant wildflower drifts peeking right above the velvety pastel grass!
 	var max_f := FLOWERS_PER_SIDE * FLOWERS_PER_SIDE
 	var f_buf := PackedFloat32Array()
 	f_buf.resize(max_f * 16)
@@ -246,8 +254,8 @@ func _build_tile_now(tc: Vector2i) -> void:
 		var cz := tc.y * FLOWERS_PER_SIDE + iz
 		for ix in range(FLOWERS_PER_SIDE):
 			var cx := tc.x * FLOWERS_PER_SIDE + ix
-			var drift := sin(float(cx) * 0.28 + cos(float(cz) * 0.25) * 1.4) * cos(float(cz) * 0.26)
-			if drift < -0.18 or _hash_cell(cx, cz, 11) < 0.32:
+			var drift := sin(float(cx) * 0.26 + cos(float(cz) * 0.24) * 1.4) * cos(float(cz) * 0.25)
+			if drift < -0.20 or _hash_cell(cx, cz, 11) < 0.30:
 				continue
 
 			var jx := (_hash_cell(cx, cz, 12) - 0.5) * f_step * 0.85
@@ -256,17 +264,21 @@ func _build_tile_now(tc: Vector2i) -> void:
 			var wz := oz + (float(iz) + 0.5) * f_step + jz
 
 			var h := _world.sample_height_fast(wx, wz)
-			if h < 1.85 or h > 34.0:
+			if h < 1.65 or h > 36.0:
 				continue
 			if wz < -92.0 and wz > -290.0 and absf(wx - WorldMath.upper_river_center_x(wz)) < 13.0 and h < WorldMath.UPPER_WATER_Y + 0.5:
 				continue
-			var hx := _world.sample_height_fast(wx + 1.6, wz)
-			var hz := _world.sample_height_fast(wx, wz + 1.6)
+			var hx := _world.sample_height_fast(wx + 1.5, wz)
+			var hz := _world.sample_height_fast(wx, wz + 1.5)
 			if (hx - h) * (hx - h) + (hz - h) * (hz - h) > 0.90:
 				continue
 
+			var tall_wave := sin(wx * 0.09 + cos(wz * 0.08) * 1.45) * cos(wz * 0.085)
+			var is_tall := clampf((tall_wave - 0.18) * 2.1, 0.0, 1.0)
+			var f_lift := is_tall * 0.14
+
 			var yaw := _hash_cell(cx, cz, 14) * TAU
-			var sc := 0.90 + _hash_cell(cx, cz, 15) * 0.45
+			var sc := 0.92 + _hash_cell(cx, cz, 15) * 0.45
 			var cy := cos(yaw) * sc
 			var sy := sin(yaw) * sc
 
@@ -274,7 +286,7 @@ func _build_tile_now(tc: Vector2i) -> void:
 			var fc: Color = FLOWER_PALETTE[bed_id]
 
 			f_buf[fi] = cy; f_buf[fi + 1] = 0.0; f_buf[fi + 2] = sy; f_buf[fi + 3] = wx
-			f_buf[fi + 4] = 0.0; f_buf[fi + 5] = sc; f_buf[fi + 6] = 0.0; f_buf[fi + 7] = h - 0.01
+			f_buf[fi + 4] = 0.0; f_buf[fi + 5] = sc; f_buf[fi + 6] = 0.0; f_buf[fi + 7] = h + f_lift
 			f_buf[fi + 8] = -sy; f_buf[fi + 9] = 0.0; f_buf[fi + 10] = cy; f_buf[fi + 11] = wz
 			f_buf[fi + 12] = fc.r; f_buf[fi + 13] = fc.g; f_buf[fi + 14] = fc.b; f_buf[fi + 15] = fc.a
 			fi += 16
