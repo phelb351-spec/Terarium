@@ -33,12 +33,16 @@ var _shadow_mat: ShaderMaterial
 var _trunk_shape: CylinderShape3D
 var _boulder_shape: SphereShape3D
 
+var shadow_map: WorldShadowMap
+var _static_casters: Array[Vector4] = []
+
 var _cloud_ring: Node3D
 var chunks_loaded_count := 0
 var chunks_visible_count := 0
 
 func initialize(start_pos: Vector3) -> void:
 	WorldMath.ensure_init()
+	shadow_map = WorldShadowMap.new()
 	_setup_lighting_and_sky()
 	_setup_shared_materials()
 	_build_ghibli_cloud_ring()
@@ -53,6 +57,40 @@ func initialize(start_pos: Vector3) -> void:
 			var lod := 0 if dist <= NEAR_RADIUS else 1
 			var need_col := dist <= COLLISION_RADIUS
 			_build_chunk_now(cc, lod, need_col)
+
+	shadow_map.build_immediate(self, Vector2(start_pos.x, start_pos.z))
+	_sync_world_shadow_uniforms()
+
+func _sync_world_shadow_uniforms() -> void:
+	if shadow_map == null:
+		return
+	var tex := shadow_map.texture
+	var rect := shadow_map.get_origin_and_inv_size()
+	if _terrain_mat != null:
+		_terrain_mat.set_shader_parameter("shadow_map", tex)
+		_terrain_mat.set_shader_parameter("shadow_rect", rect)
+	if _rock_mat != null:
+		_rock_mat.set_shader_parameter("shadow_map", tex)
+		_rock_mat.set_shader_parameter("shadow_rect", rect)
+
+func collect_shadow_casters_in_rect(orig: Vector2, size: float) -> Array[Vector4]:
+	var out: Array[Vector4] = []
+	var x0 := orig.x - 18.0
+	var z0 := orig.y - 18.0
+	var x1 := orig.x + size + 18.0
+	var z1 := orig.y + size + 18.0
+	for c in _static_casters:
+		if c.x >= x0 and c.x <= x1 and c.y >= z0 and c.y <= z1:
+			out.append(c)
+	for key in _chunks.keys():
+		var rec: Dictionary = _chunks[key]
+		if rec.has("casters"):
+			var clist: Array = rec["casters"]
+			for c in clist:
+				var cv: Vector4 = c
+				if cv.x >= x0 and cv.x <= x1 and cv.y >= z0 and cv.y <= z1:
+					out.append(cv)
+	return out
 
 static func world_to_chunk(pos: Vector3) -> Vector2i:
 	return Vector2i(int(floor(pos.x / WorldMath.CHUNK_SIZE)), int(floor(pos.z / WorldMath.CHUNK_SIZE)))
@@ -86,7 +124,7 @@ func sample_normal_fast(x: float, z: float, eps := 1.2) -> Vector3:
 	var hu := sample_height_fast(x, z + eps)
 	return Vector3(hl - hr, 2.0 * eps, hd - hu).normalized()
 
-func update_streaming(player_pos: Vector3, active_cam: Camera3D, delta := 0.016) -> void:
+func update_streaming(player_pos: Vector3, active_cam: Camera3D, delta := 0.016) -> bool:
 	if _cloud_ring != null:
 		_cloud_ring.position = Vector3(player_pos.x, 0.0, player_pos.z)
 		_cloud_ring.rotate_y(delta * 0.0032)
@@ -104,6 +142,11 @@ func update_streaming(player_pos: Vector3, active_cam: Camera3D, delta := 0.016)
 
 	if active_cam != null:
 		_cull_chunks_to_camera(active_cam, pc)
+
+	if shadow_map != null and shadow_map.update_rolling(self, Vector2(player_pos.x, player_pos.z)):
+		_sync_world_shadow_uniforms()
+		return true
+	return false
 
 func _cull_chunks_to_camera(cam: Camera3D, player_chunk: Vector2i) -> void:
 	var cam_pos := cam.global_position
@@ -369,7 +412,8 @@ func _build_indexed_terrain_mesh(ox: float, oz: float, res: int) -> Dictionary:
 			var wf_d := (Vector2(x, z) - WorldMath.WATERFALL_POS).length()
 			if wf_d < 34.0 and y > 0.5 and y < 22.0:
 				rock_b = maxf(rock_b, clampf(1.0 - wf_d / 34.0, 0.0, 0.85))
-			cols[idx] = Color(sand, rock_b, wet, 1.0)
+			var trail := WorldMath.get_trail_mask(x, z) if y > 1.4 else 0.0
+			cols[idx] = Color(sand, rock_b, wet, trail)
 
 	var indices := PackedInt32Array()
 	indices.resize(res * res * 6)
@@ -634,9 +678,7 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 	var reed_cols: Array[Color] = []
 	var rock_xforms: Array[Transform3D] = []
 
-	var sh_st := SurfaceTool.new()
-	sh_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var has_shadows := false
+	var casters: Array[Vector4] = []
 
 	var prop_body: StaticBody3D = null
 	if add_col:
@@ -657,6 +699,8 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 			continue
 		if not _can_place_tree_fast(x, z):
 			continue
+		if WorldMath.get_trail_mask(x, z) > 0.25:
+			continue
 		var h := sample_height_fast(x, z)
 		var gn := sample_normal_fast(x, z)
 		if gn.y < 0.80:
@@ -666,7 +710,6 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 		var gtype := WorldMath.get_grove_type(x, z)
 		var roll := rng.randf()
 
-		# Biome-coherent species mix (Oaks, Hytale Birches, Drooping Pines)
 		var kind := 0 # 0=pine, 1=oak, 2=birch
 		if gtype == 2:
 			kind = 0 if roll < 0.72 else (1 if roll < 0.90 else 2)
@@ -679,8 +722,7 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 			var sc := rng.randf_range(0.84, 1.26)
 			var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc * rng.randf_range(0.92, 1.18), sc))
 			pine_xforms.append(Transform3D(b, Vector3(x, h - 0.55, z)))
-			_add_directional_shadow(sh_st, x, z, 4.2 * sc, 7.6 * sc, 3.8 * sc)
-			has_shadows = true
+			casters.append(Vector4(x, z, 5.2 * sc, 15.0 * sc))
 			if prop_body != null:
 				var col := CollisionShape3D.new()
 				col.shape = _trunk_shape
@@ -691,8 +733,7 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 			var sc := rng.randf_range(0.88, 1.32)
 			var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc * rng.randf_range(0.90, 1.14), sc))
 			broad_xforms.append(Transform3D(b, Vector3(x, h - 0.40, z)))
-			_add_directional_shadow(sh_st, x, z, 5.4 * sc, 8.2 * sc, 3.6 * sc)
-			has_shadows = true
+			casters.append(Vector4(x, z, 6.6 * sc, 15.5 * sc))
 			if prop_body != null:
 				var col := CollisionShape3D.new()
 				col.shape = _trunk_shape
@@ -703,8 +744,7 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 			var sc := rng.randf_range(0.86, 1.24)
 			var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc, sc * rng.randf_range(0.94, 1.16), sc))
 			birch_xforms.append(Transform3D(b, Vector3(x, h - 0.40, z)))
-			_add_directional_shadow(sh_st, x, z, 3.8 * sc, 6.8 * sc, 3.2 * sc)
-			has_shadows = true
+			casters.append(Vector4(x, z, 4.8 * sc, 13.5 * sc))
 			if prop_body != null:
 				var col := CollisionShape3D.new()
 				col.shape = _trunk_shape
@@ -712,7 +752,6 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 				col.scale = Vector3(sc * 0.85, 1.0, sc * 0.85)
 				prop_body.add_child(col)
 
-	# Lush billowing meadow bushes (Print 3 bushes near shores, rocks & grove edges!)
 	for _i in range(14):
 		var x := ox + rng.randf() * WorldMath.CHUNK_SIZE
 		var z := oz + rng.randf() * WorldMath.CHUNK_SIZE
@@ -721,15 +760,15 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 			continue
 		if (Vector2(x, z) - WorldMath.PLAYER_SPAWN_XZ).length() < 10.0:
 			continue
+		if WorldMath.get_trail_mask(x, z) > 0.20:
+			continue
 		if sample_normal_fast(x, z).y < 0.82:
 			continue
 		var sc := rng.randf_range(0.75, 1.30)
 		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.82, 1.12), sc))
 		bush_xforms.append(Transform3D(b, Vector3(x, h - 0.12, z)))
-		_add_directional_shadow(sh_st, x, z, 1.45 * sc, 2.05 * sc, 0.75 * sc)
-		has_shadows = true
+		casters.append(Vector4(x, z, 2.0 * sc, 3.8 * sc))
 
-	# Shoreline reeds
 	for _i in range(55):
 		var x := ox + rng.randf() * WorldMath.CHUNK_SIZE
 		var z := oz + rng.randf() * WorldMath.CHUNK_SIZE
@@ -741,7 +780,6 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 		reed_xforms.append(Transform3D(b, Vector3(x, h - 0.06, z)))
 		reed_cols.append(Color(0.62, 0.64, 0.28) if rng.randf() < 0.42 else Color(0.36, 0.68, 0.28))
 
-	# Mossy sculpted boulders with directional shadows + solid sphere colliders
 	for _i in range(6):
 		var x := ox + rng.randf() * WorldMath.CHUNK_SIZE
 		var z := oz + rng.randf() * WorldMath.CHUNK_SIZE
@@ -750,12 +788,13 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 			continue
 		if (Vector2(x, z) - WorldMath.PLAYER_SPAWN_XZ).length() < 13.0:
 			continue
+		if WorldMath.get_trail_mask(x, z) > 0.25:
+			continue
 		var sc := rng.randf_range(1.25, 3.1)
 		var sy_s := rng.randf_range(0.55, 0.88)
 		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * sy_s, sc * rng.randf_range(0.85, 1.25)))
 		rock_xforms.append(Transform3D(b, Vector3(x, h + sc * 0.12, z)))
-		_add_directional_shadow(sh_st, x, z, 1.55 * sc, 2.35 * sc, 0.95 * sc)
-		has_shadows = true
+		casters.append(Vector4(x, z, 1.8 * sc, 3.6 * sc))
 		if prop_body != null:
 			var col := CollisionShape3D.new()
 			col.shape = _boulder_shape
@@ -763,14 +802,16 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 			col.scale = Vector3(sc, sc * sy_s, sc)
 			prop_body.add_child(col)
 
-	# Procedural Hytale-style overgrown mossy stone ruin monoliths on distant chunks (~22% chance!)
 	if cc != Vector2i(0, 0) and cc != Vector2i(-1, 0) and rng.randf() < 0.22:
 		var rx := ox + rng.randf_range(24.0, WorldMath.CHUNK_SIZE - 24.0)
 		var rz := oz + rng.randf_range(24.0, WorldMath.CHUNK_SIZE - 24.0)
 		var rh := sample_height_fast(rx, rz)
 		if rh > 4.0 and rh < 34.0 and sample_normal_fast(rx, rz).y > 0.86:
-			_add_procedural_stone_arch(parent, prop_body, sh_st, Vector3(rx, rh, rz), rng.randf() * TAU)
-			has_shadows = true
+			_add_procedural_stone_arch(parent, prop_body, Vector3(rx, rh, rz), rng.randf() * TAU)
+			casters.append(Vector4(rx, rz, 4.4, 9.5))
+
+	if _chunks.has(cc):
+		_chunks[cc]["casters"] = casters
 
 	_spawn_mm(parent, TreeMeshes.get_pine_trunk(), _trunk_mat, pine_xforms, [], false, 175.0)
 	_spawn_mm(parent, TreeMeshes.get_pine_canopy(), _tree_mat, pine_xforms, [], false, 300.0)
@@ -782,17 +823,7 @@ func _populate_near_chunk_props(parent: Node3D, cc: Vector2i, ox: float, oz: flo
 	_spawn_mm(parent, TreeMeshes.get_reed_cluster(), _reed_mat, reed_xforms, reed_cols, false, 88.0)
 	_spawn_mm(parent, TreeMeshes.get_faceted_boulder(101), _rock_mat, rock_xforms, [], false, 155.0)
 
-	if has_shadows:
-		var smi := MeshInstance3D.new()
-		smi.name = "GroundShadows"
-		smi.mesh = sh_st.commit()
-		smi.material_override = _shadow_mat
-		smi.layers = 1
-		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		smi.visibility_range_end = 220.0
-		parent.add_child(smi)
-
-func _add_procedural_stone_arch(parent: Node3D, prop_body: StaticBody3D, sh_st: SurfaceTool, pos: Vector3, yaw: float) -> void:
+func _add_procedural_stone_arch(parent: Node3D, prop_body: StaticBody3D, pos: Vector3, yaw: float) -> void:
 	var arch := Node3D.new()
 	arch.position = pos
 	arch.rotation.y = yaw
@@ -819,7 +850,6 @@ func _add_procedural_stone_arch(parent: Node3D, prop_body: StaticBody3D, sh_st: 
 	lintel.position = Vector3(0.0, 5.3, 0.0)
 	lintel.rotation_degrees.z = 2.5
 	arch.add_child(lintel)
-	_add_directional_shadow(sh_st, pos.x, pos.z, 3.6, 5.2, 2.2)
 
 func _populate_far_horizon_trees(parent: Node3D, cc: Vector2i, ox: float, oz: float) -> void:
 	var rng := RandomNumberGenerator.new()
@@ -1008,15 +1038,37 @@ func _build_starting_sanctuary_landmarks() -> void:
 		wf_body.add_child(wc)
 	add_child(wf_body)
 
-	# 4. Scenic Print 3 framing meadow bushes along the starting lake shoreline!
+	# 4. Scenic Print 3 / Card #4 framing meadow bushes + sunward Ghibli Oak casting dappled shadow!
 	var shore_bushes: Array[Transform3D] = []
-	for bp in [Vector2(-12.5, 42.0), Vector2(-24.0, 44.5), Vector2(-3.0, 39.5)]:
+	for bp in [Vector2(-12.5, 42.0), Vector2(-24.0, 44.5), Vector2(-3.0, 39.5), Vector2(-9.5, 53.5)]:
 		var by := WorldMath.get_height(bp.x, bp.y)
 		if by > 1.2:
-			var sc := 1.08
+			var sc := 1.12
 			var bb := Basis(Vector3.UP, bp.x * 0.7).scaled(Vector3(sc, sc * 0.92, sc))
 			shore_bushes.append(Transform3D(bb, Vector3(bp.x, by - 0.10, bp.y)))
+			_static_casters.append(Vector4(bp.x, bp.y, 2.4, 4.8))
 	_spawn_mm(self, TreeMeshes.get_meadow_bush(), _tree_mat, shore_bushes, [], false, 140.0)
+
+	# Framing Ghibli Oak on the sunward right-flank of spawn: casts lush cool shadow across the grass!
+	var hero_oaks: Array[Transform3D] = []
+	var oak_body := StaticBody3D.new()
+	oak_body.name = "SanctuaryOakColliders"
+	add_child(oak_body)
+	for op in [[Vector2(-0.5, 56.5), 1.18], [Vector2(6.5, 44.0), 1.12]]:
+		var p2: Vector2 = op[0]
+		var sc: float = op[1]
+		var oy := WorldMath.get_height(p2.x, p2.y)
+		if oy > 1.6:
+			var ob := Basis(Vector3.UP, p2.x * 0.4).scaled(Vector3(sc, sc, sc))
+			hero_oaks.append(Transform3D(ob, Vector3(p2.x, oy - 0.40, p2.y)))
+			_static_casters.append(Vector4(p2.x, p2.y, 6.8 * sc, 16.5 * sc))
+			var oc := CollisionShape3D.new()
+			oc.shape = _trunk_shape
+			oc.position = Vector3(p2.x, oy + 2.2, p2.y)
+			oc.scale = Vector3(sc * 1.15, 1.0, sc * 1.15)
+			oak_body.add_child(oc)
+	_spawn_mm(self, TreeMeshes.get_broadleaf_trunk(), _trunk_mat, hero_oaks, [], false, 200.0)
+	_spawn_mm(self, TreeMeshes.get_broadleaf_canopy(), _tree_mat, hero_oaks, [], false, 300.0)
 
 	# 5. Ancient Stone Ruins & Red Torii Gate on Western Plateau
 	_build_ancient_ruins()

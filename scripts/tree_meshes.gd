@@ -315,96 +315,87 @@ static func _add_cloud_puffs(st: SurfaceTool, puffs: Array, crown_center: Vector
 				st.add_vertex(v)
 
 static func get_grass_patch() -> ArrayMesh:
-	# ULTRA-DENSE 16-BLADE SLENDER VELVETY PASTEL GRASS SEA (ONLY 16 TRIS PER CLUSTER!)
-	# Slender graceful tapered blades (NO chunky flat rectangles!) packed across 2.05m x 1.85m!
+	# ZELDA BOTW / GENSHIN CEL-SHADED CURVED GRASS TUFTS (9 sleek upright-arching blades = 27 tris!)
+	# 3 staggered mini-clumps across 1.75m x 1.65m => 100% lush meadow sea with ZERO bald gaps!
 	if _cache.has("grass_patch"):
 		return _cache["grass_patch"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# 16 slender criss-crossed grass blades across 4 staggered rows
-	# [cx, cz, yaw_deg, half_w, height, lean_x, lean_z, shade]
+	# [clump_x, clump_z, angle_deg, base_hw, height, arch_out, droop_tip, shade]
 	var blades := [
-		[-0.92, -0.68,  12.0, 0.105, 0.38,  0.10,  0.04, 0.96],
-		[-0.34, -0.74, -22.0, 0.110, 0.44,  0.07, -0.06, 0.14],
-		[ 0.28, -0.70,  34.0, 0.105, 0.42,  0.11,  0.03, 0.94],
-		[ 0.88, -0.64, -18.0, 0.100, 0.37,  0.08, -0.05, 0.18],
-
-		[-0.78, -0.22,  62.0, 0.115, 0.45,  0.09,  0.07, 0.16],
-		[-0.18, -0.26,  -8.0, 0.120, 0.48,  0.12,  0.02, 0.98],
-		[ 0.42, -0.20, -58.0, 0.115, 0.46,  0.08, -0.07, 0.20],
-		[ 0.96, -0.18,  26.0, 0.105, 0.41,  0.10,  0.04, 0.92],
-
-		[-0.90,  0.24, -34.0, 0.110, 0.43,  0.09,  0.05, 0.94],
-		[-0.32,  0.22,  48.0, 0.120, 0.49,  0.12, -0.04, 0.15],
-		[ 0.26,  0.26,  14.0, 0.115, 0.46,  0.11,  0.05, 0.96],
-		[ 0.84,  0.28, -46.0, 0.110, 0.42,  0.08, -0.06, 0.18],
-
-		[-0.74,  0.70,  22.0, 0.105, 0.40,  0.10,  0.04, 0.16],
-		[-0.14,  0.74, -16.0, 0.115, 0.45,  0.11, -0.03, 0.95],
-		[ 0.46,  0.68,  52.0, 0.110, 0.43,  0.09,  0.06, 0.19],
-		[ 0.92,  0.64, -28.0, 0.100, 0.39,  0.08, -0.04, 0.92],
+		# Mini-clump A (front-left) — upright stem curving gracefully at the tip!
+		[-0.50, -0.36,   20.0, 0.115, 0.62, 0.28, 0.04, 0.94],
+		[-0.44, -0.32,  140.0, 0.120, 0.70, 0.32, 0.05, 0.22],
+		[-0.54, -0.28,  265.0, 0.110, 0.56, 0.24, 0.03, 0.90],
+		# Mini-clump B (center-right)
+		[ 0.44, -0.22,   55.0, 0.120, 0.66, 0.30, 0.05, 0.20],
+		[ 0.50, -0.16,  185.0, 0.115, 0.58, 0.26, 0.04, 0.92],
+		[ 0.38, -0.14,  310.0, 0.120, 0.64, 0.29, 0.04, 0.26],
+		# Mini-clump C (back-center)
+		[-0.04,  0.46,   10.0, 0.115, 0.60, 0.27, 0.04, 0.95],
+		[ 0.04,  0.52,  128.0, 0.125, 0.72, 0.34, 0.06, 0.18],
+		[-0.10,  0.50,  248.0, 0.115, 0.58, 0.25, 0.04, 0.88],
 	]
 
 	for bl in blades:
-		var cx: float = bl[0]
-		var cz: float = bl[1]
-		var ang := deg_to_rad(float(bl[2]))
-		var hw: float = bl[3]
-		var h: float = bl[4]
-		var lx: float = bl[5]
-		var lz: float = bl[6]
-		var shade: float = bl[7]
-
-		var rx := cos(ang) * hw
-		var rz := sin(ang) * hw
-
-		var b0 := Vector3(cx - rx, -0.05, cz - rz)
-		var b1 := Vector3(cx + rx, -0.05, cz + rz)
-		var tip := Vector3(cx + lx, h, cz + lz)
-
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b0)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(tip)
+		_add_curved_grass_blade(st, bl[0], bl[1], deg_to_rad(float(bl[2])), bl[3], bl[4], bl[5], bl[6], bl[7])
 
 	var m := st.commit()
 	_cache["grass_patch"] = m
 	return m
 
 static func get_grass_patch_far() -> ArrayMesh:
-	# Ultra-lean 8-blade (8-tri!) wide slender carpet for mid-distance tiles (30m..56m)
+	# Lean mid-distance curved cel-shaded tuft (4 sleek wide arching blades = 12 tris!)
 	if _cache.has("grass_patch_far"):
 		return _cache["grass_patch_far"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var blades := [
-		[-0.90, -0.50,  16.0, 0.22, 0.46, 0.12,  0.04, 0.96],
-		[ 0.00, -0.55, -24.0, 0.24, 0.50, 0.10, -0.05, 0.18],
-		[ 0.90, -0.45,  22.0, 0.22, 0.45, 0.12,  0.03, 0.92],
-		[-0.55,  0.02,  58.0, 0.24, 0.48, 0.11,  0.06, 0.16],
-		[ 0.55,  0.05, -54.0, 0.24, 0.48, 0.10, -0.06, 0.94],
-		[-0.85,  0.55, -20.0, 0.22, 0.44, 0.11,  0.04, 0.92],
-		[ 0.05,  0.58,  34.0, 0.24, 0.49, 0.12, -0.04, 0.18],
-		[ 0.85,  0.52, -16.0, 0.22, 0.45, 0.10,  0.03, 0.95],
+		[-0.44, -0.34,   28.0, 0.20, 0.62, 0.28, 0.04, 0.94],
+		[ 0.44, -0.24,  135.0, 0.20, 0.66, 0.30, 0.05, 0.22],
+		[-0.30,  0.42,  228.0, 0.20, 0.58, 0.26, 0.04, 0.90],
+		[ 0.40,  0.38,  325.0, 0.20, 0.64, 0.28, 0.05, 0.24],
 	]
 
 	for bl in blades:
-		var cx: float = bl[0]; var cz: float = bl[1]
-		var ang := deg_to_rad(float(bl[2]))
-		var hw: float = bl[3]; var h: float = bl[4]
-		var lx: float = bl[5]; var lz: float = bl[6]; var shade: float = bl[7]
-		var rx := cos(ang) * hw; var rz := sin(ang) * hw
-		var b0 := Vector3(cx - rx, -0.06, cz - rz)
-		var b1 := Vector3(cx + rx, -0.06, cz + rz)
-		var tip := Vector3(cx + lx, h, cz + lz)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b0)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b1)
-		st.set_normal(Vector3.UP); st.set_uv(Vector2(shade, 1.0)); st.add_vertex(tip)
+		_add_curved_grass_blade(st, bl[0], bl[1], deg_to_rad(float(bl[2])), bl[3], bl[4], bl[5], bl[6], bl[7])
 
 	var m := st.commit()
 	_cache["grass_patch_far"] = m
 	return m
+
+static func _add_curved_grass_blade(st: SurfaceTool, cx: float, cz: float, ang: float, hw: float, h: float, arch: float, droop: float, shade: float) -> void:
+	# Graceful upright-then-arching Zelda BOTW / Genshin blade (3 tris)
+	var out_dir := Vector3(cos(ang), 0.0, sin(ang))
+	var side_dir := Vector3(-out_dir.z, 0.0, out_dir.x)
+
+	var base_c := Vector3(cx, -0.06, cz)
+	# Upright lower 58%, graceful arching upper 42% (EXACT Card #4 silhouette!)
+	var mid_c := Vector3(cx, h * 0.58, cz) + out_dir * (arch * 0.28)
+	var tip_p := Vector3(cx, h - droop, cz) + out_dir * arch
+
+	var b0 := base_c - side_dir * hw
+	var b1 := base_c + side_dir * hw
+	var m0 := mid_c - side_dir * (hw * 0.56)
+	var m1 := mid_c + side_dir * (hw * 0.56)
+
+	var n_base := (out_dir * 0.26 + Vector3.UP * 0.96).normalized()
+	var n_mid := (out_dir * 0.44 + Vector3.UP * 0.90).normalized()
+	var n_tip := (out_dir * 0.54 + Vector3.UP * 0.84).normalized()
+
+	st.set_normal(n_base); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b0)
+	st.set_normal(n_base); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b1)
+	st.set_normal(n_mid);  st.set_uv(Vector2(shade, 0.58)); st.add_vertex(m1)
+
+	st.set_normal(n_base); st.set_uv(Vector2(shade, 0.0)); st.add_vertex(b0)
+	st.set_normal(n_mid);  st.set_uv(Vector2(shade, 0.58)); st.add_vertex(m1)
+	st.set_normal(n_mid);  st.set_uv(Vector2(shade, 0.58)); st.add_vertex(m0)
+
+	st.set_normal(n_mid);  st.set_uv(Vector2(shade, 0.58)); st.add_vertex(m0)
+	st.set_normal(n_mid);  st.set_uv(Vector2(shade, 0.58)); st.add_vertex(m1)
+	st.set_normal(n_tip);  st.set_uv(Vector2(shade, 1.0));  st.add_vertex(tip_p)
 
 static func get_flower_card() -> ArrayMesh:
 	# Delicate rounded 6-petal wildflower specks peeking cleanly above the dense grass!

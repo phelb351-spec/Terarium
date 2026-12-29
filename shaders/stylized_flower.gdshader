@@ -2,15 +2,14 @@ shader_type spatial;
 render_mode unshaded, fog_disabled, cull_disabled;
 
 // =========================================================================
-// TERARIUM v0.7 — DELICATE ROUNDED WILDFLOWERS (EXACT Prints 1 & 3!)
-// - Tiny crisp rounded dots (white daisies, golden buttercups, blue forget-me-nots)
-//   and soft rounded red poppies w/ tiny crisp dark center dot!
-// - ZERO giant flat diamond squares!
+// TERARIUM v0.10 — DELICATE WILDFLOWERS w/ BAKED CAST SHADOW SUPPORT
 // =========================================================================
 
-uniform float wind_strength = 0.19;
-uniform float fade_start = 48.0;
-uniform float fade_end = 82.0;
+uniform sampler2D shadow_map : filter_linear, repeat_disable;
+uniform vec4 shadow_rect = vec4(-110.0, -110.0, 0.004545, 220.0);
+uniform float wind_strength = 0.22;
+uniform float fade_start = 46.0;
+uniform float fade_end = 78.0;
 
 varying vec3 v_col;
 varying float v_r;
@@ -19,7 +18,7 @@ varying float v_has_gold;
 
 void vertex() {
 	float tip = clamp(UV.y, 0.0, 1.0);
-	v_r = clamp(UV.x, 0.0, 1.0); // 0 = exact blossom center, 1 = rounded petal edge
+	v_r = clamp(UV.x, 0.0, 1.0);
 	v_is_poppy = step(0.85, INSTANCE_CUSTOM.a);
 	v_has_gold = step(0.25, INSTANCE_CUSTOM.a) * (1.0 - step(0.75, INSTANCE_CUSTOM.a));
 
@@ -28,19 +27,24 @@ void vertex() {
 	float dist_scale = 1.0 - smoothstep(fade_start, fade_end, cam_dist);
 	VERTEX *= dist_scale;
 
-	float wave = sin(TIME * 1.65 + inst_world.x * 0.09 + inst_world.z * 0.07);
+	float wave = sin(TIME * 1.75 + inst_world.x * 0.085 + inst_world.z * 0.068);
 	float bend = tip * tip * dist_scale;
 	VERTEX.x += wave * wind_strength * bend;
 	VERTEX.z += wave * wind_strength * 0.45 * bend;
 
-	v_col = INSTANCE_CUSTOM.rgb;
+	vec2 sh_uv = (inst_world.xz - shadow_rect.xy) * shadow_rect.z;
+	float cast_lit = 1.0;
+	if (sh_uv.x > 0.01 && sh_uv.x < 0.99 && sh_uv.y > 0.01 && sh_uv.y < 0.99) {
+		cast_lit = smoothstep(0.30, 0.66, texture(shadow_map, sh_uv).r);
+	}
+	vec3 sh_tint = mix(vec3(0.56, 0.72, 0.88), vec3(1.04, 1.02, 0.94), cast_lit);
+	v_col = INSTANCE_CUSTOM.rgb * sh_tint;
 }
 
 void fragment() {
 	vec3 col = v_col * mix(0.88, 1.06, v_r);
-	// Tiny crisp center eye ONLY inside inner 26% of blossom (NO giant black squares!)
 	float eye = 1.0 - smoothstep(0.16, 0.28, v_r);
 	col = mix(col, vec3(0.12, 0.07, 0.06), eye * v_is_poppy);
 	col = mix(col, vec3(0.98, 0.78, 0.14), eye * v_has_gold);
-	ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
+	ALBEDO = clamp(col, vec3(0.0), vec3(0.98));
 }

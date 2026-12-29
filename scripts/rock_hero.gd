@@ -75,6 +75,14 @@ func _build_hero_mesh() -> void:
 	rock_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	visual_pivot.add_child(rock_mesh_instance)
 
+func sync_shadow_map(world: InfiniteWorld) -> void:
+	if world == null or world.shadow_map == null or rock_mesh_instance == null:
+		return
+	var mat := rock_mesh_instance.material_override as ShaderMaterial
+	if mat != null:
+		mat.set_shader_parameter("shadow_map", world.shadow_map.texture)
+		mat.set_shader_parameter("shadow_rect", world.shadow_map.get_origin_and_inv_size())
+
 func _build_contact_shadow() -> void:
 	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
 	for y in range(32):

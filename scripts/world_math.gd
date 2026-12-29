@@ -286,6 +286,17 @@ static func get_grove_type(x: float, z: float) -> int:
 		return 1 # Hytale Pastel Birch Grove
 	return 0 # Ghibli Meadow Oaks
 
+static func get_trail_mask(x: float, z: float) -> float:
+	# Cozy winding meadow path curving from near spawn along the lakeshore to the Western Ruins Torii!
+	if x < -108.0 or x > -16.0 or z < -34.0 or z > 70.0:
+		return 0.0
+	# Parametric curve from (-25, 62) -> (-52, 34) -> (-101, -28)
+	var t := clampf((62.0 - z) / 90.0, 0.0, 1.0)
+	var cx := lerpf(-26.0, -101.0, t) + sin(t * PI) * 14.0 + sin(z * 0.09) * 2.4
+	var d := absf(x - cx)
+	var fade_ends := _smoothstep(68.0, 56.0, z) * _smoothstep(-32.0, -22.0, z)
+	return (1.0 - _smoothstep(1.4, 3.3, d)) * fade_ends
+
 static func get_biome_name(pos: Vector3) -> String:
 	var p := Vector2(pos.x, pos.z)
 	if (p - RUINS_CENTER).length() < 34.0:

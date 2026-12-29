@@ -101,6 +101,7 @@ func _build_game_world() -> void:
 
 	hero.world_ref = infinite_world
 	world_root.add_child(hero)
+	hero.sync_shadow_map(infinite_world)
 
 	enemies = PixelEnemies.new()
 	enemies.name = "PixelEnemies"
@@ -166,10 +167,14 @@ func _update_enemy_culling(cam: Camera3D) -> bool:
 func _process(delta: float) -> void:
 	var active_cam := _tour_cam if (_tour_cam != null and _tour_cam.current) else hero.camera
 	if infinite_world != null and hero != null:
-		infinite_world.update_streaming(hero.global_position, active_cam, delta)
+		if infinite_world.update_streaming(hero.global_position, active_cam, delta):
+			if dynamic_grass != null:
+				dynamic_grass.sync_shadow_map()
+			hero.sync_shadow_map(infinite_world)
 
 	if dynamic_grass != null and hero != null:
 		var focus_p := active_cam.global_position if (_tour_cam != null and _tour_cam.current) else hero.global_position
+		dynamic_grass.set_hero_position(hero.global_position)
 		dynamic_grass.update_center(focus_p, active_cam)
 
 	if active_cam != null and enemy_pixel_camera != null:
