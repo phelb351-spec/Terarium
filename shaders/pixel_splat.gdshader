@@ -44,10 +44,10 @@ void vertex() {
 	float sy = length(MODEL_MATRIX[1].xyz);
 
 	// Internal translucent-core splats (COLOR.a in 0.16..0.28: Slime golden orb & Seelie pearl core!)
-	// Pull center toward camera in world space past the translucent outer shell -> ONE perfect core from ALL 360°!
+	// Pull center smoothly toward camera in world space past the outer shell -> ONE clean glowing core from ALL 360°!
 	if (COLOR.a > 0.15 && COLOR.a < 0.29) {
 		vec3 to_cam = normalize(CAMERA_POSITION_WORLD - splat_center);
-		splat_center += to_cam * 0.78;
+		splat_center += to_cam * 0.58;
 	}
 
 	// True camera-facing Gaussian Splat billboard in world space (always crisp from any 360 angle!)
@@ -76,48 +76,44 @@ void vertex() {
 }
 
 void fragment() {
-	// Hard-pixel circular Gaussian Splat footprint (ZERO blur, organic hand-drawn pixel cluster!)
+	// Hard-pixel circular Gaussian Splat footprint (ZERO blur, solid crisp pixel clusters!)
 	vec2 p = UV * 2.0 - 1.0;
 	float r2 = dot(p, p);
 	float bayer = bayer4x4(FRAGCOORD.xy);
 
-	// Subtle organic stipple cutoff right at outer splat edge (0.82..1.0)
-	if (r2 > 1.0 || (r2 > 0.80 && bayer > (1.0 - r2) * 5.0)) {
+	// Tight crisp disc cutoff with subtle retro stipple only at the outermost 12% rim
+	if (r2 > 1.0 || (r2 > 0.88 && bayer > (1.0 - r2) * 8.0)) {
 		discard;
 	}
 
 	if (v_is_emissive > 0.5) {
-		// Luminous glowing pixel-art core / eyes / lantern / wisp with crisp warm rim + bright center!
-		float core = 1.0 - smoothstep(0.0, 0.65, r2);
-		vec3 edge_col = v_base_col * vec3(0.82, 0.72, 0.68);
-		vec3 glow = mix(edge_col, v_base_col, step(0.22, core + (bayer - 0.5) * 0.22));
-		glow = mix(glow, vec3(1.0, 0.99, 0.90), step(0.68, core + (bayer - 0.5) * 0.22));
+		// Smooth luminous pixel-art core / eyes / lantern / wisp preserving baked 3D gradient (zero per-splat dot noise!)
+		vec3 glow = v_base_col * (0.98 + (bayer - 0.5) * 0.08);
 		ALBEDO = clamp(glow, vec3(0.0), vec3(1.0));
 	} else {
-		// 3D normal + slight splat spherical curvature for tactile hand-shaded pixel volume!
+		// 3D normal shading that PRESERVES the authentic hand-painted turnaround palette!
+		// Quantized into 4 crisp Bayer-dithered bands without crushing dark details to mud!
 		vec3 wn = normalize(v_world_normal);
 		float ndl = dot(wn, normalize(sun_dir));
-		float hemi = wn.y * 0.16 + 0.08;
-		float sphere_dome = (1.0 - r2) * 0.10;
-		float shade = clamp(ndl * 0.50 + 0.44 + hemi + sphere_dome + (v_splat_seed - 0.5) * 0.06, 0.0, 1.0);
+		float hemi = wn.y * 0.14 + 0.08;
+		float shade = clamp(ndl * 0.44 + 0.54 + hemi + (v_splat_seed - 0.5) * 0.04, 0.0, 1.0);
 
-		// Strict 4-step quantized pixel-art tone ladder with Bayer 4x4 ordered dithering!
 		float scaled = shade * 3.0;
 		int low_i = int(floor(scaled));
 		int high_i = min(low_i + 1, 3);
 		float frac = fract(scaled);
 		int band = (frac > mix(0.5, bayer, dither_amount)) ? high_i : low_i;
 
-		// Retro hue-shifted shade ramp: deep cool purple-teal shadow -> dark -> mid -> warm sunlit highlight!
+		// Subtle hue-shifted retro pixel-art tone ladder centered around 1.0 (true artwork color!)
 		vec3 col = v_base_col;
 		if (band == 0) {
-			col = v_base_col * vec3(0.42, 0.44, 0.58);
+			col = v_base_col * vec3(0.70, 0.72, 0.84);
 		} else if (band == 1) {
-			col = v_base_col * vec3(0.70, 0.71, 0.80);
+			col = v_base_col * vec3(0.88, 0.89, 0.94);
 		} else if (band == 2) {
-			col = v_base_col * vec3(0.98, 0.98, 0.96);
+			col = v_base_col * vec3(1.01, 1.01, 1.00);
 		} else {
-			col = mix(v_base_col * vec3(1.16, 1.14, 1.04), vec3(1.0, 0.98, 0.88), 0.22);
+			col = mix(v_base_col * vec3(1.12, 1.10, 1.04), vec3(1.0, 0.99, 0.93), 0.14);
 		}
 
 		if (flash_white > 0.05) {

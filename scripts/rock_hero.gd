@@ -75,6 +75,18 @@ func _build_hero_mesh() -> void:
 	rock_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	visual_pivot.add_child(rock_mesh_instance)
 
+	# Layer-3 depth-only occluder so pixel-art creatures NEVER render on top of the hero stone!
+	var occ_mat := ShaderMaterial.new()
+	occ_mat.shader = load("res://shaders/depth_occluder.gdshader")
+	var occ_mesh := MeshInstance3D.new()
+	occ_mesh.name = "StoneDepthOccluder"
+	occ_mesh.mesh = sphere
+	occ_mesh.scale = Vector3(1.03, 1.03, 1.03)
+	occ_mesh.material_override = occ_mat
+	occ_mesh.layers = 4
+	occ_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	visual_pivot.add_child(occ_mesh)
+
 func sync_shadow_map(world: InfiniteWorld) -> void:
 	if world == null or world.shadow_map == null or rock_mesh_instance == null:
 		return

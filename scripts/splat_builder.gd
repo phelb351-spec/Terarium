@@ -157,3 +157,105 @@ func build(parent: Node3D, mat: ShaderMaterial, node_name := "Splats") -> MultiM
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mmi)
 	return mmi
+
+# =========================================================================
+# FAST CACHED .TSPLAT LOADER (4-VIEW MULTI-PART RIGGED GAUSSIAN SPLATS)
+# Parses each creature's .tsplat file ONCE and shares immutable MultiMesh
+# resources across instances (zero per-spawn CPU overhead on Android!)
+# =========================================================================
+static var _tsplat_cache: Dictionary = {}
+
+static func _load_tsplat_data(path: String) -> Array[Dictionary]:
+	if _tsplat_cache.has(path):
+		return _tsplat_cache[path]
+
+	var parsed: Array[Dictionary] = []
+	var raw := FileAccess.get_file_as_bytes(path)
+	if raw.size() < 6:
+		push_error("SplatBuilder: failed to read .tsplat: " + path)
+		return parsed
+
+	var sp := StreamPeerBuffer.new()
+	sp.data_array = raw
+	sp.big_endian = false
+
+	var magic := sp.get_utf8_string(4)
+	if magic != "TSPL":
+		push_error("SplatBuilder: invalid magic in " + path)
+		return parsed
+
+	var num_parts := sp.get_u16()
+	var quad := get_splat_quad()
+
+	for p_i in range(num_parts):
+		var name_len := sp.get_u8()
+		var pname := sp.get_utf8_string(name_len)
+		var px := sp.get_float()
+		var py := sp.get_float()
+		var pz := sp.get_float()
+		var count := sp.get_u32()
+
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.use_custom_data = true
+		mm.mesh = quad
+		mm.instance_count = count
+
+		for i in range(count):
+			var lx := float(sp.get_16()) * 0.001
+			var ly := float(sp.get_16()) * 0.001
+			var lz := float(sp.get_16()) * 0.001
+			var rad := float(sp.get_u8()) * 0.002
+			var nx := float(sp.get_8()) / 127.0
+			var ny := float(sp.get_8()) / 127.0
+			var nz := float(sp.get_8()) / 127.0
+			var r := float(sp.get_u8()) / 255.0
+			var g := float(sp.get_u8()) / 255.0
+			var b := float(sp.get_u8()) / 255.0
+			var fl := sp.get_u8()
+
+			var diam := rad * 2.0
+			var xf := Transform3D(Basis.IDENTITY.scaled(Vector3(diam, diam, diam)), Vector3(lx, ly, lz))
+			mm.set_instance_transform(i, xf)
+
+			var a_flag := 1.0
+			if fl == 1:
+				a_flag = 0.10 # Emissive glow (lanterns, cyan lenses, glowing eyes/runes)
+			elif fl == 2:
+				a_flag = 0.22 # Internal translucent core (Slime golden orb, Seelie pearl)
+			mm.set_instance_color(i, Color(r, g, b, a_flag))
+
+			var seed_v := fmod(float((i * 73 + p_i * 31) % 997) / 997.0, 1.0)
+			mm.set_instance_custom_data(i, Color(nx, ny, nz, seed_v))
+
+		parsed.append({
+			"name": pname,
+			"pivot": Vector3(px, py, pz),
+			"multimesh": mm,
+		})
+
+	_tsplat_cache[path] = parsed
+	return parsed
+
+static func load_tsplat(path: String, parent: Node3D, mat: ShaderMaterial) -> Dictionary:
+	var parts_data := _load_tsplat_data(path)
+	var nodes: Dictionary = {}
+	for pd: Dictionary in parts_data:
+		var pname: String = pd["name"]
+		var pivot := Node3D.new()
+		pivot.name = "Bone_" + pname
+		pivot.position = pd["pivot"]
+		parent.add_child(pivot)
+
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Splat_" + pname
+		mmi.multimesh = pd["multimesh"]
+		mmi.material_override = mat
+		mmi.layers = 2
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pivot.add_child(mmi)
+
+		nodes[pname] = pivot
+	return nodes
+
