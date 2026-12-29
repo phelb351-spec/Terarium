@@ -187,8 +187,8 @@ func _process(delta: float) -> void:
 
 	var vp_sz := get_viewport().get_visible_rect().size
 	if vp_sz.y > 0.0:
-		var target_h := 136
-		var target_w := maxi(160, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
+		var target_h := 180
+		var target_w := maxi(200, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
 		if enemy_pixel_viewport.size != Vector2i(target_w, target_h):
 			enemy_pixel_viewport.size = Vector2i(target_w, target_h)
 
@@ -239,12 +239,17 @@ func _run_screenshot_tour() -> void:
 	_tour_cam.make_current()
 
 	var hp := hero.global_position
+	var y_fox := infinite_world.sample_height_fast(-23.5, 49.0)
+	var y_slime := infinite_world.sample_height_fast(-11.5, 45.5)
+	var y_seelie := infinite_world.sample_height_fast(-14.5, 48.0)
+	var y_scare := infinite_world.sample_height_fast(-35.5, 36.5)
+	var y_golem := infinite_world.sample_height_fast(-44.0, 43.0)
 	var views := [
-		["01_playable_v04_meadow", hp + Vector3(-1.3, 1.32, 3.6), Vector3(8.0, 2.8, -45.0), true],
-		["02_waterfall_v04_ghibli", Vector3(-14.0, 14.0, -34.0), Vector3(-6.0, 14.0, -108.0), false],
-		["03_grass_flowers_close", hp + Vector3(2.8, 1.05, 2.6), hp + Vector3(-2.5, 0.45, -14.0), false],
-		["04_gator_v04_water", Vector3(-3.8, 2.4, 7.6), Vector3(1.8, 0.45, 2.2), false],
-		["05_aerial_v04_mountains", Vector3(-35.0, 48.0, 92.0), Vector3(0.0, 16.0, -110.0), false],
+		["01_playable_meadow", hp + Vector3(-1.3, 1.32, 3.6), Vector3(8.0, 2.8, -45.0), true],
+		["02_fox_witch_close", Vector3(-21.2, y_fox + 1.55, 52.8), Vector3(-23.5, y_fox + 1.25, 49.0), false],
+		["03_slime_seelie_close", Vector3(-11.2, y_slime + 1.85, 51.4), Vector3(-13.2, y_seelie + 1.55, 46.5), false],
+		["04_scarecrow_close", Vector3(-31.8, y_scare + 2.45, 42.2), Vector3(-35.5, y_scare + 2.25, 36.5), false],
+		["05_mech_golem_close", Vector3(-38.2, y_golem + 2.85, 50.2), Vector3(-44.0, y_golem + 2.45, 43.0), false],
 	]
 
 	for _i in range(4):
