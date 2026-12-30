@@ -250,6 +250,10 @@ func request_attack() -> void:
 	var orig: Vector3 = aim[0]
 	var fwd: Vector3 = aim[1]
 	_facing_yaw = atan2(fwd.x, fwd.z)
+	var step_dir := Vector3(fwd.x, 0.0, fwd.z)
+	if step_dir.length_squared() > 0.001:
+		_knock_vel += step_dir.normalized() * (3.8 if _combo_step == 3 else 2.2)
+	_cam_shake = maxf(_cam_shake, 0.28 if _combo_step == 3 else 0.14)
 	var mult := 1.8 if _combo_step == 3 else 1.0
 	var kb := 8.5 if _combo_step == 3 else 4.2
 	var trail_c := Color(1.0, 0.86, 0.42, 0.86) if _combo_step == 3 else Color(0.92, 0.96, 1.0, 0.72)

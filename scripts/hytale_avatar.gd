@@ -544,8 +544,15 @@ func set_equipped_mesh(mesh_id: String) -> void:
 
 	var holder := Node3D.new()
 	holder.name = "EquippedTool"
-	holder.position = Vector3(0.0, 0.0, 2.0 * PX)
-	holder.rotation = Vector3(PI * 0.44, 0.0, 0.0)
+	holder.position = Vector3(0.0, -2.0 * PX, 3.0 * PX)
+	if mesh_id.begins_with("sword_"):
+		# Apply Y-spin FIRST (so cutting edge faces +Z) and X-pitch SECOND (so blade extends forward out of fist!)
+		holder.basis = Basis(Vector3.RIGHT, PI * 0.44) * Basis(Vector3.UP, PI * 0.5)
+	elif mesh_id == "torch":
+		holder.rotation = Vector3(PI * 0.34, 0.0, 0.0)
+	else:
+		# Pickaxe, Axe, Shovel: shaft extends naturally out of fist with head pointing forward (+Z)
+		holder.rotation = Vector3(PI * 0.46, 0.0, 0.0)
 	hand_socket.add_child(holder)
 
 	var tier_info := _tier_color_for_item(mesh_id)
@@ -773,16 +780,19 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 		face_iris_mi.visible = true
 		face_blink_mi.visible = false
 
-	# Exact Hytale player kinematics (verified from official docs & Blockbench specs)
+	# Exact Hytale player kinematics (verified from official docs, Blockbench specs & animation skills)
 	var base_pelvis_y := 49.0 * PX
 	var tgt_pelvis_y := base_pelvis_y
+	var tgt_pelvis_z := 0.0
 	var tgt_pelvis_rx := 0.0
+	var tgt_pelvis_ry := 0.0
 	var tgt_torso_rx := 0.0
 	var tgt_torso_ry := 0.0
 	var tgt_head_rx := 0.0
 	var tgt_head_ry := 0.0
-	var tgt_arm_l_rx := 0.0; var tgt_arm_l_rz := -0.105
-	var tgt_arm_r_rx := 0.0; var tgt_arm_r_rz :=  0.105
+	var tgt_arm_l_rx := 0.0; var tgt_arm_l_ry := 0.0; var tgt_arm_l_rz := -0.105
+	var tgt_arm_r_rx := 0.0; var tgt_arm_r_ry := 0.0; var tgt_arm_r_rz :=  0.105
+	var tgt_hand_rx := 0.0;  var tgt_hand_ry := 0.0;  var tgt_hand_rz := 0.0
 	var tgt_leg_l_rx := 0.0; var tgt_leg_r_rx := 0.0
 	var tgt_cape_rx := 0.10 + sin(_anim_t * 2.2) * 0.05
 	var has_item := not _equipped_mesh_id.is_empty()
@@ -935,112 +945,245 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 	# Guard / Block stance (raises weapon/arm across chest with braced knees!)
 	if _is_blocking and _attack_t <= 0.0:
 		tgt_pelvis_y -= 0.08
-		tgt_torso_ry = -0.30
+		tgt_pelvis_ry = -0.22
+		tgt_torso_ry = -0.28
+		tgt_head_ry = 0.42
 		tgt_arm_r_rx = -1.18
-		tgt_arm_r_rz = -0.68
+		tgt_arm_r_ry = 0.48
+		tgt_arm_r_rz = -0.35
+		tgt_hand_rz = -0.55
 		tgt_arm_l_rx = -0.88
 		tgt_arm_l_rz = 0.40
 
-	# Hytale 3-Hit Combo with REAL Anticipation -> ExpoOut Snap Slash -> CubicOut Follow-Through!
+	# FULL-BODY Hytale 3-Hit Combat & Mining Kinematics!
+	# Hips twist, legs lunge, torso leans, head stays locked on target, off-hand counter-balances,
+	# shoulder sweeps in the true slash plane, and wrist aligns the blade edge with the arc!
 	if _attack_t > 0.0:
 		var au := 1.0 - (_attack_t / maxf(_attack_dur, 0.01))
 		match _attack_combo:
-			1: # Hit 1: Right -> Left slice (28% windup BackIn, 22% snap ExpoOut, 50% follow-through CubicOut)
-				if au < 0.28:
-					var w := _ease_in_back(au / 0.28)
-					tgt_arm_r_rx = lerpf(-0.44, -1.20, w)
-					tgt_arm_r_rz = lerpf(0.14, 0.92, w)
-					tgt_torso_ry += -0.46 * w
-					tgt_arm_l_rx = 0.22 * w
-				elif au < 0.50:
-					var s := _ease_out_expo((au - 0.28) / 0.22)
-					tgt_arm_r_rx = -1.28
-					tgt_arm_r_rz = lerpf(0.92, -1.05, s)
-					tgt_torso_ry += lerpf(-0.46, 0.66, s)
-					tgt_arm_l_rx = lerpf(0.22, -0.52, s)
+			1: # Hit 1: Full-body Horizontal Right -> Left Cleave!
+				if au < 0.26:
+					var w := _ease_in_back(au / 0.26)
+					tgt_pelvis_y -= 0.08 * w
+					tgt_pelvis_z = -0.08 * w
+					tgt_pelvis_ry = -0.40 * w
+					tgt_torso_ry = -0.48 * w
+					tgt_torso_rx = -0.08 * w
+					tgt_head_ry = 0.72 * w
+					tgt_leg_l_rx = -0.32 * w; tgt_leg_r_rx = 0.42 * w
+					tgt_arm_r_rx = lerpf(-0.44, -1.42, w)
+					tgt_arm_r_ry = lerpf(0.0, -1.15, w)
+					tgt_arm_r_rz = lerpf(0.14, 0.28, w)
+					tgt_hand_rx = 1.44 * w
+					tgt_hand_ry = 0.0
+					tgt_hand_rz = 0.0
+					tgt_arm_l_rx = -0.52 * w; tgt_arm_l_rz = -0.24 * w
+				elif au < 0.54:
+					var s := _ease_out_expo((au - 0.26) / 0.28)
+					tgt_pelvis_y -= lerpf(0.08, 0.14, s)
+					tgt_pelvis_z = lerpf(-0.08, 0.24, s)
+					tgt_pelvis_ry = lerpf(-0.40, 0.44, s)
+					tgt_torso_ry = lerpf(-0.48, 0.44, s)
+					tgt_torso_rx = lerpf(-0.08, 0.26, s)
+					tgt_head_ry = lerpf(0.72, -0.74, s)
+					tgt_head_rx = -0.16 * s
+					tgt_leg_l_rx = lerpf(-0.32, -0.58, s); tgt_leg_r_rx = lerpf(0.42, 0.64, s)
+					tgt_arm_r_rx = -1.46
+					tgt_arm_r_ry = lerpf(-1.15, 1.25, s)
+					tgt_arm_r_rz = lerpf(0.28, -0.18, s)
+					tgt_hand_rx = 1.46
+					tgt_hand_ry = 0.0
+					tgt_hand_rz = 0.0
+					tgt_arm_l_rx = lerpf(-0.52, 0.78, s); tgt_arm_l_rz = -0.45 * s
+					tgt_cape_rx = 0.72
 				else:
-					var r := _ease_out_cubic((au - 0.50) / 0.50)
-					tgt_arm_r_rx = lerpf(-1.28, -0.44, r)
-					tgt_arm_r_rz = lerpf(-1.05, 0.14, r)
-					tgt_torso_ry += lerpf(0.66, 0.0, r)
-			2: # Hit 2: Left -> Right reverse upward slice
-				if au < 0.28:
-					var w := _ease_in_back(au / 0.28)
-					tgt_arm_r_rx = lerpf(-0.44, -1.10, w)
-					tgt_arm_r_rz = lerpf(0.14, -1.02, w)
-					tgt_torso_ry += 0.52 * w
-				elif au < 0.50:
-					var s := _ease_out_expo((au - 0.28) / 0.22)
-					tgt_arm_r_rx = -1.32
-					tgt_arm_r_rz = lerpf(-1.02, 1.00, s)
-					tgt_torso_ry += lerpf(0.52, -0.62, s)
-					tgt_arm_l_rx = lerpf(-0.35, 0.28, s)
+					var r := _ease_out_cubic((au - 0.54) / 0.46)
+					tgt_pelvis_y -= lerpf(0.14, 0.0, r)
+					tgt_pelvis_z = lerpf(0.24, 0.0, r)
+					tgt_pelvis_ry = lerpf(0.44, 0.0, r)
+					tgt_torso_ry = lerpf(0.44, -0.14 if has_item else 0.0, r)
+					tgt_torso_rx = lerpf(0.26, 0.0, r)
+					tgt_head_ry = lerpf(-0.74, 0.0, r)
+					tgt_leg_l_rx = lerpf(-0.58, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.64, tgt_leg_r_rx, r)
+					tgt_arm_r_rx = lerpf(-1.46, -0.44, r)
+					tgt_arm_r_ry = lerpf(1.25, 0.0, r)
+					tgt_arm_r_rz = lerpf(-0.18, 0.14, r)
+					tgt_hand_rx = lerpf(1.46, 0.0, r)
+					tgt_hand_rz = 0.0
+					tgt_arm_l_rx = lerpf(0.78, 0.24, r)
+			2: # Hit 2: Reverse Left -> Right Upward Diagonal Cleave!
+				if au < 0.26:
+					var w := _ease_in_back(au / 0.26)
+					tgt_pelvis_y -= 0.10 * w
+					tgt_pelvis_z = -0.06 * w
+					tgt_pelvis_ry = 0.42 * w
+					tgt_torso_ry = 0.46 * w
+					tgt_torso_rx = 0.14 * w
+					tgt_head_ry = -0.74 * w
+					tgt_leg_l_rx = 0.36 * w; tgt_leg_r_rx = -0.34 * w
+					tgt_arm_r_rx = lerpf(-0.44, -1.05, w)
+					tgt_arm_r_ry = lerpf(0.0, 1.15, w)
+					tgt_arm_r_rz = -0.28 * w
+					tgt_hand_rx = 1.40 * w
+					tgt_hand_rz = 0.0
+					tgt_arm_l_rx = 0.48 * w
+				elif au < 0.54:
+					var s := _ease_out_expo((au - 0.26) / 0.28)
+					tgt_pelvis_y -= lerpf(0.10, 0.04, s)
+					tgt_pelvis_z = lerpf(-0.06, 0.22, s)
+					tgt_pelvis_ry = lerpf(0.42, -0.44, s)
+					tgt_torso_ry = lerpf(0.46, -0.42, s)
+					tgt_torso_rx = lerpf(0.14, 0.18, s)
+					tgt_head_ry = lerpf(-0.74, 0.72, s)
+					tgt_leg_l_rx = lerpf(0.36, 0.56, s); tgt_leg_r_rx = lerpf(-0.34, -0.54, s)
+					tgt_arm_r_rx = lerpf(-1.05, -1.78, s)
+					tgt_arm_r_ry = lerpf(1.15, -1.12, s)
+					tgt_arm_r_rz = lerpf(-0.28, 0.42, s)
+					tgt_hand_rx = 1.44
+					tgt_hand_rz = 0.0
+					tgt_arm_l_rx = lerpf(0.48, -0.64, s)
+					tgt_cape_rx = 0.68
 				else:
-					var r := _ease_out_cubic((au - 0.50) / 0.50)
-					tgt_arm_r_rx = lerpf(-1.32, -0.44, r)
-					tgt_arm_r_rz = lerpf(1.00, 0.14, r)
-					tgt_torso_ry += lerpf(-0.62, 0.0, r)
-			3: # Hit 3: Heavy Overhead Finisher Chop!
+					var r := _ease_out_cubic((au - 0.54) / 0.46)
+					tgt_pelvis_z = lerpf(0.22, 0.0, r)
+					tgt_pelvis_ry = lerpf(-0.44, 0.0, r)
+					tgt_torso_ry = lerpf(-0.42, -0.14 if has_item else 0.0, r)
+					tgt_torso_rx = lerpf(0.18, 0.0, r)
+					tgt_head_ry = lerpf(0.72, 0.0, r)
+					tgt_leg_l_rx = lerpf(0.56, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(-0.54, tgt_leg_r_rx, r)
+					tgt_arm_r_rx = lerpf(-1.78, -0.44, r)
+					tgt_arm_r_ry = lerpf(-1.12, 0.0, r)
+					tgt_arm_r_rz = lerpf(0.42, 0.14, r)
+					tgt_hand_rx = lerpf(1.44, 0.0, r)
+					tgt_hand_rz = 0.0
+					tgt_arm_l_rx = lerpf(-0.64, 0.24, r)
+			3: # Hit 3: Heavy Two-Handed Overhead Finisher Slam!
 				if au < 0.34:
 					var w := _ease_in_back(au / 0.34)
-					tgt_arm_r_rx = lerpf(-0.44, -2.55, w)
-					tgt_arm_l_rx = lerpf(0.10, -1.85, w)
-					tgt_torso_rx += -0.22 * w
-					tgt_pelvis_y += 0.04 * w
-				elif au < 0.58:
-					var s := _ease_out_expo((au - 0.34) / 0.24)
-					tgt_arm_r_rx = lerpf(-2.55, 0.62, s)
-					tgt_arm_l_rx = lerpf(-1.85, 0.25, s)
-					tgt_torso_rx += lerpf(-0.22, 0.38, s)
-					tgt_pelvis_y -= 0.08 * s
+					tgt_pelvis_y += 0.08 * w
+					tgt_pelvis_z = -0.10 * w
+					tgt_torso_rx = -0.28 * w
+					tgt_head_rx = 0.18 * w
+					tgt_leg_l_rx = -0.22 * w; tgt_leg_r_rx = 0.28 * w
+					tgt_arm_r_rx = lerpf(-0.44, -2.68, w)
+					tgt_arm_l_rx = lerpf(0.10, -2.20, w)
+					tgt_hand_rx = 0.45 * w
+				elif au < 0.60:
+					var s := _ease_out_expo((au - 0.34) / 0.26)
+					tgt_pelvis_y -= lerpf(-0.08, 0.18, s)
+					tgt_pelvis_z = lerpf(-0.10, 0.28, s)
+					tgt_torso_rx = lerpf(-0.28, 0.46, s)
+					tgt_head_rx = lerpf(0.18, -0.32, s)
+					tgt_leg_l_rx = lerpf(-0.22, -0.64, s); tgt_leg_r_rx = lerpf(0.28, 0.70, s)
+					tgt_arm_r_rx = lerpf(-2.68, -0.22, s)
+					tgt_arm_l_rx = lerpf(-2.20, 0.45, s)
+					tgt_hand_rx = lerpf(0.45, 1.38, s)
+					tgt_cape_rx = 0.92
 				else:
-					var r := _ease_out_cubic((au - 0.58) / 0.42)
-					tgt_arm_r_rx = lerpf(0.62, -0.44, r)
-					tgt_arm_l_rx = lerpf(0.25, 0.10, r)
-					tgt_torso_rx += lerpf(0.38, 0.0, r)
+					var r := _ease_out_cubic((au - 0.60) / 0.40)
+					tgt_pelvis_y -= lerpf(0.18, 0.0, r)
+					tgt_pelvis_z = lerpf(0.28, 0.0, r)
+					tgt_torso_rx = lerpf(0.46, 0.0, r)
+					tgt_head_rx = lerpf(-0.32, 0.0, r)
+					tgt_leg_l_rx = lerpf(-0.64, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.70, tgt_leg_r_rx, r)
+					tgt_arm_r_rx = lerpf(-0.22, -0.44, r)
+					tgt_arm_l_rx = lerpf(0.45, 0.24, r)
+					tgt_hand_rx = lerpf(1.38, 0.0, r)
 			4: # Charged Signature Lunge Thrust!
-				if au < 0.44:
-					var w := _ease_in_back(au / 0.44)
-					tgt_arm_r_rx = lerpf(-0.44, -0.22, w)
-					tgt_arm_r_rz = 0.28 * w
-					tgt_torso_ry += -0.58 * w
-					tgt_pelvis_y -= 0.10 * w
-				elif au < 0.64:
-					var s := _ease_out_expo((au - 0.44) / 0.20)
-					tgt_arm_r_rx = lerpf(-0.22, -1.68, s)
-					tgt_arm_r_rz = -0.15
-					tgt_torso_rx += 0.32 * s
-					tgt_torso_ry += lerpf(-0.58, 0.48, s)
+				if au < 0.42:
+					var w := _ease_in_back(au / 0.42)
+					tgt_pelvis_y -= 0.14 * w
+					tgt_pelvis_z = -0.14 * w
+					tgt_pelvis_ry = -0.52 * w
+					tgt_torso_ry = -0.48 * w
+					tgt_head_ry = 0.85 * w
+					tgt_leg_l_rx = -0.42 * w; tgt_leg_r_rx = 0.48 * w
+					tgt_arm_r_rx = lerpf(-0.44, -0.18, w)
+					tgt_arm_r_ry = -0.42 * w
+					tgt_hand_rx = 0.85 * w
+				elif au < 0.66:
+					var s := _ease_out_expo((au - 0.42) / 0.24)
+					tgt_pelvis_y -= 0.14
+					tgt_pelvis_z = lerpf(-0.14, 0.36, s)
+					tgt_pelvis_ry = lerpf(-0.52, 0.38, s)
+					tgt_torso_rx = 0.34 * s
+					tgt_torso_ry = lerpf(-0.48, 0.42, s)
+					tgt_head_ry = lerpf(0.85, -0.68, s)
+					tgt_leg_l_rx = lerpf(-0.42, -0.72, s); tgt_leg_r_rx = lerpf(0.48, 0.76, s)
+					tgt_arm_r_rx = lerpf(-0.18, -1.52, s)
+					tgt_arm_r_ry = lerpf(-0.42, 0.12, s)
+					tgt_hand_rx = lerpf(0.85, 1.48, s)
+					tgt_arm_l_rx = 0.82 * s
+					tgt_cape_rx = 0.96
 				else:
-					var r := _ease_out_cubic((au - 0.64) / 0.36)
-					tgt_arm_r_rx = lerpf(-1.68, -0.44, r)
-					tgt_torso_rx += lerpf(0.32, 0.0, r)
-					tgt_torso_ry += lerpf(0.48, 0.0, r)
-			_: # Crisp Pickaxe/Axe overhead mining swing (windup -> slam -> rebound!)
-				if au < 0.36:
-					var w := _ease_in_back(au / 0.36)
-					tgt_arm_r_rx = lerpf(-0.44, -2.45, w)
-					tgt_torso_rx += -0.16 * w
+					var r := _ease_out_cubic((au - 0.66) / 0.34)
+					tgt_pelvis_y -= lerpf(0.14, 0.0, r)
+					tgt_pelvis_z = lerpf(0.36, 0.0, r)
+					tgt_pelvis_ry = lerpf(0.38, 0.0, r)
+					tgt_torso_rx = lerpf(0.34, 0.0, r)
+					tgt_torso_ry = lerpf(0.42, 0.0, r)
+					tgt_head_ry = lerpf(-0.68, 0.0, r)
+					tgt_leg_l_rx = lerpf(-0.72, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.76, tgt_leg_r_rx, r)
+					tgt_arm_r_rx = lerpf(-1.52, -0.44, r)
+					tgt_hand_rx = lerpf(1.48, 0.0, r)
+					tgt_arm_l_rx = lerpf(0.82, 0.24, r)
+			_: # Full-body Pickaxe / Axe / Shovel Mining & Chopping Swing!
+				if au < 0.34:
+					var w := _ease_in_back(au / 0.34)
+					tgt_pelvis_y += 0.04 * w
+					tgt_pelvis_z = -0.06 * w
+					tgt_pelvis_ry = -0.24 * w
+					tgt_torso_rx = -0.24 * w
+					tgt_torso_ry = -0.26 * w
+					tgt_head_ry = 0.42 * w
+					tgt_leg_l_rx = -0.20 * w; tgt_leg_r_rx = 0.24 * w
+					tgt_arm_r_rx = lerpf(-0.44, -2.55, w)
+					tgt_arm_l_rx = lerpf(0.10, -0.95, w)
+					tgt_hand_rx = 0.25 * w
 				elif au < 0.62:
-					var s := _ease_out_expo((au - 0.36) / 0.26)
-					tgt_arm_r_rx = lerpf(-2.45, 0.56, s)
-					tgt_torso_rx += lerpf(-0.16, 0.28, s)
+					var s := _ease_out_expo((au - 0.34) / 0.28)
+					tgt_pelvis_y -= lerpf(-0.04, 0.12, s)
+					tgt_pelvis_z = lerpf(-0.06, 0.16, s)
+					tgt_pelvis_ry = lerpf(-0.24, 0.24, s)
+					tgt_torso_rx = lerpf(-0.24, 0.38, s)
+					tgt_torso_ry = lerpf(-0.26, 0.26, s)
+					tgt_head_ry = lerpf(0.42, -0.42, s)
+					tgt_leg_l_rx = lerpf(-0.20, -0.42, s); tgt_leg_r_rx = lerpf(0.24, 0.46, s)
+					tgt_arm_r_rx = lerpf(-2.55, -0.28, s)
+					tgt_arm_l_rx = lerpf(-0.95, 0.48, s)
+					tgt_hand_rx = lerpf(0.25, 1.15, s)
 				else:
 					var r := _ease_out_cubic((au - 0.62) / 0.38)
-					tgt_arm_r_rx = lerpf(0.56, -0.44, r)
-					tgt_torso_rx += lerpf(0.28, 0.0, r)
+					tgt_pelvis_y -= lerpf(0.12, 0.0, r)
+					tgt_pelvis_z = lerpf(0.16, 0.0, r)
+					tgt_pelvis_ry = lerpf(0.24, 0.0, r)
+					tgt_torso_rx = lerpf(0.38, 0.0, r)
+					tgt_torso_ry = lerpf(0.26, 0.0, r)
+					tgt_head_ry = lerpf(-0.42, 0.0, r)
+					tgt_leg_l_rx = lerpf(-0.42, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.46, tgt_leg_r_rx, r)
+					tgt_arm_r_rx = lerpf(-0.28, -0.44, r)
+					tgt_arm_l_rx = lerpf(0.48, 0.24, r)
+					tgt_hand_rx = lerpf(1.15, 0.0, r)
 
-	var k := clampf(delta * (22.0 if _attack_t > 0.0 else 15.0), 0.0, 1.0)
+	var k := clampf(delta * (26.0 if _attack_t > 0.0 else 15.0), 0.0, 1.0)
 	pelvis.position.y = lerpf(pelvis.position.y, tgt_pelvis_y, k)
+	pelvis.position.z = lerpf(pelvis.position.z, tgt_pelvis_z, k)
 	pelvis.rotation.x = tgt_pelvis_rx if state == "roll" else lerpf(pelvis.rotation.x, tgt_pelvis_rx, k)
+	pelvis.rotation.y = lerpf(pelvis.rotation.y, tgt_pelvis_ry, k)
 	torso.rotation.x = lerpf(torso.rotation.x, tgt_torso_rx, k)
 	torso.rotation.y = lerpf(torso.rotation.y, tgt_torso_ry, k)
 	head.rotation.x = lerpf(head.rotation.x, tgt_head_rx, k)
 	head.rotation.y = lerpf(head.rotation.y, tgt_head_ry, k)
 	arm_l.rotation.x = lerpf(arm_l.rotation.x, tgt_arm_l_rx, k)
+	arm_l.rotation.y = lerpf(arm_l.rotation.y, tgt_arm_l_ry, k)
 	arm_l.rotation.z = lerpf(arm_l.rotation.z, tgt_arm_l_rz, k)
 	arm_r.rotation.x = lerpf(arm_r.rotation.x, tgt_arm_r_rx, k)
+	arm_r.rotation.y = lerpf(arm_r.rotation.y, tgt_arm_r_ry, k)
 	arm_r.rotation.z = lerpf(arm_r.rotation.z, tgt_arm_r_rz, k)
+	if hand_socket != null:
+		hand_socket.rotation.x = lerpf(hand_socket.rotation.x, tgt_hand_rx, k)
+		hand_socket.rotation.y = lerpf(hand_socket.rotation.y, tgt_hand_ry, k)
+		hand_socket.rotation.z = lerpf(hand_socket.rotation.z, tgt_hand_rz, k)
 	leg_l.rotation.x = lerpf(leg_l.rotation.x, tgt_leg_l_rx, k)
 	leg_r.rotation.x = lerpf(leg_r.rotation.x, tgt_leg_r_rx, k)
 	cape_pivot.rotation.x = lerpf(cape_pivot.rotation.x, tgt_cape_rx, k)

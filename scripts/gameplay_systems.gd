@@ -122,12 +122,21 @@ func spawn_workbench_prop(pos: Vector3) -> Node3D:
 	# Brass lantern post on back-left corner
 	_add_uv_box(st, Vector3(-0.58, 1.12, -0.32), Vector3(0.12, 0.32, 0.12), 1, 1, Color("#56483E"))
 
+	var wb_mesh := st.commit()
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
+	mi.mesh = wb_mesh
 	mi.material_override = _get_prop_mat()
 	mi.layers = 1
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	root.add_child(mi)
+	var occ_mi := MeshInstance3D.new()
+	occ_mi.mesh = wb_mesh
+	var occ_m := ShaderMaterial.new()
+	occ_m.shader = load("res://shaders/depth_occluder.gdshader")
+	occ_mi.material_override = occ_m
+	occ_mi.layers = 4
+	occ_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(occ_mi)
 
 	# Glowing amber lantern glass + warm OmniLight3D (casts cozy Hytale campfire glow at night!)
 	var lan_box := BoxMesh.new()

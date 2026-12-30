@@ -40,6 +40,7 @@ var _status_timer := 0.0
 var _qa_manual_streaming := false
 
 func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_parse_args()
 	game_data = GameData.new()
 
@@ -532,25 +533,39 @@ func _run_v20_ui_avatar_qa() -> void:
 		chunk_manager.set_voxel_world(ox, oy, oz, ore_list[i])
 		chunk_manager.set_voxel_world(ox, oy + 1, oz, ore_list[i])
 
-	# 1. Boy Avatar (Updated Hytale Flat Painterly Clothes & Face!)
-	_avatar_turntable_yaw = 0.22
-	_enter_menu("avatar", false)
-	hero.set_equipped_mesh("")
-	await _snap_current("01_avatar_boy_flat")
-
-	# 2. Girl Avatar (Updated Hytale Flat Painterly Clothes & Face!)
-	menu_ui._draft_avatar = game_data.presets[1].duplicate(true)
-	hero.apply_avatar_config(menu_ui._draft_avatar)
-	hero.set_equipped_mesh("")
-	_avatar_turntable_yaw = -0.22
-	await _snap_current("02_avatar_girl_flat")
-
-	# Restore default adventurer avatar
-	hero.apply_avatar_config(game_data.avatar)
-
-	# 3. Midday Gameplay (11:30) — 3D Workbench + Copper Sword in Hand + ItemIcons Hotbar + Clock Pill!
+	# --- 0. PROGRAMMATIC ANDROID TOUCH WALK + CAMERA TURN TEST ---
 	_enter_gameplay()
 	day_night.set_hour(11.5)
+	var orig_hp := hero.position
+	var orig_yaw := hero.cam_yaw
+	var vp_sz := get_viewport().get_visible_rect().size
+	# Simulate finger 0 pressing left joystick & dragging forward-right
+	var t_down_l := InputEventScreenTouch.new()
+	t_down_l.index = 0; t_down_l.pressed = true; t_down_l.position = Vector2(98.0, vp_sz.y - 98.0)
+	Input.parse_input_event(t_down_l)
+	var t_drag_l := InputEventScreenDrag.new()
+	t_drag_l.index = 0; t_drag_l.position = Vector2(126.0, vp_sz.y - 160.0); t_drag_l.relative = Vector2(28.0, -62.0)
+	Input.parse_input_event(t_drag_l)
+	# Simulate finger 1 pressing right half & dragging horizontally to turn camera!
+	var t_down_r := InputEventScreenTouch.new()
+	t_down_r.index = 1; t_down_r.pressed = true; t_down_r.position = Vector2(vp_sz.x * 0.65, vp_sz.y * 0.45)
+	Input.parse_input_event(t_down_r)
+	var t_drag_r := InputEventScreenDrag.new()
+	t_drag_r.index = 1; t_drag_r.position = Vector2(vp_sz.x * 0.65 + 140.0, vp_sz.y * 0.45); t_drag_r.relative = Vector2(140.0, 0.0)
+	Input.parse_input_event(t_drag_r)
+	for _pf in range(18):
+		await get_tree().physics_frame
+	var moved_dist := Vector2(hero.position.x - orig_hp.x, hero.position.z - orig_hp.z).length()
+	var yaw_delta := absf(hero.cam_yaw - orig_yaw)
+	print("TOUCH_QA_RESULT: moved_dist=%.3f yaw_delta=%.3f joy_vec=%s" % [moved_dist, yaw_delta, str(hero.move_input)])
+	# Release simulated touches
+	var t_up_l := InputEventScreenTouch.new(); t_up_l.index = 0; t_up_l.pressed = false; t_up_l.position = t_drag_l.position
+	Input.parse_input_event(t_up_l)
+	var t_up_r := InputEventScreenTouch.new(); t_up_r.index = 1; t_up_r.pressed = false; t_up_r.position = t_drag_r.position
+	Input.parse_input_event(t_up_r)
+	hero.position = orig_hp; hero.velocity = Vector3.ZERO; hero.move_input = Vector2.ZERO
+
+	# 1. Playable Midday HUD (11:30) — Workbench + Copper Sword + Clean HUD
 	game_data.selected_hotbar = 0
 	hero.set_equipped_mesh("sword_copper")
 	hud.refresh_hotbar()
@@ -562,91 +577,97 @@ func _run_v20_ui_avatar_qa() -> void:
 	hero.avatar.update_animation("idle", 0.0, 0.016)
 	hud.update_vitals(100.0, 100.0, 92.0, 100.0)
 	_refresh_hud()
-	await _snap_current("03_day_noon_workbench")
+	await _snap_current("01_playable_midday_hud")
 
-	# 4. Sunset (18:05) — Gold Pickaxe in Hand + Exposed 10 Terraria Ores Outcrop!
-	day_night.set_hour(18.08)
-	game_data.selected_hotbar = 1
-	hero.set_equipped_mesh("pickaxe_gold")
-	hud.refresh_hotbar()
-	hero.cam_yaw = 0.28
-	hero.cam_pitch = -0.20
-	hero._facing_yaw = PI - 0.32
-	hero.visual_pivot.rotation.y = hero._facing_yaw
-	hero._update_camera_transform()
-	hero.avatar.update_animation("idle", 0.0, 0.016)
-	await _snap_current("04_sunset_ores_pickaxe")
-
-	# 5a. Deep Pitch-Dark Night WITHOUT Torch (22:45 — away from workbench, proving you NEED a torch!)
-	day_night.set_hour(22.75)
-	var orig_hp := hero.position
-	hero.position = orig_hp + Vector3(-16.0, 0.0, 12.0)
-	hero.position.y = chunk_manager.sample_height_fast(hero.position.x, hero.position.z)
-	game_data.selected_hotbar = 0
-	hero.set_equipped_mesh("sword_copper")
-	hud.refresh_hotbar()
-	hero.cam_yaw = -0.25
-	hero.cam_pitch = -0.08
-	hero._facing_yaw = PI + 0.25
-	hero.visual_pivot.rotation.y = hero._facing_yaw
-	hero._update_camera_transform()
-	hero.avatar.update_animation("idle", 0.0, 0.016)
-	await _snap_current("05a_night_no_torch")
-
-	# 5b. Same Deep Night HOLDING 3D TORCH (Slot 5 -> warm golden Hytale torchlight carves out the darkness!)
-	game_data.selected_hotbar = 4
-	hero.set_equipped_mesh("torch")
-	hud.refresh_hotbar()
-	for _t in range(4):
-		hero.avatar.update_animation("idle", 0.0, 0.03)
-	await _snap_current("05b_night_with_torch")
-
-	# Restore hero to valley spawn
-	hero.position = orig_hp
-
-	# 6. Close-Up Combat Action (Daylight) — Hytale 3-Hit Combo Slash Trail + Torso Twist + Demonite Sword!
-	day_night.set_hour(11.4)
+	# 2. Close-Up of NEW Articulated 3D Pixel-Art Mobs (Spotted Cow + Upright Blue Spirit + Slime!)
 	hero.set_physics_process(false)
 	_tour_cam = Camera3D.new()
-	_tour_cam.fov = 44.0
-	_tour_cam.near = 0.12
-	_tour_cam.far = 320.0
-	_tour_cam.cull_mask = 1
+	_tour_cam.fov = 44.0; _tour_cam.near = 0.12; _tour_cam.far = 320.0; _tour_cam.cull_mask = 1
 	world_root.add_child(_tour_cam)
 	_tour_cam.make_current()
 	hud.visible = false
 	var hp := hero.global_position
-	hero.visual_pivot.rotation.y = 0.38
+	var cow_pos := hp + Vector3(-1.35, 0.0, -4.6)
+	cow_pos.y = chunk_manager.sample_height_fast(cow_pos.x, cow_pos.z)
+	var seelie_pos := hp + Vector3(1.15, 0.0, -4.6)
+	seelie_pos.y = chunk_manager.sample_height_fast(seelie_pos.x, seelie_pos.z)
+	var slime_pos := hp + Vector3(0.0, 0.0, -3.5)
+	slime_pos.y = chunk_manager.sample_height_fast(slime_pos.x, slime_pos.z)
+	var saved_cow_root: Node3D = null
+	var saved_seelie_root: Node3D = null
+	var saved_slime_root: Node3D = null
+	for e in enemies.enemies:
+		var t: String = String(e.get("type", ""))
+		var r: Node3D = e["root"]
+		if t == "zelda_cow" and saved_cow_root == null:
+			saved_cow_root = r; e["home"] = Vector2(cow_pos.x, cow_pos.z); r.position = cow_pos; r.rotation.y = 0.42
+		elif t == "seelie_spirit" and saved_seelie_root == null:
+			saved_seelie_root = r; e["home"] = Vector2(seelie_pos.x, seelie_pos.z); r.position = seelie_pos; r.rotation.y = -0.35
+		elif t == "zelda_slime" and saved_slime_root == null:
+			saved_slime_root = r; e["home"] = Vector2(slime_pos.x, slime_pos.z); r.position = slime_pos; r.rotation.y = 0.1
+	_tour_cam.position = hp + Vector3(0.0, 1.55, -0.45)
+	_tour_cam.look_at(hp + Vector3(0.0, 0.95, -4.6), Vector3.UP)
+	await _snap_current("02_mobs_cow_seelie_closeup")
+
+	# 3. Depth Occlusion Test — Place Cow directly BEHIND Workbench3D so half of Cow is occluded!
+	if saved_cow_root != null:
+		var wb_node := gameplay_sys.get_node_or_null("Workbench3D") as Node3D
+		if wb_node != null:
+			var wbp := wb_node.global_position
+			var behind_p := wbp + Vector3(0.0, 0.0, -2.0)
+			behind_p.y = chunk_manager.sample_height_fast(behind_p.x, behind_p.z)
+			saved_cow_root.position = behind_p
+			saved_cow_root.rotation.y = 0.35
+			_tour_cam.position = wbp + Vector3(0.15, 0.95, 2.35)
+			_tour_cam.look_at(wbp + Vector3(0.0, 0.72, -1.0), Vector3.UP)
+			await _snap_current("03_mob_occlusion_behind_workbench")
+
+	# 4. Close-Up FULL-BODY Sword Slash (Hit 1) — Blade Aligned w/ Slash Arc + Hip Twist + Lunge!
+	hero.visual_pivot.rotation.y = 0.42
 	hero.set_equipped_mesh("sword_demonite")
 	hero.avatar.trigger_attack(1, Color(0.86, 0.56, 1.0, 0.85))
 	for _a in range(6):
-		hero.avatar.update_animation("idle", 0.0, 0.03)
+		hero.avatar.update_animation("idle", 0.0, 0.028)
 	gameplay_sys.spawn_damage_number(hp + Vector3(-0.6, 1.65, 0.9), "86!", Color("#FFD858"))
-	_tour_cam.position = hp + Vector3(1.95, 1.45, 2.85)
+	_tour_cam.position = hp + Vector3(2.05, 1.48, 2.85)
 	_tour_cam.look_at(hp + Vector3(0.0, 0.98, 0.0), Vector3.UP)
-	await _snap_current("06_combat_slash_vfx")
+	await _snap_current("04_fullbody_sword_slash")
 
-	# 7. Authentic Hytale Sprint Kinematics Close-Up (18 deg forward lean, head stabilized, knee drive, gold pickaxe!)
+	# 5. Close-Up FULL-BODY Pickaxe Swing (Mining Slam) — Proper Tool Orientation + Body Lean!
+	hero.visual_pivot.rotation.y = 0.65
 	hero.set_equipped_mesh("pickaxe_gold")
-	hero.avatar._attack_t = 0.0
-	hero.avatar._walk_phase = 1.35
-	for _a in range(8):
-		hero.avatar.update_animation("sprint", 8.5, 0.025)
-	hero.visual_pivot.rotation.y = 0.85
-	_tour_cam.position = hp + Vector3(1.85, 1.28, 2.65)
-	_tour_cam.look_at(hp + Vector3(0.0, 0.92, 0.0), Vector3.UP)
-	await _snap_current("07_sprint_anim")
+	hero.avatar.trigger_mine_swing()
+	for _a in range(7):
+		hero.avatar.update_animation("idle", 0.0, 0.028)
+	_tour_cam.position = hp + Vector3(1.95, 1.38, 2.65)
+	_tour_cam.look_at(hp + Vector3(0.0, 0.95, 0.0), Vector3.UP)
+	await _snap_current("05_fullbody_pickaxe_swing")
 
 	_tour_cam.queue_free()
 	_tour_cam = null
 	hero.set_physics_process(true)
 	hero.camera.make_current()
 
-	# 8. Expanded Workbench Crafting + Inventory UI (Sobrevivencia: Tocha, Fogueira, Pocao, Graveto + 10 Barras!)
+	# 6a & 6b. Deep Dark Night WITHOUT vs WITH 3D Torch
 	hud.visible = true
+	day_night.set_hour(22.75)
+	hero.position = orig_hp + Vector3(-16.0, 0.0, 12.0)
+	hero.position.y = chunk_manager.sample_height_fast(hero.position.x, hero.position.z)
+	game_data.selected_hotbar = 0
 	hero.set_equipped_mesh("sword_copper")
-	inventory_ui.open_inventory("sobrev")
-	await _snap_current("08_workbench_crafting_ui")
+	hud.refresh_hotbar()
+	hero.cam_yaw = -0.25; hero.cam_pitch = -0.08
+	hero._facing_yaw = PI + 0.25; hero.visual_pivot.rotation.y = hero._facing_yaw
+	hero._update_camera_transform()
+	hero.avatar.update_animation("idle", 0.0, 0.016)
+	await _snap_current("06a_night_no_torch")
+
+	game_data.selected_hotbar = 4
+	hero.set_equipped_mesh("torch")
+	hud.refresh_hotbar()
+	for _t in range(4):
+		hero.avatar.update_animation("idle", 0.0, 0.03)
+	await _snap_current("06b_night_with_torch")
 
 	chunk_manager.scheduler.shutdown()
 	get_tree().quit(0)

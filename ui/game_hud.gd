@@ -189,7 +189,7 @@ func _build_bottom_vitals_and_hotbar() -> void:
 	cluster.offset_left = -238; cluster.offset_right = 238
 	cluster.offset_top = -98; cluster.offset_bottom = -12
 	cluster.add_theme_constant_override("separation", 6)
-	cluster.mouse_filter = Control.MOUSE_FILTER_PASS
+	cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(cluster)
 
 	# --- Health & Stamina Bars (Twin Hytale sleek bars) ---
@@ -371,7 +371,7 @@ func _build_mobile_controls() -> void:
 	act.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	act.offset_left = -210; act.offset_right = -14
 	act.offset_top = -204; act.offset_bottom = -58
-	act.mouse_filter = Control.MOUSE_FILTER_PASS
+	act.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(act)
 
 	var jump_b := _make_circle_action("PULAR", 18, Vector2(124, 62), 64, "primary")
@@ -478,35 +478,92 @@ func update_state_pill(st: String) -> void:
 		"roll":   _state_pill.text = "ESQUIVA"; _state_pill.visible = true
 		_:        _state_pill.visible = false
 
-func _unhandled_input(event: InputEvent) -> void:
+func _is_point_on_hud_button(pt: Vector2) -> bool:
+	# Prevent joystick/camera drag from stealing taps on Hotbar, Action buttons, or Corner Utility buttons
+	for b in _hotbar_btns:
+		if b != null and b.visible and b.get_global_rect().has_point(pt):
+			return true
+	for child in _root.get_children():
+		if child is Control and child.visible:
+			for sub in child.get_children():
+				if sub is Button and sub.visible and (sub as Button).get_global_rect().has_point(pt):
+					return true
+	return false
+
+func _reset_touch_state() -> void:
+	if _joy_touch_id != -1 or _joy_vec != Vector2.ZERO:
+		_joy_touch_id = -1
+		_joy_vec = Vector2.ZERO
+		joystick_changed.emit(Vector2.ZERO)
+		if _joy_area != null:
+			_joy_area.queue_redraw()
+	_cam_touch_id = -1
+	_mouse_dragging = false
+
+func _input(event: InputEvent) -> void:
 	if not visible:
+		if _joy_touch_id != -1 or _cam_touch_id != -1 or _mouse_dragging:
+			_reset_touch_state()
 		return
+
 	var vp_w := get_viewport().get_visible_rect().size.x
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
-			if st.position.x < vp_w * 0.42 and _joy_touch_id == -1:
+			if _is_point_on_hud_button(st.position):
+				return
+			if st.position.x < vp_w * 0.44 and _joy_touch_id == -1:
 				_joy_touch_id = st.index
 				_joy_origin = st.position
-			elif st.position.x >= vp_w * 0.42 and _cam_touch_id == -1:
+				_joy_vec = Vector2.ZERO
+				_joy_area.queue_redraw()
+			elif st.position.x >= vp_w * 0.44 and _cam_touch_id == -1:
 				_cam_touch_id = st.index
 		else:
 			if st.index == _joy_touch_id:
-				_joy_touch_id = -1; _joy_vec = Vector2.ZERO
-				joystick_changed.emit(Vector2.ZERO); _joy_area.queue_redraw()
+				_joy_touch_id = -1
+				_joy_vec = Vector2.ZERO
+				joystick_changed.emit(Vector2.ZERO)
+				_joy_area.queue_redraw()
 			elif st.index == _cam_touch_id:
 				_cam_touch_id = -1
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
 		if sd.index == _joy_touch_id:
-			var diff := sd.position - _joy_origin
-			_joy_vec = (diff / _joy_radius).limit_length(1.0)
-			joystick_changed.emit(_joy_vec); _joy_area.queue_redraw()
+			var raw := (sd.position - _joy_origin) / _joy_radius
+			var mag := raw.length()
+			# Radial deadzone (0.10) + rescaled smooth response per input-systems skill!
+			if mag <= 0.10:
+				_joy_vec = Vector2.ZERO
+			else:
+				var scaled := minf((mag - 0.10) / 0.90, 1.0)
+				_joy_vec = (raw / mag) * scaled
+			joystick_changed.emit(_joy_vec)
+			_joy_area.queue_redraw()
 		elif sd.index == _cam_touch_id:
-			camera_dragged.emit(sd.relative)
+			camera_dragged.emit(sd.relative * 1.35)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_LEFT:
-			_mouse_dragging = mb.pressed
-	elif event is InputEventMouseMotion and _mouse_dragging:
-		camera_dragged.emit((event as InputEventMouseMotion).relative)
+			if mb.pressed:
+				if _is_point_on_hud_button(mb.position):
+					return
+				# Allow dragging virtual joystick with mouse on left side when testing on desktop!
+				if mb.button_index == MOUSE_BUTTON_LEFT and _joy_area != null and _joy_area.get_global_rect().grow(18.0).has_point(mb.position):
+					_joy_touch_id = 999
+					_joy_origin = mb.position
+				else:
+					_mouse_dragging = true
+			else:
+				if _joy_touch_id == 999:
+					_joy_touch_id = -1; _joy_vec = Vector2.ZERO
+					joystick_changed.emit(Vector2.ZERO); _joy_area.queue_redraw()
+				_mouse_dragging = false
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if _joy_touch_id == 999:
+			var raw := (mm.position - _joy_origin) / _joy_radius
+			_joy_vec = raw.limit_length(1.0)
+			joystick_changed.emit(_joy_vec); _joy_area.queue_redraw()
+		elif _mouse_dragging:
+			camera_dragged.emit(mm.relative)

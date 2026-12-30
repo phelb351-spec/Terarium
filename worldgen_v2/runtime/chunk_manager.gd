@@ -437,6 +437,15 @@ func _add_tree_pair(parent: Node3D, label: String, pair: Dictionary, xforms: Arr
 		mmi.cast_shadow = int(sub[3]) as GeometryInstance3D.ShadowCastingSetting
 		parent.add_child(mmi)
 
+		# Layer-3 depth occluder so pixel-art mobs behind tree trunks/canopies NEVER bleed through!
+		var occ_mmi := MultiMeshInstance3D.new()
+		occ_mmi.name = label + "_" + String(sub[0]) + "_Occ"
+		occ_mmi.multimesh = mm
+		occ_mmi.material_override = _mat_occluder
+		occ_mmi.layers = 4
+		occ_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(occ_mmi)
+
 func _build_clouds() -> void:
 	_cloud_ring = Node3D.new()
 	_cloud_ring.name = "HytaleClouds"
@@ -505,19 +514,18 @@ func _commit_chunk_mesh(res: Dictionary) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cpos.y >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
 
-		# Attach Layer-3 depth occluder ONLY on surface chunks (cy >= 1) to slash draw calls on mobile!
-		if cpos.y >= 1:
-			var op_buf: ChunkMesher.SurfaceBuf = mesh_data["opaque"]
-			if not op_buf.is_empty():
-				var occ_am := ArrayMesh.new()
-				occ_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, op_buf.to_arrays())
-				var occ := MeshInstance3D.new()
-				occ.name = "ChunkOcc"
-				occ.mesh = occ_am
-				occ.material_override = _mat_occluder
-				occ.layers = 4
-				occ.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				node.add_child(occ)
+		# Attach Layer-3 depth occluder on ALL solid chunks (cy >= 0) so mobs never bleed through walls/caves!
+		var op_buf: ChunkMesher.SurfaceBuf = mesh_data["opaque"]
+		if not op_buf.is_empty():
+			var occ_am := ArrayMesh.new()
+			occ_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, op_buf.to_arrays())
+			var occ := MeshInstance3D.new()
+			occ.name = "ChunkOcc"
+			occ.mesh = occ_am
+			occ.material_override = _mat_occluder
+			occ.layers = 4
+			occ.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.add_child(occ)
 
 	_chunk_nodes[cpos] = node
 	chunks_loaded_count = _chunk_nodes.size()
