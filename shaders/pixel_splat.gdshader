@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, fog_disabled, cull_disabled;
+render_mode unshaded, fog_disabled, cull_disabled, depth_draw_always;
 
 // =========================================================================
 // TERARIUM v0.11 — TRUE 3D PIXEL-ART GAUSSIAN SPLATTING SHADER!
@@ -81,22 +81,21 @@ void fragment() {
 	float r2 = dot(p, p);
 	float bayer = bayer4x4(FRAGCOORD.xy);
 
-	// Tight crisp disc cutoff with subtle retro stipple only at the outermost 12% rim
-	if (r2 > 1.0 || (r2 > 0.88 && bayer > (1.0 - r2) * 8.0)) {
+	// Clean hard-pixel circular Gaussian Splat disc (ZERO rim stipple holes!)
+	if (r2 > 1.0) {
 		discard;
 	}
 
 	if (v_is_emissive > 0.5) {
-		// Smooth luminous pixel-art core / eyes / lantern / wisp preserving baked 3D gradient (zero per-splat dot noise!)
-		vec3 glow = v_base_col * (0.98 + (bayer - 0.5) * 0.08);
+		// Smooth luminous pixel-art core / eyes / lantern / wisp preserving baked 3D gradient
+		vec3 glow = v_base_col * (0.98 + (bayer - 0.5) * 0.05);
 		ALBEDO = clamp(glow, vec3(0.0), vec3(1.0));
 	} else {
-		// 3D normal shading that PRESERVES the authentic hand-painted turnaround palette!
-		// Quantized into 4 crisp Bayer-dithered bands without crushing dark details to mud!
+		// Clean 3D normal shading preserving authentic hand-painted turnaround palette without random speckle!
 		vec3 wn = normalize(v_world_normal);
 		float ndl = dot(wn, normalize(sun_dir));
 		float hemi = wn.y * 0.14 + 0.08;
-		float shade = clamp(ndl * 0.44 + 0.54 + hemi + (v_splat_seed - 0.5) * 0.04, 0.0, 1.0);
+		float shade = clamp(ndl * 0.44 + 0.54 + hemi, 0.0, 1.0);
 
 		float scaled = shade * 3.0;
 		int low_i = int(floor(scaled));

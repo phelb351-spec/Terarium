@@ -73,7 +73,7 @@ func _setup_direct_world_and_enemy_viewport() -> void:
 
 	enemy_pixel_viewport = SubViewport.new()
 	enemy_pixel_viewport.name = "EnemyPixelViewport"
-	enemy_pixel_viewport.size = Vector2i(320, 180)
+	enemy_pixel_viewport.size = Vector2i(640, 360)
 	enemy_pixel_viewport.transparent_bg = true
 	enemy_pixel_viewport.handle_input_locally = false
 	enemy_pixel_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS

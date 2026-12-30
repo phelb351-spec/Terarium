@@ -653,23 +653,29 @@ func set_equipped_mesh(mesh_id: String) -> void:
 		var gm := _mat_tools.duplicate() as ShaderMaterial
 		gm.set_shader_parameter("preview_lit", maxf(0.45, glow_amt))
 		mat = gm
-	_make_mi(holder, st.commit(), mat, "ToolMesh", false)
+	_make_mi(holder, st.commit(), mat, "ToolMesh", true)
 
 func _ensure_slash_arc() -> void:
 	if _slash_arc_mi != null or torso == null:
 		return
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segs := 10
-	var r_in := 0.72
-	var r_out := 1.48
+	var segs := 14
 	for i in range(segs):
-		var a0 := lerpf(-1.35, 1.35, float(i) / float(segs))
-		var a1 := lerpf(-1.35, 1.35, float(i + 1) / float(segs))
-		var p0 := Vector3(sin(a0) * r_in,  0.0, cos(a0) * r_in)
+		var u0 := float(i) / float(segs)
+		var u1 := float(i + 1) / float(segs)
+		var a0 := lerpf(-1.05, 1.05, u0)
+		var a1 := lerpf(-1.05, 1.05, u1)
+		# Sleek tapered crescent (narrow at tips, sharp arc along the actual sword blade path!)
+		var w0 := sin(u0 * PI) * 0.34
+		var w1 := sin(u1 * PI) * 0.34
+		var r_out := 1.24
+		var r_in0 := r_out - w0
+		var r_in1 := r_out - w1
+		var p0 := Vector3(sin(a0) * r_in0, 0.0, cos(a0) * r_in0)
 		var p1 := Vector3(sin(a0) * r_out, 0.0, cos(a0) * r_out)
 		var p2 := Vector3(sin(a1) * r_out, 0.0, cos(a1) * r_out)
-		var p3 := Vector3(sin(a1) * r_in,  0.0, cos(a1) * r_in)
+		var p3 := Vector3(sin(a1) * r_in1, 0.0, cos(a1) * r_in1)
 		st.set_normal(Vector3.UP)
 		st.add_vertex(p0); st.add_vertex(p1); st.add_vertex(p2)
 		st.add_vertex(p0); st.add_vertex(p2); st.add_vertex(p3)
@@ -682,7 +688,7 @@ func _ensure_slash_arc() -> void:
 	_slash_arc_mi.name = "SlashTrailArc"
 	_slash_arc_mi.mesh = st.commit()
 	_slash_arc_mi.material_override = _slash_arc_mat
-	_slash_arc_mi.position = Vector3(0.0, 0.36, 0.12)
+	_slash_arc_mi.position = Vector3(0.0, 0.56, 0.08)
 	_slash_arc_mi.visible = false
 	_slash_arc_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	torso.add_child(_slash_arc_mi)
@@ -972,9 +978,9 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 					tgt_head_ry = 0.72 * w
 					tgt_leg_l_rx = -0.32 * w; tgt_leg_r_rx = 0.42 * w
 					tgt_arm_r_rx = lerpf(-0.44, -1.42, w)
-					tgt_arm_r_ry = lerpf(0.0, -1.15, w)
-					tgt_arm_r_rz = lerpf(0.14, 0.28, w)
-					tgt_hand_rx = 1.44 * w
+					tgt_arm_r_ry = lerpf(0.0, -0.82, w)
+					tgt_arm_r_rz = lerpf(0.14, 0.22, w)
+					tgt_hand_rx = 1.42 * w
 					tgt_hand_ry = 0.0
 					tgt_hand_rz = 0.0
 					tgt_arm_l_rx = -0.52 * w; tgt_arm_l_rz = -0.24 * w
@@ -988,10 +994,10 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 					tgt_head_ry = lerpf(0.72, -0.74, s)
 					tgt_head_rx = -0.16 * s
 					tgt_leg_l_rx = lerpf(-0.32, -0.58, s); tgt_leg_r_rx = lerpf(0.42, 0.64, s)
-					tgt_arm_r_rx = -1.46
-					tgt_arm_r_ry = lerpf(-1.15, 1.25, s)
-					tgt_arm_r_rz = lerpf(0.28, -0.18, s)
-					tgt_hand_rx = 1.46
+					tgt_arm_r_rx = -1.48
+					tgt_arm_r_ry = lerpf(-0.82, 0.88, s)
+					tgt_arm_r_rz = lerpf(0.22, -0.14, s)
+					tgt_hand_rx = 1.44
 					tgt_hand_ry = 0.0
 					tgt_hand_rz = 0.0
 					tgt_arm_l_rx = lerpf(-0.52, 0.78, s); tgt_arm_l_rz = -0.45 * s
@@ -1005,10 +1011,10 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 					tgt_torso_rx = lerpf(0.26, 0.0, r)
 					tgt_head_ry = lerpf(-0.74, 0.0, r)
 					tgt_leg_l_rx = lerpf(-0.58, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.64, tgt_leg_r_rx, r)
-					tgt_arm_r_rx = lerpf(-1.46, -0.44, r)
-					tgt_arm_r_ry = lerpf(1.25, 0.0, r)
-					tgt_arm_r_rz = lerpf(-0.18, 0.14, r)
-					tgt_hand_rx = lerpf(1.46, 0.0, r)
+					tgt_arm_r_rx = lerpf(-1.48, -0.44, r)
+					tgt_arm_r_ry = lerpf(0.88, 0.0, r)
+					tgt_arm_r_rz = lerpf(-0.14, 0.14, r)
+					tgt_hand_rx = lerpf(1.44, 0.0, r)
 					tgt_hand_rz = 0.0
 					tgt_arm_l_rx = lerpf(0.78, 0.24, r)
 			2: # Hit 2: Reverse Left -> Right Upward Diagonal Cleave!
@@ -1137,33 +1143,33 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 					tgt_torso_ry = -0.26 * w
 					tgt_head_ry = 0.42 * w
 					tgt_leg_l_rx = -0.20 * w; tgt_leg_r_rx = 0.24 * w
-					tgt_arm_r_rx = lerpf(-0.44, -2.55, w)
+					tgt_arm_r_rx = lerpf(-0.44, -2.65, w)
 					tgt_arm_l_rx = lerpf(0.10, -0.95, w)
-					tgt_hand_rx = 0.25 * w
+					tgt_hand_rx = -0.15 * w
 				elif au < 0.62:
 					var s := _ease_out_expo((au - 0.34) / 0.28)
 					tgt_pelvis_y -= lerpf(-0.04, 0.12, s)
 					tgt_pelvis_z = lerpf(-0.06, 0.16, s)
-					tgt_pelvis_ry = lerpf(-0.24, 0.24, s)
-					tgt_torso_rx = lerpf(-0.24, 0.38, s)
+					tgt_pelvis_ry = lerpf(-0.24, 0.26, s)
+					tgt_torso_rx = lerpf(-0.24, 0.34, s)
 					tgt_torso_ry = lerpf(-0.26, 0.26, s)
 					tgt_head_ry = lerpf(0.42, -0.42, s)
 					tgt_leg_l_rx = lerpf(-0.20, -0.42, s); tgt_leg_r_rx = lerpf(0.24, 0.46, s)
-					tgt_arm_r_rx = lerpf(-2.55, -0.28, s)
+					tgt_arm_r_rx = lerpf(-2.65, -1.05, s)
 					tgt_arm_l_rx = lerpf(-0.95, 0.48, s)
-					tgt_hand_rx = lerpf(0.25, 1.15, s)
+					tgt_hand_rx = lerpf(-0.15, 0.22, s)
 				else:
 					var r := _ease_out_cubic((au - 0.62) / 0.38)
 					tgt_pelvis_y -= lerpf(0.12, 0.0, r)
 					tgt_pelvis_z = lerpf(0.16, 0.0, r)
-					tgt_pelvis_ry = lerpf(0.24, 0.0, r)
-					tgt_torso_rx = lerpf(0.38, 0.0, r)
+					tgt_pelvis_ry = lerpf(0.26, 0.0, r)
+					tgt_torso_rx = lerpf(0.34, 0.0, r)
 					tgt_torso_ry = lerpf(0.26, 0.0, r)
 					tgt_head_ry = lerpf(-0.42, 0.0, r)
 					tgt_leg_l_rx = lerpf(-0.42, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.46, tgt_leg_r_rx, r)
-					tgt_arm_r_rx = lerpf(-0.28, -0.44, r)
+					tgt_arm_r_rx = lerpf(-1.05, -0.44, r)
 					tgt_arm_l_rx = lerpf(0.48, 0.24, r)
-					tgt_hand_rx = lerpf(1.15, 0.0, r)
+					tgt_hand_rx = lerpf(0.22, 0.0, r)
 
 	var k := clampf(delta * (26.0 if _attack_t > 0.0 else 15.0), 0.0, 1.0)
 	pelvis.position.y = lerpf(pelvis.position.y, tgt_pelvis_y, k)

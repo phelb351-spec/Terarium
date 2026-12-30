@@ -89,7 +89,7 @@ func _find_clear_ground_pos(pref_xz: Vector2, allow_sand := true) -> Vector2:
 func build_all(hero: Node3D, world: Node = null) -> void:
 	hero_ref = hero
 	world_ref = world
-	_splat_shader = load("res://shaders/pixel_mob_3d.gdshader")
+	_splat_shader = load("res://shaders/pixel_splat.gdshader")
 	_mesh_shader = load("res://shaders/pixel_mesh.gdshader")
 	_shadow_mat = ShaderMaterial.new()
 	_shadow_mat.shader = load("res://shaders/ground_shadow.gdshader")
@@ -134,14 +134,11 @@ func _make_mesh_mat() -> ShaderMaterial:
 	return m
 
 func _load_rig(cid: String, rig: Node3D) -> Dictionary:
-	var sm := _make_splat_mat()
-	var built := PixelMobMeshes.build_mob(cid, rig, sm)
-	if not built.is_empty():
-		return {"mat": sm, "parts": built}
 	var mesh_path := "res://assets/meshes/" + cid + ".tmesh"
 	if FileAccess.file_exists(mesh_path):
 		var m := _make_mesh_mat()
 		return {"mat": m, "parts": SplatBuilder.load_tmesh(mesh_path, rig, m)}
+	var sm := _make_splat_mat()
 	return {"mat": sm, "parts": SplatBuilder.load_tsplat("res://assets/splats/" + cid + ".tsplat", rig, sm)}
 
 func _add_contact_shadow(root: Node3D, radius_x: float, radius_z: float) -> MeshInstance3D:
@@ -228,7 +225,7 @@ func _spawn_mech_golem(pos_xz: Vector2, phase: float, is_dynamic := false) -> vo
 	var rig := Node3D.new()
 	rig.scale = Vector3.ONE * sc
 	root.add_child(rig)
-	var parts := PixelMobMeshes.build_mob("mech_golem", rig, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/mech_golem.tsplat", rig, mat)
 	var upper := Node3D.new()
 	rig.add_child(upper)
 
@@ -319,7 +316,7 @@ func _spawn_zelda_slime(pos_xz: Vector2, phase: float, is_dynamic := false) -> v
 	var jelly := Node3D.new()
 	jelly.scale = Vector3.ONE * sc
 	root.add_child(jelly)
-	var parts := PixelMobMeshes.build_mob("zelda_slime", jelly, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/zelda_slime.tsplat", jelly, mat)
 	var core := _get_part(parts, "core", jelly)
 	var tendril := _get_part(parts, "tendril", jelly)
 
@@ -347,7 +344,7 @@ func _spawn_floating_scarecrow(pos_xz: Vector2, phase: float, is_dynamic := fals
 	float_p.position = Vector3(0.0, 0.35, 0.0)
 	float_p.scale = Vector3.ONE * sc
 	root.add_child(float_p)
-	var parts := PixelMobMeshes.build_mob("floating_scarecrow", float_p, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/floating_scarecrow.tsplat", float_p, mat)
 
 	var arm_l := _get_part(parts, "arm_l", float_p)
 	var arm_r := _get_part(parts, "arm_r", float_p)
@@ -391,7 +388,7 @@ func _spawn_seelie_spirit(pos_xz: Vector2, phase: float, is_dynamic := false) ->
 	float_p.position = Vector3(0.0, 1.15, 0.0)
 	float_p.scale = Vector3.ONE * sc
 	root.add_child(float_p)
-	var parts := PixelMobMeshes.build_mob("seelie_spirit", float_p, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/seelie_spirit.tsplat", float_p, mat)
 
 	enemies.append({
 		"type": "seelie_spirit", "root": root, "home": pos_xz, "phase": phase, "dynamic": is_dynamic,
@@ -420,7 +417,7 @@ func _spawn_zelda_cow(pos_xz: Vector2, phase: float, is_dynamic := false) -> voi
 	var rig := Node3D.new()
 	rig.scale = Vector3.ONE * sc
 	root.add_child(rig)
-	var parts := PixelMobMeshes.build_mob("zelda_cow", rig, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/zelda_cow.tsplat", rig, mat)
 	var upper := Node3D.new()
 	rig.add_child(upper)
 	var body := _get_part(parts, "body", upper)
@@ -453,7 +450,7 @@ func _spawn_retro_zombie(pos_xz: Vector2, phase: float, is_dynamic := false) -> 
 	var rig := Node3D.new()
 	rig.scale = Vector3.ONE * sc
 	root.add_child(rig)
-	var parts := PixelMobMeshes.build_mob("retro_zombie", rig, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/retro_zombie.tsplat", rig, mat)
 	var upper := Node3D.new()
 	rig.add_child(upper)
 	var torso := _get_part(parts, "torso", upper)
@@ -485,7 +482,7 @@ func _spawn_retro_fox(pos_xz: Vector2, phase: float, is_dynamic := false) -> voi
 	var rig := Node3D.new()
 	rig.scale = Vector3.ONE * sc
 	root.add_child(rig)
-	var parts := PixelMobMeshes.build_mob("retro_fox", rig, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/retro_fox.tsplat", rig, mat)
 	var upper := Node3D.new()
 	rig.add_child(upper)
 	var body := _get_part(parts, "body", upper)
@@ -518,7 +515,7 @@ func _spawn_skeleton_crossbow(pos_xz: Vector2, phase: float, is_dynamic := false
 	var rig := Node3D.new()
 	rig.scale = Vector3.ONE * sc
 	root.add_child(rig)
-	var parts := PixelMobMeshes.build_mob("skeleton_crossbow", rig, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/skeleton_crossbow.tsplat", rig, mat)
 	var upper := Node3D.new()
 	rig.add_child(upper)
 	var torso := _get_part(parts, "torso", upper)
@@ -560,7 +557,7 @@ func _spawn_cute_bird(pos_xz: Vector2, phase: float, is_dynamic := false, start_
 	var rig := Node3D.new()
 	rig.scale = Vector3.ONE * sc
 	root.add_child(rig)
-	var parts := PixelMobMeshes.build_mob("cute_bird", rig, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/cute_bird.tsplat", rig, mat)
 
 	enemies.append({
 		"type": "cute_bird", "root": root, "home": pos_xz, "phase": phase, "dynamic": is_dynamic,
@@ -600,7 +597,7 @@ func _spawn_retro_owl(pos_xz: Vector2, phase: float, is_dynamic := false) -> voi
 	var rig := Node3D.new()
 	rig.scale = Vector3.ONE * sc
 	root.add_child(rig)
-	var parts := PixelMobMeshes.build_mob("retro_owl", rig, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/retro_owl.tsplat", rig, mat)
 
 	enemies.append({
 		"type": "retro_owl", "root": root, "home": pos_xz, "phase": phase, "dynamic": is_dynamic,
@@ -627,7 +624,7 @@ func _spawn_mushroom_sprite(pos_xz: Vector2, phase: float, is_dynamic := false) 
 	var rig := Node3D.new()
 	rig.scale = Vector3.ONE * sc
 	root.add_child(rig)
-	var parts := PixelMobMeshes.build_mob("mushroom_sprite", rig, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/mushroom_sprite.tsplat", rig, mat)
 	var upper := Node3D.new()
 	rig.add_child(upper)
 	var body := _get_part(parts, "body", upper)
@@ -660,7 +657,7 @@ func _spawn_crystal_crab(pos_xz: Vector2, phase: float, is_dynamic := false) -> 
 	var rig := Node3D.new()
 	rig.scale = Vector3.ONE * sc
 	root.add_child(rig)
-	var parts := PixelMobMeshes.build_mob("crystal_crab", rig, mat)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/crystal_crab.tsplat", rig, mat)
 
 	enemies.append({
 		"type": "crystal_crab", "root": root, "home": pos_xz, "phase": phase, "dynamic": is_dynamic,
