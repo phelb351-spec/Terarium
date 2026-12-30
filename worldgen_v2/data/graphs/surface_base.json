@@ -1,0 +1,62 @@
+{
+  "id": "surface_3d_detail",
+  "type": "Add",
+  "inputs": [
+    {
+      "id": "warped_overhangs",
+      "type": "DomainWarp",
+      "seed_salt": 401,
+      "freq": 0.014,
+      "strength": 11.0,
+      "warp_y": false,
+      "source": {
+        "type": "CurveRemap",
+        "points": [
+          [-1.0, -0.55],
+          [-0.25, -0.06],
+          [0.25, 0.06],
+          [0.62, 0.36],
+          [1.0, 0.92]
+        ],
+        "input": {
+          "type": "Noise3D",
+          "seed_salt": 402,
+          "freq": 0.022,
+          "octaves": 3,
+          "y_scale": 1.35,
+          "scale": 1.0
+        }
+      }
+    },
+    {
+      "id": "arch_and_floating_island_field",
+      "type": "Mul",
+      "inputs": [
+        {
+          "type": "CurveRemap",
+          "points": [
+            [0.0, 0.0],
+            [0.52, 0.0],
+            [0.72, 0.35],
+            [1.0, 0.95]
+          ],
+          "input": {
+            "type": "Noise3D",
+            "seed_salt": 409,
+            "freq": 0.019,
+            "octaves": 2,
+            "y_scale": 1.75,
+            "scale": 1.0
+          }
+        },
+        {
+          "type": "CoordGradient",
+          "from_y": 38.0,
+          "to_y": 64.0,
+          "from_val": 0.0,
+          "to_val": 1.0
+        }
+      ]
+    }
+  ]
+}

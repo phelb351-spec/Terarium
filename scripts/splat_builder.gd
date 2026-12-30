@@ -259,3 +259,126 @@ static func load_tsplat(path: String, parent: Node3D, mat: ShaderMaterial) -> Di
 		nodes[pname] = pivot
 	return nodes
 
+# =========================================================================
+# FAST CACHED .TMESH LOADER (ARTICULATED 3D PIXEL-ART MESH + EMBEDDED PNG)
+# Parses each creature's .tmesh file ONCE, decodes the crisp pixel-art atlas
+# directly from embedded PNG bytes (works identically in Editor & Android APK!)
+# and shares immutable ArrayMesh + ImageTexture resources across instances.
+# =========================================================================
+static var _tmesh_cache: Dictionary = {}
+
+static func _load_tmesh_data(path: String) -> Dictionary:
+	if _tmesh_cache.has(path):
+		return _tmesh_cache[path]
+
+	var empty := {"texture": null, "parts": []}
+	var raw := FileAccess.get_file_as_bytes(path)
+	if raw.size() < 12:
+		push_error("SplatBuilder: failed to read .tmesh: " + path)
+		return empty
+
+	var sp := StreamPeerBuffer.new()
+	sp.data_array = raw
+	sp.big_endian = false
+
+	var magic := sp.get_utf8_string(4)
+	if magic != "TMSH":
+		push_error("SplatBuilder: invalid magic in " + path)
+		return empty
+
+	var png_len := sp.get_u32()
+	var png_bytes: PackedByteArray = sp.get_data(png_len)[1]
+	var img := Image.new()
+	var err := img.load_png_from_buffer(png_bytes)
+	if err != OK:
+		push_error("SplatBuilder: failed to decode embedded PNG in " + path)
+		return empty
+	var tex := ImageTexture.create_from_image(img)
+
+	var num_parts := sp.get_u16()
+	var parsed_parts: Array[Dictionary] = []
+
+	for _pi in range(num_parts):
+		var name_len := sp.get_u8()
+		var pname := sp.get_utf8_string(name_len)
+		var px := sp.get_float()
+		var py := sp.get_float()
+		var pz := sp.get_float()
+		var v_count := sp.get_u32()
+		var i_count := sp.get_u32()
+
+		var verts := PackedVector3Array()
+		var norms := PackedVector3Array()
+		var uvs := PackedVector2Array()
+		var cols := PackedColorArray()
+		verts.resize(v_count)
+		norms.resize(v_count)
+		uvs.resize(v_count)
+		cols.resize(v_count)
+
+		for vi in range(v_count):
+			var vx := sp.get_float()
+			var vy := sp.get_float()
+			var vz := sp.get_float()
+			var nx := sp.get_float()
+			var ny := sp.get_float()
+			var nz := sp.get_float()
+			var uu := sp.get_float()
+			var vv := sp.get_float()
+			var em := float(sp.get_u8())
+			verts[vi] = Vector3(vx, vy, vz)
+			norms[vi] = Vector3(nx, ny, nz).normalized()
+			uvs[vi] = Vector2(uu, vv)
+			cols[vi] = Color(em, 0.0, 0.0, 1.0)
+
+		var indices := PackedInt32Array()
+		indices.resize(i_count)
+		for ii in range(i_count):
+			indices[ii] = sp.get_u16()
+
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = norms
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		arrays[Mesh.ARRAY_COLOR] = cols
+		arrays[Mesh.ARRAY_INDEX] = indices
+
+		var am := ArrayMesh.new()
+		if v_count > 0 and i_count > 0:
+			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+		parsed_parts.append({
+			"name": pname,
+			"pivot": Vector3(px, py, pz),
+			"mesh": am,
+		})
+
+	var result := {"texture": tex, "parts": parsed_parts}
+	_tmesh_cache[path] = result
+	return result
+
+static func load_tmesh(path: String, parent: Node3D, mat: ShaderMaterial) -> Dictionary:
+	var data := _load_tmesh_data(path)
+	if data["texture"] != null:
+		mat.set_shader_parameter("albedo_tex", data["texture"])
+	var nodes: Dictionary = {}
+	for pd: Dictionary in data["parts"]:
+		var pname: String = pd["name"]
+		var pivot := Node3D.new()
+		pivot.name = "Bone_" + pname
+		pivot.position = pd["pivot"]
+		parent.add_child(pivot)
+
+		var mi := MeshInstance3D.new()
+		mi.name = "Mesh_" + pname
+		mi.mesh = pd["mesh"]
+		mi.material_override = mat
+		mi.layers = 2
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pivot.add_child(mi)
+
+		nodes[pname] = pivot
+	return nodes
+
+

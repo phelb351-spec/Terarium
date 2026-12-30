@@ -1,0 +1,512 @@
+class_name GameHUD
+extends CanvasLayer
+
+# =========================================================================
+# TERARIUM — CLEAN AAA HYTALE IN-GAME HUD (ZERO TEST CLUTTER!)
+# - Top-center live Directional Compass + subtle Biome Subtitle
+# - Bottom-center Health & Stamina bars + 9-Slot Hytale Hotbar (clickable!)
+# - Clean dark-navy/gold mobile Virtual Joystick + Jump/Climb, Attack, Roll
+# - Bottom-right 4-icon utility strip (Inventory [I], Map [M], Avatar, Menu)
+# =========================================================================
+
+signal joystick_changed(vec: Vector2)
+signal camera_dragged(delta: Vector2)
+signal jump_pressed()
+signal roll_pressed()
+signal attack_pressed()
+signal heavy_attack_pressed()
+signal crouch_pressed()
+signal hotbar_selected(idx: int)
+signal inventory_toggled()
+signal map_toggled()
+signal avatar_shortcut_pressed()
+signal menu_pressed()
+
+var data: GameData
+
+var _root: Control
+var _compass_bar: Control
+var _compass_lbl: Label
+var _biome_lbl: Label
+var _meta_lbl: Label
+var _clock_lbl: Label
+var _state_pill: Label
+var _toast_lbl: Label
+var _toast_t := 0.0
+var _dmg_vignette: ColorRect
+var _dmg_flash_t := 0.0
+var _mine_bar: ProgressBar
+
+var _hp_bar: ProgressBar
+var _hp_lbl: Label
+var _st_bar: ProgressBar
+var _st_lbl: Label
+var _hotbar_btns: Array[Button] = []
+var _hotbar_qty: Array[Label] = []
+var _hotbar_ico: Array[TextureRect] = []
+
+var _joy_area: Control
+var _joy_touch_id := -1
+var _joy_origin := Vector2.ZERO
+var _joy_vec := Vector2.ZERO
+var _joy_radius := 52.0
+var _cam_touch_id := -1
+var _mouse_dragging := false
+
+func initialize(game_data: GameData) -> void:
+	layer = 10
+	data = game_data
+
+	_root = Control.new()
+	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_root)
+
+	_dmg_vignette = ColorRect.new()
+	_dmg_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dmg_vignette.color = Color(0.85, 0.08, 0.08, 0.0)
+	_dmg_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_dmg_vignette)
+
+	_build_top_compass()
+	_build_bottom_vitals_and_hotbar()
+	_build_mobile_controls()
+	_build_corner_utility_bar()
+	refresh_hotbar()
+
+func _process(delta: float) -> void:
+	if _dmg_flash_t > 0.0:
+		_dmg_flash_t = maxf(0.0, _dmg_flash_t - delta)
+		if _dmg_vignette != null:
+			_dmg_vignette.color.a = clampf(_dmg_flash_t / 0.35, 0.0, 1.0) * 0.32
+	if _toast_t > 0.0:
+		_toast_t = maxf(0.0, _toast_t - delta)
+		if _toast_lbl != null:
+			_toast_lbl.visible = _toast_t > 0.0
+			_toast_lbl.modulate.a = clampf(_toast_t * 2.0, 0.0, 1.0)
+
+func _build_top_compass() -> void:
+	var wrap := VBoxContainer.new()
+	wrap.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	wrap.offset_left = -200; wrap.offset_right = 200
+	wrap.offset_top = 10; wrap.offset_bottom = 60
+	wrap.add_theme_constant_override("separation", 2)
+	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(wrap)
+
+	var p := PanelContainer.new()
+	p.custom_minimum_size = Vector2(360, 26)
+	p.add_theme_stylebox_override("panel", HytaleTheme.make_panel_box(Color(0.055, 0.09, 0.15, 0.80), Color("#465B7A"), 1, 13, 14, 2))
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_child(p)
+
+	_compass_lbl = Label.new()
+	_compass_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_compass_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_compass_lbl.add_theme_font_size_override("font_size", 12)
+	_compass_lbl.add_theme_color_override("font_color", HytaleTheme.COL_TEXT_MAIN)
+	_compass_lbl.text = "W  ·  NW  ·  [ N ]  ·  NE  ·  E"
+	p.add_child(_compass_lbl)
+
+	_biome_lbl = Label.new()
+	_biome_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_biome_lbl.add_theme_font_size_override("font_size", 11)
+	_biome_lbl.add_theme_color_override("font_color", HytaleTheme.COL_GOLD_TEXT)
+	_biome_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.78))
+	_biome_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	_biome_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	_biome_lbl.text = "Zona 1 - Prado Esmeralda"
+	wrap.add_child(_biome_lbl)
+
+	# Ultra-clean optional FPS / Coords pill (top-left, controlled by Settings)
+	_meta_lbl = Label.new()
+	_meta_lbl.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_meta_lbl.offset_left = 14; _meta_lbl.offset_top = 12
+	_meta_lbl.offset_right = 240; _meta_lbl.offset_bottom = 36
+	_meta_lbl.add_theme_font_size_override("font_size", 11)
+	_meta_lbl.add_theme_color_override("font_color", HytaleTheme.COL_TEXT_MUTED)
+	_meta_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
+	_meta_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	_meta_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	_root.add_child(_meta_lbl)
+
+	# Dynamic state indicator (e.g. "ESCALANDO", "CORRENDO", "NADANDO")
+	_state_pill = Label.new()
+	_state_pill.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_state_pill.offset_left = -90; _state_pill.offset_right = 90
+	_state_pill.offset_top = -126; _state_pill.offset_bottom = -104
+	_state_pill.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_state_pill.add_theme_font_size_override("font_size", 11)
+	_state_pill.add_theme_color_override("font_color", HytaleTheme.COL_GOLD_TEXT)
+	_state_pill.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
+	_state_pill.visible = false
+	_root.add_child(_state_pill)
+
+	# Sleek top-right Hytale Day/Night Clock pill
+	var clk_p := PanelContainer.new()
+	clk_p.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	clk_p.offset_left = -188; clk_p.offset_right = -14
+	clk_p.offset_top = 10; clk_p.offset_bottom = 36
+	clk_p.add_theme_stylebox_override("panel", HytaleTheme.make_panel_box(Color(0.055, 0.09, 0.15, 0.80), Color("#465B7A"), 1, 12, 10, 2))
+	clk_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(clk_p)
+	_clock_lbl = Label.new()
+	_clock_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_clock_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_clock_lbl.add_theme_font_size_override("font_size", 11)
+	_clock_lbl.add_theme_color_override("font_color", HytaleTheme.COL_GOLD_TEXT)
+	_clock_lbl.text = "SOL  10:15 · Dia 1"
+	clk_p.add_child(_clock_lbl)
+
+	# Subtle mining progress bar above hotbar
+	_mine_bar = ProgressBar.new()
+	_mine_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_mine_bar.offset_left = -90; _mine_bar.offset_right = 90
+	_mine_bar.offset_top = -146; _mine_bar.offset_bottom = -136
+	_mine_bar.max_value = 1.0
+	_mine_bar.show_percentage = false
+	_mine_bar.visible = false
+	_mine_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_mine_bar)
+
+	# Pickup / Combat Toast label
+	_toast_lbl = Label.new()
+	_toast_lbl.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_toast_lbl.offset_left = -180; _toast_lbl.offset_right = 180
+	_toast_lbl.offset_top = -172; _toast_lbl.offset_bottom = -148
+	_toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_lbl.add_theme_font_size_override("font_size", 13)
+	_toast_lbl.add_theme_color_override("font_color", HytaleTheme.COL_GOLD_TEXT)
+	_toast_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	_toast_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	_toast_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	_toast_lbl.visible = false
+	_root.add_child(_toast_lbl)
+
+func _build_bottom_vitals_and_hotbar() -> void:
+	var cluster := VBoxContainer.new()
+	cluster.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	cluster.offset_left = -238; cluster.offset_right = 238
+	cluster.offset_top = -98; cluster.offset_bottom = -12
+	cluster.add_theme_constant_override("separation", 6)
+	cluster.mouse_filter = Control.MOUSE_FILTER_PASS
+	_root.add_child(cluster)
+
+	# --- Health & Stamina Bars (Twin Hytale sleek bars) ---
+	var bars := HBoxContainer.new()
+	bars.add_theme_constant_override("separation", 12)
+	bars.alignment = BoxContainer.ALIGNMENT_CENTER
+	cluster.add_child(bars)
+
+	# Health bar
+	var hp_box := HBoxContainer.new()
+	hp_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hp_box.add_theme_constant_override("separation", 5)
+	bars.add_child(hp_box)
+	var hp_ico := TextureRect.new()
+	hp_ico.texture = HytaleTheme.get_ui_icon(11)
+	hp_ico.custom_minimum_size = Vector2(20, 20)
+	hp_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hp_box.add_child(hp_ico)
+
+	_hp_bar = ProgressBar.new()
+	_hp_bar.min_value = 0; _hp_bar.max_value = 100; _hp_bar.value = 100
+	_hp_bar.show_percentage = false
+	_hp_bar.custom_minimum_size = Vector2(0, 16)
+	_hp_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hp_bar.add_theme_stylebox_override("background", HytaleTheme.make_panel_box(Color(0.06, 0.09, 0.14, 0.88), Color("#3A4D68"), 1, 3, 0, 0))
+	_hp_bar.add_theme_stylebox_override("fill", HytaleTheme.make_panel_box(Color("#C93A44"), Color("#F27880"), 1, 2, 0, 0))
+	hp_box.add_child(_hp_bar)
+	_hp_lbl = Label.new()
+	_hp_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_hp_lbl.add_theme_font_size_override("font_size", 10)
+	_hp_lbl.text = "100 / 100"
+	_hp_bar.add_child(_hp_lbl)
+
+	# Stamina bar
+	var st_box := HBoxContainer.new()
+	st_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	st_box.add_theme_constant_override("separation", 5)
+	bars.add_child(st_box)
+	var st_ico := TextureRect.new()
+	st_ico.texture = HytaleTheme.get_ui_icon(12)
+	st_ico.custom_minimum_size = Vector2(20, 20)
+	st_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	st_box.add_child(st_ico)
+
+	_st_bar = ProgressBar.new()
+	_st_bar.min_value = 0; _st_bar.max_value = 100; _st_bar.value = 100
+	_st_bar.show_percentage = false
+	_st_bar.custom_minimum_size = Vector2(0, 16)
+	_st_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_st_bar.add_theme_stylebox_override("background", HytaleTheme.make_panel_box(Color(0.06, 0.09, 0.14, 0.88), Color("#3A4D68"), 1, 3, 0, 0))
+	_st_bar.add_theme_stylebox_override("fill", HytaleTheme.make_panel_box(Color("#D89E32"), Color("#F8DC88"), 1, 2, 0, 0))
+	st_box.add_child(_st_bar)
+	_st_lbl = Label.new()
+	_st_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_st_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_st_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_st_lbl.add_theme_font_size_override("font_size", 10)
+	_st_lbl.text = "100 / 100"
+	_st_bar.add_child(_st_lbl)
+
+	# --- 9-Slot Hytale Hotbar ---
+	var hb_panel := PanelContainer.new()
+	hb_panel.add_theme_stylebox_override("panel", HytaleTheme.make_panel_box(Color(0.055, 0.092, 0.15, 0.88), Color("#465C7B"), 2, 5, 6, 5))
+	cluster.add_child(hb_panel)
+
+	var hb_row := HBoxContainer.new()
+	hb_row.add_theme_constant_override("separation", 5)
+	hb_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb_panel.add_child(hb_row)
+
+	_hotbar_btns.clear(); _hotbar_qty.clear(); _hotbar_ico.clear()
+	for i in range(9):
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(46, 46)
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var si := i
+		btn.pressed.connect(func():
+			data.selected_hotbar = si
+			refresh_hotbar()
+			hotbar_selected.emit(si)
+		)
+		hb_row.add_child(btn)
+
+		var num := Label.new()
+		num.text = str(i + 1)
+		num.position = Vector2(4, 2)
+		num.add_theme_font_size_override("font_size", 9)
+		num.add_theme_color_override("font_color", HytaleTheme.COL_TEXT_MUTED)
+		num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(num)
+
+		var ico := TextureRect.new()
+		ico.set_anchors_preset(Control.PRESET_FULL_RECT)
+		ico.offset_left = 7; ico.offset_right = -7; ico.offset_top = 7; ico.offset_bottom = -7
+		ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ico.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(ico)
+
+		var qty := Label.new()
+		qty.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+		qty.offset_left = -26; qty.offset_right = -3; qty.offset_top = -16; qty.offset_bottom = -1
+		qty.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		qty.add_theme_font_size_override("font_size", 10)
+		qty.add_theme_color_override("font_color", Color.WHITE)
+		qty.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+		qty.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(qty)
+
+		_hotbar_btns.append(btn)
+		_hotbar_ico.append(ico)
+		_hotbar_qty.append(qty)
+
+func refresh_hotbar() -> void:
+	for i in range(9):
+		var slot = data.hotbar[i]
+		var sel := (i == data.selected_hotbar)
+		var rarity := 0
+		if slot != null and GameData.ITEMS.has(String((slot as Dictionary)["id"])):
+			var item_id := String((slot as Dictionary)["id"])
+			var info: Dictionary = GameData.ITEMS[item_id]
+			var r_raw = info.get("rarity", "common")
+			rarity = InventoryUI._rar_int(String(r_raw)) if typeof(r_raw) == TYPE_STRING else int(r_raw)
+			_hotbar_ico[i].texture = ItemIcons.get_icon(item_id)
+			_hotbar_ico[i].texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			_hotbar_ico[i].visible = true
+			var q := int((slot as Dictionary).get("qty", 1))
+			_hotbar_qty[i].text = str(q) if q > 1 else ""
+		else:
+			_hotbar_ico[i].visible = false
+			_hotbar_qty[i].text = ""
+		var st := HytaleTheme.make_slot_style(rarity, sel)
+		_hotbar_btns[i].add_theme_stylebox_override("normal", st)
+		_hotbar_btns[i].add_theme_stylebox_override("hover", st)
+		_hotbar_btns[i].add_theme_stylebox_override("pressed", st)
+		_hotbar_btns[i].add_theme_stylebox_override("focus", st)
+
+func update_clock(_hour: float, _day: int, night_flag: bool, clock_text: String) -> void:
+	if _clock_lbl == null:
+		return
+	_clock_lbl.text = ("LUA  " if night_flag else "SOL  ") + clock_text
+	_clock_lbl.add_theme_color_override("font_color", Color("#9BC4FF") if night_flag else HytaleTheme.COL_GOLD_TEXT)
+
+func flash_damage(amount: int, reason: String) -> void:
+	if amount > 0:
+		_dmg_flash_t = 0.35
+		show_toast("-%d HP (%s)" % [amount, reason], Color("#FF6B6B"))
+	else:
+		show_toast(reason, HytaleTheme.COL_GOLD_TEXT)
+
+func show_toast(msg: String, col := HytaleTheme.COL_GOLD_TEXT) -> void:
+	if _toast_lbl == null:
+		return
+	_toast_lbl.text = msg
+	_toast_lbl.add_theme_color_override("font_color", col)
+	_toast_lbl.visible = true
+	_toast_t = 2.0
+
+func update_mining_progress(ratio: float) -> void:
+	if _mine_bar == null:
+		return
+	_mine_bar.visible = ratio > 0.01 and ratio < 1.0
+	_mine_bar.value = clampf(ratio, 0.0, 1.0)
+
+func _build_mobile_controls() -> void:
+	# Sleek translucent Hytale virtual joystick (bottom-left)
+	_joy_area = Control.new()
+	_joy_area.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_joy_area.offset_left = 20; _joy_area.offset_right = 176
+	_joy_area.offset_top = -176; _joy_area.offset_bottom = -20
+	_joy_area.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_joy_area.draw.connect(_draw_joystick)
+	_root.add_child(_joy_area)
+
+	# Mobile Action Cluster (bottom-right above utility bar)
+	var act := Control.new()
+	act.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	act.offset_left = -210; act.offset_right = -14
+	act.offset_top = -204; act.offset_bottom = -58
+	act.mouse_filter = Control.MOUSE_FILTER_PASS
+	_root.add_child(act)
+
+	var jump_b := _make_circle_action("PULAR", 18, Vector2(124, 62), 64, "primary")
+	jump_b.pressed.connect(func(): jump_pressed.emit())
+	act.add_child(jump_b)
+
+	var atk_b := _make_circle_action("ATACAR", 17, Vector2(54, 76), 54, "gold")
+	atk_b.pressed.connect(func(): attack_pressed.emit())
+	act.add_child(atk_b)
+
+	var roll_b := _make_circle_action("ROLAR", 12, Vector2(128, 2), 48, "secondary")
+	roll_b.pressed.connect(func(): roll_pressed.emit())
+	act.add_child(roll_b)
+
+	var crouch_b := _make_circle_action("AGACHAR", 0, Vector2(68, 16), 44, "secondary")
+	crouch_b.pressed.connect(func(): crouch_pressed.emit())
+	act.add_child(crouch_b)
+
+func _make_circle_action(tip: String, icon_idx: int, pos: Vector2, diam: int, variant: String) -> Button:
+	var b := Button.new()
+	b.position = pos
+	b.custom_minimum_size = Vector2(diam, diam)
+	b.size = Vector2(diam, diam)
+	b.icon = HytaleTheme.get_ui_icon(icon_idx)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.tooltip_text = tip
+	HytaleTheme.style_button(b, variant, 11)
+	for st_name in ["normal", "hover", "pressed", "focus"]:
+		var sb := (b.get_theme_stylebox(st_name) as StyleBoxFlat).duplicate() as StyleBoxFlat
+		sb.set_corner_radius_all(diam / 2)
+		sb.bg_color.a = 0.78
+		b.add_theme_stylebox_override(st_name, sb)
+	return b
+
+func _build_corner_utility_bar() -> void:
+	# Exact 4-icon bottom-right Hytale utility strip (ref lirg85.jpg!)
+	var bar := HBoxContainer.new()
+	bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	bar.offset_left = -236; bar.offset_right = -14
+	bar.offset_top = -50; bar.offset_bottom = -12
+	bar.alignment = BoxContainer.ALIGNMENT_END
+	bar.add_theme_constant_override("separation", 6)
+	_root.add_child(bar)
+
+	for item in [
+		[14, "Inventario [I]", func(): inventory_toggled.emit()],
+		[15, "Mapa 2D [M]",    func(): map_toggled.emit()],
+		[1,  "Meu Avatar",     func(): avatar_shortcut_pressed.emit()],
+		[21, "Menu [ESC]",     func(): menu_pressed.emit()],
+	]:
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(44, 38)
+		b.icon = HytaleTheme.get_ui_icon(int(item[0]))
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.tooltip_text = String(item[1])
+		HytaleTheme.style_button(b, "secondary", 11)
+		b.pressed.connect(item[2] as Callable)
+		bar.add_child(b)
+
+func _draw_joystick() -> void:
+	var c := _joy_area.size * 0.5
+	_joy_area.draw_circle(c, _joy_radius, Color(0.06, 0.10, 0.16, 0.42))
+	_joy_area.draw_arc(c, _joy_radius, 0.0, TAU, 36, Color(0.85, 0.65, 0.27, 0.52), 2.0, true)
+	var knob := c + _joy_vec * (_joy_radius * 0.64)
+	_joy_area.draw_circle(knob, 20.0, Color(0.88, 0.92, 0.97, 0.72))
+	_joy_area.draw_arc(knob, 20.0, 0.0, TAU, 24, HytaleTheme.COL_BORDER_GOLD, 2.0, true)
+
+func update_vitals(hp: float, max_hp: float, stamina: float, max_stamina: float) -> void:
+	if _hp_bar == null:
+		return
+	_hp_bar.max_value = max_hp; _hp_bar.value = hp
+	_hp_lbl.text = "%d / %d" % [int(round(hp)), int(round(max_hp))]
+	_st_bar.max_value = max_stamina; _st_bar.value = stamina
+	_st_lbl.text = "%d / %d" % [int(round(stamina)), int(round(max_stamina))]
+
+func update_navigation(yaw_rad: float, biome: String, fps: int, pos: Vector3) -> void:
+	if _compass_lbl == null:
+		return
+	var deg := fposmod(rad_to_deg(-yaw_rad), 360.0)
+	var dirs: PackedStringArray = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+	var idx := int(round(deg / 45.0)) % 8
+	var prev: String = dirs[(idx + 7) % 8]
+	var prev2: String = dirs[(idx + 6) % 8]
+	var nxt: String = dirs[(idx + 1) % 8]
+	var nxt2: String = dirs[(idx + 2) % 8]
+	_compass_lbl.text = "%s   ·   %s   ·   [ %s ]   ·   %s   ·   %s" % [prev2, prev, dirs[idx], nxt, nxt2]
+	_biome_lbl.text = biome
+
+	var parts: Array[String] = []
+	if bool(data.settings.get("show_fps", true)):
+		parts.append("%d FPS" % fps)
+	if bool(data.settings.get("show_coords", false)):
+		parts.append("X:%d  Y:%d  Z:%d" % [int(pos.x), int(pos.y), int(pos.z)])
+	_meta_lbl.text = "  |  ".join(parts)
+
+func update_state_pill(st: String) -> void:
+	if _state_pill == null:
+		return
+	match st:
+		"climb":  _state_pill.text = "ESCALANDO"; _state_pill.visible = true
+		"mantle": _state_pill.text = "SUBINDO BORDA"; _state_pill.visible = true
+		"crouch": _state_pill.text = "AGACHADO"; _state_pill.visible = true
+		"swim":   _state_pill.text = "NADANDO"; _state_pill.visible = true
+		"roll":   _state_pill.text = "ESQUIVA"; _state_pill.visible = true
+		_:        _state_pill.visible = false
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible:
+		return
+	var vp_w := get_viewport().get_visible_rect().size.x
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.pressed:
+			if st.position.x < vp_w * 0.42 and _joy_touch_id == -1:
+				_joy_touch_id = st.index
+				_joy_origin = st.position
+			elif st.position.x >= vp_w * 0.42 and _cam_touch_id == -1:
+				_cam_touch_id = st.index
+		else:
+			if st.index == _joy_touch_id:
+				_joy_touch_id = -1; _joy_vec = Vector2.ZERO
+				joystick_changed.emit(Vector2.ZERO); _joy_area.queue_redraw()
+			elif st.index == _cam_touch_id:
+				_cam_touch_id = -1
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if sd.index == _joy_touch_id:
+			var diff := sd.position - _joy_origin
+			_joy_vec = (diff / _joy_radius).limit_length(1.0)
+			joystick_changed.emit(_joy_vec); _joy_area.queue_redraw()
+		elif sd.index == _cam_touch_id:
+			camera_dragged.emit(sd.relative)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_LEFT:
+			_mouse_dragging = mb.pressed
+	elif event is InputEventMouseMotion and _mouse_dragging:
+		camera_dragged.emit((event as InputEventMouseMotion).relative)

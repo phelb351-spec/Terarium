@@ -620,10 +620,10 @@ def carve_voxel_clean(cid, ix, iy, iz, gw, gh, gd, vf, vs, vb, vt, aspect_x, asp
         if nz < -0.20:
             t_b = min(1.0, max(0.0, (-nz - 0.20) / 0.30))
             return abs(nx) <= (0.20 * (1.0 - 0.32 * t_b))
-        # Tall pointed dark-tipped ears (ny > 0.72) -> SINGLE crisp ear pair at nz = +0.20!
+        # Tall pointed dark-tipped ears (ny > 0.72) -> SINGLE crisp ear pair matching FRONT!
         if ny > 0.72:
-            if not (in_front or in_back): return False
-            return abs(nz - 0.20) <= 0.052
+            if not in_front: return False
+            return abs(nz - 0.21) <= 0.042
         # Slender dark-brown fox legs (ny < 0.28)
         if ny < 0.28:
             if abs(nx) < 0.06 or abs(nx) > 0.34: return False

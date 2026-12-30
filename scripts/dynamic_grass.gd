@@ -2,52 +2,55 @@ class_name DynamicGrass
 extends Node3D
 
 # =========================================================================
-# TERARIUM v0.10 — CEL-SHADED ZELDA BOTW / GENSHIN CURVED GRASS TUFTS!
-# - Tight 16m tiles with 14x14 = 196 overlapping curved 2-segment tufts!
-# - Short lush curving carpet everywhere + dramatic tall wild-grass clumps!
-# - Samples baked WorldShadowMap so grass under trees, bushes & cliffs
-#   drops into crisp cool cel-shaded shadow!
-# - Hero Stone pushes/bends grass blades aside & casts shadow onto blades!
-# - Automatic 2-tier distance mesh LOD (<24m 8-blade curved, >24m 4-blade)!
+# TERARIUM — HYTALE PAINTED FLORA & MEADOW CARPET ENGINE!
+# (Matches Hytale refs 1, 4, 6 — NOT bare Minecraft plains, NOT spiky clutter!)
+# - Clusters lush 32x32 painted Hytale tall grass tufts, leafy red-berry bushes,
+#   white daisy patches & lavender/coral flower clusters organically on voxel tops!
+# - Leaves natural velvet-green meadow clearings so stepped Hytale terraces shine!
+# - Zero-allocation pooled 16x16m tiles + WorldShadowMap + hero cube push-bending!
 # =========================================================================
 
 const TILE_SIZE := 16.0
-const TILE_RADIUS := 3 # Pruned circle (dx^2+dz^2 <= 9) -> ~29 pooled tiles (~105m diameter)
-const GRASS_PER_SIDE := 14 # 196 overlapping 1.85m curved cel-shaded tufts/tile (ZERO bare ground!)
-const FLOWERS_PER_SIDE := 9
+const TILE_RADIUS := 3  # Pruned circle (~105m diameter around player)
 
-const FLOWER_PALETTE := [
-	Color(0.95, 0.22, 0.16, 1.0), # Poppy red w/ tiny dark dot
-	Color(0.98, 0.85, 0.18, 0.0), # Golden buttercup
-	Color(0.97, 0.97, 0.94, 0.5), # White daisy w/ gold center
-	Color(0.32, 0.60, 0.96, 0.5), # Forget-me-not blue w/ gold center
-]
-
-var _grass_mat: ShaderMaterial
-var _flower_mat: ShaderMaterial
-var _world: InfiniteWorld
+var _flora_mat: ShaderMaterial
+var _bush_mat: ShaderMaterial
+var _world: Node
 
 var _tiles: Dictionary = {}
 var _pool: Array[Dictionary] = []
 var _build_queue: Array[Vector2i] = []
 var _last_center_tile := Vector2i(999999, 999999)
-
 var tiles_visible_count := 0
 
-func initialize(start_pos: Vector3, world_ref: InfiniteWorld) -> void:
-	name = "DynamicGrassCarpet"
+func initialize(start_pos: Vector3, world_ref: Node) -> void:
+	name = "HytaleFloraCarpet"
 	_world = world_ref
 
-	_grass_mat = ShaderMaterial.new()
-	_grass_mat.shader = load("res://shaders/stylized_grass.gdshader")
-	_grass_mat.set_shader_parameter("macro_wash", load("res://assets/textures/macro_wash.png"))
-	_grass_mat.set_shader_parameter("fade_start", 34.0)
-	_grass_mat.set_shader_parameter("fade_end", 56.0)
+	var atlas := load("res://assets/textures/hytale_atlas.png")
 
-	_flower_mat = ShaderMaterial.new()
-	_flower_mat.shader = load("res://shaders/stylized_flower.gdshader")
-	_flower_mat.set_shader_parameter("fade_start", 46.0)
-	_flower_mat.set_shader_parameter("fade_end", 78.0)
+	_flora_mat = ShaderMaterial.new()
+	_flora_mat.shader = load("res://shaders/hytale_foliage.gdshader")
+	_flora_mat.set_shader_parameter("atlas_tex", atlas)
+	_flora_mat.set_shader_parameter("sun_dir", WorldMath.SUN_DIR)
+	_flora_mat.set_shader_parameter("wind_strength", 0.08)
+	_flora_mat.set_shader_parameter("hero_push", 0.90)
+	_flora_mat.set_shader_parameter("fade_start", 44.0)
+	_flora_mat.set_shader_parameter("fade_end", 68.0)
+	_flora_mat.set_shader_parameter("fog_color", Color(0.56, 0.82, 0.96))
+	_flora_mat.set_shader_parameter("fog_start", 74.0)
+	_flora_mat.set_shader_parameter("fog_end", 158.0)
+
+	_bush_mat = ShaderMaterial.new()
+	_bush_mat.shader = load("res://shaders/hytale_foliage.gdshader")
+	_bush_mat.set_shader_parameter("atlas_tex", atlas)
+	_bush_mat.set_shader_parameter("wind_strength", 0.045)
+	_bush_mat.set_shader_parameter("hero_push", 0.35)
+	_bush_mat.set_shader_parameter("fade_start", 56.0)
+	_bush_mat.set_shader_parameter("fade_end", 80.0)
+	_bush_mat.set_shader_parameter("fog_color", Color(0.56, 0.82, 0.96))
+	_bush_mat.set_shader_parameter("fog_start", 74.0)
+	_bush_mat.set_shader_parameter("fog_end", 158.0)
 
 	sync_shadow_map()
 
@@ -60,20 +63,32 @@ func initialize(start_pos: Vector3, world_ref: InfiniteWorld) -> void:
 			_build_tile_now(Vector2i(ctile.x + dx, ctile.y + dz))
 
 func sync_shadow_map() -> void:
-	if _world == null or _world.shadow_map == null:
+	if _world == null:
 		return
-	var tex := _world.shadow_map.texture
-	var rect := _world.shadow_map.get_origin_and_inv_size()
-	if _grass_mat != null:
-		_grass_mat.set_shader_parameter("shadow_map", tex)
-		_grass_mat.set_shader_parameter("shadow_rect", rect)
-	if _flower_mat != null:
-		_flower_mat.set_shader_parameter("shadow_map", tex)
-		_flower_mat.set_shader_parameter("shadow_rect", rect)
+	var sm: Variant = _world.get("shadow_map")
+	if sm == null or sm.get("texture") == null:
+		return
+	var tex: Texture2D = sm.get("texture")
+	var rect: Vector4 = sm.call("get_origin_and_inv_size")
+	if _flora_mat != null:
+		_flora_mat.set_shader_parameter("shadow_map", tex)
+		_flora_mat.set_shader_parameter("shadow_rect", rect)
+	if _bush_mat != null:
+		_bush_mat.set_shader_parameter("shadow_map", tex)
+		_bush_mat.set_shader_parameter("shadow_rect", rect)
 
 func set_hero_position(pos: Vector3) -> void:
-	if _grass_mat != null:
-		_grass_mat.set_shader_parameter("hero_pos", pos)
+	if _flora_mat != null:
+		_flora_mat.set_shader_parameter("hero_pos", pos)
+	if _bush_mat != null:
+		_bush_mat.set_shader_parameter("hero_pos", pos)
+
+func set_time_of_day_colors(tod_light: Color, tod_shadow: Color, fog_col: Color) -> void:
+	for mat in [_flora_mat, _bush_mat]:
+		if mat != null:
+			mat.set_shader_parameter("tod_light", tod_light)
+			mat.set_shader_parameter("tod_shadow", tod_shadow)
+			mat.set_shader_parameter("fog_color", fog_col)
 
 static func _pos_to_tile(p: Vector3) -> Vector2i:
 	return Vector2i(int(floor(p.x / TILE_SIZE)), int(floor(p.z / TILE_SIZE)))
@@ -134,9 +149,6 @@ func _cull_tiles_to_camera(cam: Camera3D) -> void:
 	if cam_fwd.length_squared() > 0.001:
 		cam_fwd = cam_fwd.normalized()
 
-	var near_mesh := TreeMeshes.get_grass_patch()
-	var far_mesh := TreeMeshes.get_grass_patch_far()
-
 	var vis := 0
 	for key in _tiles.keys():
 		var rec: Dictionary = _tiles[key]
@@ -147,184 +159,107 @@ func _cull_tiles_to_camera(cam: Camera3D) -> void:
 		var show := true
 		if dist > 78.0:
 			show = false
-		elif dist > 15.0:
+		elif dist > 16.0:
 			var dot_f := flat.dot(cam_fwd) / dist
-			if dot_f < 0.14:
+			if dot_f < 0.12:
 				show = false
 		node.visible = show
 		if show:
 			vis += 1
-			var g_mmi: MultiMeshInstance3D = rec["g_mmi"]
-			var g_show := dist < 56.0 and g_mmi.multimesh.instance_count > 0
-			g_mmi.visible = g_show
-			if g_show:
-				var want_mesh := near_mesh if dist < 21.0 else far_mesh
-				if g_mmi.multimesh.mesh != want_mesh:
-					g_mmi.multimesh.mesh = want_mesh
-			var f_mmi: MultiMeshInstance3D = rec["f_mmi"]
-			f_mmi.visible = f_mmi.multimesh.instance_count > 0
 	tiles_visible_count = vis
 
-func _acquire_tile_record() -> Dictionary:
-	if not _pool.is_empty():
-		return _pool.pop_back()
+func _make_empty_mmi(parent: Node3D, label: String, mesh: ArrayMesh, mat: Material) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = 0
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = label
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	mmi.layers = 1
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mmi)
+	return mmi
 
-	var tile_root := Node3D.new()
-	add_child(tile_root)
-
-	var g_mm := MultiMesh.new()
-	g_mm.transform_format = MultiMesh.TRANSFORM_3D
-	g_mm.mesh = TreeMeshes.get_grass_patch()
-
-	var g_mmi := MultiMeshInstance3D.new()
-	g_mmi.multimesh = g_mm
-	g_mmi.material_override = _grass_mat
-	g_mmi.layers = 1
-	g_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	tile_root.add_child(g_mmi)
-
-	var f_mm := MultiMesh.new()
-	f_mm.transform_format = MultiMesh.TRANSFORM_3D
-	f_mm.use_custom_data = true
-	f_mm.mesh = TreeMeshes.get_flower_card()
-
-	var f_mmi := MultiMeshInstance3D.new()
-	f_mmi.multimesh = f_mm
-	f_mmi.material_override = _flower_mat
-	f_mmi.layers = 1
-	f_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	tile_root.add_child(f_mmi)
-
-	return {"node": tile_root, "g_mmi": g_mmi, "f_mmi": f_mmi, "center": Vector3.ZERO}
+func _fill_mmi(mmi: MultiMeshInstance3D, xforms: Array[Transform3D]) -> void:
+	var mm := mmi.multimesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	mmi.visible = not xforms.is_empty()
 
 func _build_tile_now(tc: Vector2i) -> void:
-	var ox := float(tc.x) * TILE_SIZE
-	var oz := float(tc.y) * TILE_SIZE
-
-	var rec := _acquire_tile_record()
-	var tile_root: Node3D = rec["node"]
-	tile_root.name = "GrassTile_%d_%d" % [tc.x, tc.y]
-	tile_root.visible = true
-
-	var max_g := GRASS_PER_SIDE * GRASS_PER_SIDE
-	var g_buf := PackedFloat32Array()
-	g_buf.resize(max_g * 12)
-	var g_count := 0
-	var gi := 0
-	var avg_h := 0.0
-	var g_step := TILE_SIZE / float(GRASS_PER_SIDE)
-
-	for iz in range(GRASS_PER_SIDE):
-		var cz := tc.y * GRASS_PER_SIDE + iz
-		for ix in range(GRASS_PER_SIDE):
-			var cx := tc.x * GRASS_PER_SIDE + ix
-			var jx := (_hash_cell(cx, cz, 1) - 0.5) * g_step * 0.72
-			var jz := (_hash_cell(cx, cz, 2) - 0.5) * g_step * 0.72
-			var wx := ox + (float(ix) + 0.5) * g_step + jx
-			var wz := oz + (float(iz) + 0.5) * g_step + jz
-
-			var h := _world.sample_height_fast(wx, wz)
-			if h < 1.25 or h > 44.0:
-				continue
-			if wz < -92.0 and wz > -290.0 and absf(wx - WorldMath.upper_river_center_x(wz)) < 12.8 and h < WorldMath.UPPER_WATER_Y + 0.45:
-				continue
-			# Leave cozy dirt trail cleanly open (Card #4 scenic winding meadow path!)
-			if WorldMath.get_trail_mask(wx, wz) > 0.62:
-				continue
-			var hx := _world.sample_height_fast(wx + 1.5, wz)
-			var hz := _world.sample_height_fast(wx, wz + 1.5)
-			if (hx - h) * (hx - h) + (hz - h) * (hz - h) > 1.30:
-				continue
-
-			# Lush curved short carpet EVERYWHERE + tall dramatic curving wild-grass clumps (Card #4!)
-			var tall_wave := sin(wx * 0.11 + cos(wz * 0.095) * 1.5) * cos(wz * 0.10)
-			var is_tall := clampf((tall_wave - 0.16) * 2.2, 0.0, 1.0)
-			var sc_y := lerpf(0.68 + _hash_cell(cx, cz, 5) * 0.24, 1.32 + _hash_cell(cx, cz, 6) * 0.55, is_tall)
-
-			var yaw := _hash_cell(cx, cz, 3) * TAU
-			var sc_xz := lerpf(0.95, 1.28, _hash_cell(cx, cz, 4)) * lerpf(1.0, 1.15, is_tall)
-			var cy := cos(yaw) * sc_xz
-			var sy := sin(yaw) * sc_xz
-
-			g_buf[gi] = cy; g_buf[gi + 1] = 0.0; g_buf[gi + 2] = sy; g_buf[gi + 3] = wx
-			g_buf[gi + 4] = 0.0; g_buf[gi + 5] = sc_y; g_buf[gi + 6] = 0.0; g_buf[gi + 7] = h - 0.03
-			g_buf[gi + 8] = -sy; g_buf[gi + 9] = 0.0; g_buf[gi + 10] = cy; g_buf[gi + 11] = wz
-			gi += 12
-			g_count += 1
-			avg_h += h
-
-	var g_mmi: MultiMeshInstance3D = rec["g_mmi"]
-	var g_mm := g_mmi.multimesh
-	g_mm.instance_count = g_count
-	if g_count > 0:
-		g_buf.resize(g_count * 12)
-		g_mm.buffer = g_buf
-		g_mmi.visible = true
+	var rec: Dictionary
+	if not _pool.is_empty():
+		rec = _pool.pop_back()
+		(rec["node"] as Node3D).visible = true
 	else:
-		g_mmi.visible = false
+		var node := Node3D.new()
+		add_child(node)
+		rec = {
+			"node": node,
+			"g_mmi": _make_empty_mmi(node, "TallGrass", TreeMeshes.get_hytale_grass_card(), _flora_mat),
+			"b_mmi": _make_empty_mmi(node, "BerryBushes", TreeMeshes.get_hytale_bush_card(), _bush_mat),
+			"d_mmi": _make_empty_mmi(node, "WhiteDaisies", TreeMeshes.get_hytale_daisy_card(), _flora_mat),
+			"l_mmi": _make_empty_mmi(node, "LavenderBlooms", TreeMeshes.get_hytale_lavender_card(), _flora_mat),
+			"center": Vector3.ZERO,
+		}
 
-	# Delicate wildflowers peeking right out of the curving cel-shaded grass!
-	var max_f := FLOWERS_PER_SIDE * FLOWERS_PER_SIDE
-	var f_buf := PackedFloat32Array()
-	f_buf.resize(max_f * 16)
-	var f_count := 0
-	var fi := 0
-	var f_step := TILE_SIZE / float(FLOWERS_PER_SIDE)
+	var ox := tc.x * int(TILE_SIZE)
+	var oz := tc.y * int(TILE_SIZE)
+	var grass_x: Array[Transform3D] = []
+	var bush_x: Array[Transform3D] = []
+	var daisy_x: Array[Transform3D] = []
+	var lav_x: Array[Transform3D] = []
 
-	for iz in range(FLOWERS_PER_SIDE):
-		var cz := tc.y * FLOWERS_PER_SIDE + iz
-		for ix in range(FLOWERS_PER_SIDE):
-			var cx := tc.x * FLOWERS_PER_SIDE + ix
-			var drift := sin(float(cx) * 0.28 + cos(float(cz) * 0.25) * 1.4) * cos(float(cz) * 0.26)
-			if drift < -0.18 or _hash_cell(cx, cz, 11) < 0.34:
+	var wg_ctx: WorldGenContext = _world.get("ctx") as WorldGenContext if _world != null else null
+	var col_cache: ColumnCache = wg_ctx.get_or_build_column(tc.x, tc.y) if wg_ctx != null else null
+
+	for lz in range(int(TILE_SIZE)):
+		var wz := oz + lz
+		for lx in range(int(TILE_SIZE)):
+			var wx := ox + lx
+			if col_cache != null:
+				var bid := col_cache.get_biome(lx, lz)
+				if bid != BiomeDef.ZONE1_EMERALD and bid != BiomeDef.ZONE1_AUTUMN:
+					continue
+			var fx := float(wx) + 0.5
+			var fz := float(wz) + 0.5
+			var h: float = float(_world.call("sample_height_fast", fx, fz)) if (_world != null and _world.has_method("sample_height_fast")) else WorldMath.get_height(fx, fz)
+			if h <= float(WorldGenContext.SEA_LEVEL) + 1.5 or h >= 54.0:
 				continue
 
-			var jx := (_hash_cell(cx, cz, 12) - 0.5) * f_step * 0.85
-			var jz := (_hash_cell(cx, cz, 13) - 0.5) * f_step * 0.85
-			var wx := ox + (float(ix) + 0.5) * f_step + jx
-			var wz := oz + (float(iz) + 0.5) * f_step + jz
+			# Natural Hytale clumping wave (lush meadow clusters + open velvet terraces!)
+			var clump := sin(fx * 0.22 + cos(fz * 0.19) * 1.6) * cos(fz * 0.21 - sin(fx * 0.17) * 1.4)
+			var r := _hash_cell(wx, wz, 17)
+			var yaw := _hash_cell(wx, wz, 29) * TAU
+			var jx := (_hash_cell(wx, wz, 41) - 0.5) * 0.34
+			var jz := (_hash_cell(wx, wz, 53) - 0.5) * 0.34
+			var pos := Vector3(fx + jx, h, fz + jz)
 
-			if WorldMath.get_trail_mask(wx, wz) > 0.45:
-				continue
-			var h := _world.sample_height_fast(wx, wz)
-			if h < 1.65 or h > 36.0:
-				continue
-			if wz < -92.0 and wz > -290.0 and absf(wx - WorldMath.upper_river_center_x(wz)) < 13.0 and h < WorldMath.UPPER_WATER_Y + 0.5:
-				continue
-			var hx := _world.sample_height_fast(wx + 1.5, wz)
-			var hz := _world.sample_height_fast(wx, wz + 1.5)
-			if (hx - h) * (hx - h) + (hz - h) * (hz - h) > 0.90:
+			if Vector2(fx - WorldMath.PLAYER_SPAWN_XZ.x, fz - WorldMath.PLAYER_SPAWN_XZ.y).length() < 2.4:
 				continue
 
-			var tall_wave := sin(wx * 0.11 + cos(wz * 0.095) * 1.5) * cos(wz * 0.10)
-			var is_tall := clampf((tall_wave - 0.16) * 2.2, 0.0, 1.0)
-			var f_lift := is_tall * 0.18
+			if clump > -0.15 and r < (0.42 + clump * 0.30):
+				var sx := 0.82 + _hash_cell(wx, wz, 61) * 0.38
+				var sy := 0.68 + _hash_cell(wx, wz, 71) * 0.58
+				grass_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, sx)), pos))
+			elif clump > 0.24 and r > 0.912:
+				var bs := 0.80 + _hash_cell(wx, wz, 83) * 0.44
+				bush_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(bs, bs, bs)), pos))
+			elif r > 0.875 and r <= 0.898:
+				var ds := 0.85 + _hash_cell(wx, wz, 97) * 0.32
+				daisy_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(ds, ds, ds)), pos))
+			elif r > 0.852 and r <= 0.875:
+				var ls := 0.88 + _hash_cell(wx, wz, 109) * 0.32
+				lav_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(ls, ls, ls)), pos))
 
-			var yaw := _hash_cell(cx, cz, 14) * TAU
-			var sc := 0.92 + _hash_cell(cx, cz, 15) * 0.42
-			var cy := cos(yaw) * sc
-			var sy := sin(yaw) * sc
+	_fill_mmi(rec["g_mmi"] as MultiMeshInstance3D, grass_x)
+	_fill_mmi(rec["b_mmi"] as MultiMeshInstance3D, bush_x)
+	_fill_mmi(rec["d_mmi"] as MultiMeshInstance3D, daisy_x)
+	_fill_mmi(rec["l_mmi"] as MultiMeshInstance3D, lav_x)
 
-			var bed_id := absi(int(floor(float(cx) * 0.20)) * 7 + int(floor(float(cz) * 0.20)) * 13) % 4
-			var fc: Color = FLOWER_PALETTE[bed_id]
-
-			f_buf[fi] = cy; f_buf[fi + 1] = 0.0; f_buf[fi + 2] = sy; f_buf[fi + 3] = wx
-			f_buf[fi + 4] = 0.0; f_buf[fi + 5] = sc; f_buf[fi + 6] = 0.0; f_buf[fi + 7] = h + f_lift
-			f_buf[fi + 8] = -sy; f_buf[fi + 9] = 0.0; f_buf[fi + 10] = cy; f_buf[fi + 11] = wz
-			f_buf[fi + 12] = fc.r; f_buf[fi + 13] = fc.g; f_buf[fi + 14] = fc.b; f_buf[fi + 15] = fc.a
-			fi += 16
-			f_count += 1
-
-	var f_mmi: MultiMeshInstance3D = rec["f_mmi"]
-	var f_mm := f_mmi.multimesh
-	f_mm.instance_count = f_count
-	if f_count > 0:
-		f_buf.resize(f_count * 16)
-		f_mm.buffer = f_buf
-		f_mmi.visible = true
-	else:
-		f_mmi.visible = false
-
-	var mid_h := (avg_h / float(g_count)) if g_count > 0 else _world.sample_height_fast(ox + TILE_SIZE * 0.5, oz + TILE_SIZE * 0.5)
-	rec["center"] = Vector3(ox + TILE_SIZE * 0.5, mid_h, oz + TILE_SIZE * 0.5)
+	var mid_h: float = float(_world.call("sample_height_fast", float(ox) + 8.0, float(oz) + 8.0)) if (_world != null and _world.has_method("sample_height_fast")) else 36.0
+	rec["center"] = Vector3(float(ox) + 8.0, mid_h, float(oz) + 8.0)
 	_tiles[tc] = rec
