@@ -88,7 +88,7 @@ void fragment() {
 
 		if (hit > 0.5) {
 			// Self-colored retro pixel-art ink (ps_ink from pixelart-gaussiansplat-godot)
-			vec3 ink = clamp(ink_src * vec3(0.30, 0.28, 0.38), vec3(0.05, 0.05, 0.09), vec3(0.34));
+			vec3 ink = clamp(ink_src * vec3(0.24, 0.22, 0.30), vec3(0.03, 0.03, 0.06), vec3(0.28));
 			COLOR = vec4(ink, 1.0);
 		} else {
 			COLOR = vec4(0.0, 0.0, 0.0, 0.0);

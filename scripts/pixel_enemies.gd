@@ -749,6 +749,15 @@ func update_biome_spawns(hero_pos: Vector3) -> void:
 # =========================================================================
 # LIVING STATE-MACHINE ANIMATION ENGINE (REALISTIC SPECIES BEHAVIORS!)
 # =========================================================================
+func trigger_hit_react(target_root: Node3D) -> void:
+	for e in enemies:
+		if e.get("root") == target_root:
+			e["react_timer"] = 1.65
+			var mat: ShaderMaterial = e.get("mat") as ShaderMaterial
+			if mat != null:
+				mat.set_shader_parameter("flash_white", 0.88)
+			return
+
 func _process(delta: float) -> void:
 	if showcase_freeze:
 		return

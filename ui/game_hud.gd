@@ -14,6 +14,9 @@ signal camera_dragged(delta: Vector2)
 signal jump_pressed()
 signal roll_pressed()
 signal attack_pressed()
+signal attack_held_changed(held: bool)
+signal use_pressed()
+signal camera_toggle_pressed()
 signal heavy_attack_pressed()
 signal crouch_pressed()
 signal hotbar_selected(idx: int)
@@ -25,6 +28,9 @@ signal menu_pressed()
 var data: GameData
 
 var _root: Control
+var _crosshair: Control
+var _crosshair_state := "idle"
+var _cam_toggle_btn: Button
 var _compass_bar: Control
 var _compass_lbl: Label
 var _biome_lbl: Label
@@ -366,29 +372,84 @@ func _build_mobile_controls() -> void:
 	_joy_area.draw.connect(_draw_joystick)
 	_root.add_child(_joy_area)
 
+	# Center Hytale First-Person Crosshair Reticle
+	if _crosshair == null:
+		_crosshair = Control.new()
+		_crosshair.name = "Crosshair"
+		_crosshair.set_anchors_preset(Control.PRESET_CENTER)
+		_crosshair.offset_left = -16; _crosshair.offset_right = 16
+		_crosshair.offset_top = -16; _crosshair.offset_bottom = 16
+		_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_crosshair.draw.connect(_draw_crosshair)
+		_root.add_child(_crosshair)
+
 	# Mobile Action Cluster (bottom-right above utility bar)
 	var act := Control.new()
 	act.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	act.offset_left = -210; act.offset_right = -14
-	act.offset_top = -204; act.offset_bottom = -58
+	act.offset_left = -224; act.offset_right = -14
+	act.offset_top = -208; act.offset_bottom = -58
 	act.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(act)
 
-	var jump_b := _make_circle_action("PULAR", 18, Vector2(124, 62), 64, "primary")
+	var jump_b := _make_circle_action("PULAR", 18, Vector2(138, 66), 64, "primary")
 	jump_b.pressed.connect(func(): jump_pressed.emit())
 	act.add_child(jump_b)
 
-	var atk_b := _make_circle_action("ATACAR", 17, Vector2(54, 76), 54, "gold")
-	atk_b.pressed.connect(func(): attack_pressed.emit())
+	# Hold-to-Mine / Attack button!
+	var atk_b := _make_circle_action("ATACAR / QUEBRAR", 17, Vector2(68, 78), 58, "gold")
+	atk_b.button_down.connect(func():
+		attack_pressed.emit()
+		attack_held_changed.emit(true)
+	)
+	atk_b.button_up.connect(func():
+		attack_held_changed.emit(false)
+	)
 	act.add_child(atk_b)
 
-	var roll_b := _make_circle_action("ROLAR", 12, Vector2(128, 2), 48, "secondary")
+	# Dedicated Place / Use button (Blocks, Torches, Workbench, Potions!)
+	var use_b := _make_circle_action("COLOCAR / USAR", 14, Vector2(8, 86), 50, "secondary")
+	use_b.pressed.connect(func(): use_pressed.emit())
+	act.add_child(use_b)
+
+	var roll_b := _make_circle_action("ROLAR", 12, Vector2(142, 4), 48, "secondary")
 	roll_b.pressed.connect(func(): roll_pressed.emit())
 	act.add_child(roll_b)
 
-	var crouch_b := _make_circle_action("AGACHAR", 0, Vector2(68, 16), 44, "secondary")
+	var crouch_b := _make_circle_action("AGACHAR", 0, Vector2(80, 18), 44, "secondary")
 	crouch_b.pressed.connect(func(): crouch_pressed.emit())
 	act.add_child(crouch_b)
+
+func _draw_crosshair() -> void:
+	var c := _crosshair.size * 0.5
+	var col := Color(1.0, 1.0, 1.0, 0.85)
+	var gap := 4.0
+	var arm := 7.0
+	if _crosshair_state == "mob":
+		col = Color(1.0, 0.36, 0.36, 0.95)
+		gap = 3.0; arm = 8.0
+	elif _crosshair_state == "block":
+		col = Color(1.0, 0.88, 0.42, 0.95)
+		gap = 3.5; arm = 7.5
+	var sh := Color(0.05, 0.05, 0.08, 0.65)
+	for off in [Vector2(1, 1), Vector2.ZERO]:
+		var dc := sh if off != Vector2.ZERO else col
+		_crosshair.draw_line(c + Vector2(-gap - arm, 0) + off, c + Vector2(-gap, 0) + off, dc, 2.0)
+		_crosshair.draw_line(c + Vector2( gap, 0) + off, c + Vector2( gap + arm, 0) + off, dc, 2.0)
+		_crosshair.draw_line(c + Vector2(0, -gap - arm) + off, c + Vector2(0, -gap) + off, dc, 2.0)
+		_crosshair.draw_line(c + Vector2(0,  gap) + off, c + Vector2(0,  gap + arm) + off, dc, 2.0)
+	_crosshair.draw_circle(c, 1.5, col)
+
+func set_crosshair_state(state: String, is_visible: bool) -> void:
+	if _crosshair == null:
+		return
+	_crosshair.visible = is_visible
+	if state != _crosshair_state:
+		_crosshair_state = state
+		_crosshair.queue_redraw()
+
+func set_camera_mode_label(is_fp: bool) -> void:
+	if _cam_toggle_btn != null:
+		_cam_toggle_btn.text = "1ª" if is_fp else "3ª"
 
 func _make_circle_action(tip: String, icon_idx: int, pos: Vector2, diam: int, variant: String) -> Button:
 	var b := Button.new()
@@ -407,14 +468,22 @@ func _make_circle_action(tip: String, icon_idx: int, pos: Vector2, diam: int, va
 	return b
 
 func _build_corner_utility_bar() -> void:
-	# Exact 4-icon bottom-right Hytale utility strip (ref lirg85.jpg!)
+	# Bottom-right Hytale utility strip + 1ª/3ª camera toggle!
 	var bar := HBoxContainer.new()
 	bar.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	bar.offset_left = -236; bar.offset_right = -14
+	bar.offset_left = -286; bar.offset_right = -14
 	bar.offset_top = -50; bar.offset_bottom = -12
 	bar.alignment = BoxContainer.ALIGNMENT_END
 	bar.add_theme_constant_override("separation", 6)
 	_root.add_child(bar)
+
+	_cam_toggle_btn = Button.new()
+	_cam_toggle_btn.custom_minimum_size = Vector2(44, 38)
+	_cam_toggle_btn.text = "1ª"
+	_cam_toggle_btn.tooltip_text = "Alternar 1ª/3ª Pessoa [V]"
+	HytaleTheme.style_button(_cam_toggle_btn, "gold", 13)
+	_cam_toggle_btn.pressed.connect(func(): camera_toggle_pressed.emit())
+	bar.add_child(_cam_toggle_btn)
 
 	for item in [
 		[14, "Inventario [I]", func(): inventory_toggled.emit()],
@@ -499,6 +568,7 @@ func _reset_touch_state() -> void:
 			_joy_area.queue_redraw()
 	_cam_touch_id = -1
 	_mouse_dragging = false
+	attack_held_changed.emit(false)
 
 func _input(event: InputEvent) -> void:
 	if not visible:

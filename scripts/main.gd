@@ -171,6 +171,9 @@ func _setup_ui_stack() -> void:
 	hud.jump_pressed.connect(hero.request_jump)
 	hud.roll_pressed.connect(hero.request_dash)
 	hud.attack_pressed.connect(hero.request_attack)
+	hud.attack_held_changed.connect(func(h: bool): if gameplay_sys != null: gameplay_sys.attack_held = h)
+	hud.use_pressed.connect(hero.request_use_place)
+	hud.camera_toggle_pressed.connect(hero.toggle_camera_mode)
 	hud.heavy_attack_pressed.connect(hero.request_heavy_attack)
 	hud.crouch_pressed.connect(hero.toggle_crouch)
 	hud.hotbar_selected.connect(_on_hotbar_selected)
@@ -181,6 +184,7 @@ func _setup_ui_stack() -> void:
 
 	hero.vitals_changed.connect(hud.update_vitals)
 	hero.state_label_changed.connect(hud.update_state_pill)
+	hero.camera_mode_changed.connect(hud.set_camera_mode_label)
 	day_night.time_updated.connect(hud.update_clock)
 
 	# 2. Clean Hytale 2D World Map Modal (Layer 20, hidden until [M] or Map button!)
@@ -425,6 +429,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 	if k.keycode == KEY_M:
 		_on_toggle_map()
+	elif k.keycode == KEY_V:
+		hero.toggle_camera_mode()
+	elif k.keycode == KEY_U:
+		hero.request_use_place()
 	elif k.keycode == KEY_F and _active_world_mode == "Criativo":
 		hero.toggle_fly_mode()
 	elif k.keycode == KEY_Q:
@@ -565,110 +573,123 @@ func _run_v20_ui_avatar_qa() -> void:
 	Input.parse_input_event(t_up_r)
 	hero.position = orig_hp; hero.velocity = Vector3.ZERO; hero.move_input = Vector2.ZERO
 
-	# 1. Playable Midday HUD (11:30) — Workbench + Copper Sword + Clean HUD
+	# 1. DEFAULT FIRST-PERSON VIEW — Copper Sword Viewmodel + Crosshair + Workbench + Faithful Mobs!
+	hero.set_first_person(true)
 	game_data.selected_hotbar = 0
 	hero.set_equipped_mesh("sword_copper")
 	hud.refresh_hotbar()
 	hero.cam_yaw = -0.35
-	hero.cam_pitch = -0.18
-	hero._facing_yaw = PI + 0.35
-	hero.visual_pivot.rotation.y = hero._facing_yaw
+	hero.cam_pitch = -0.06
 	hero._update_camera_transform()
-	hero.avatar.update_animation("idle", 0.0, 0.016)
-	hud.update_vitals(100.0, 100.0, 92.0, 100.0)
+	hud.update_vitals(100.0, 100.0, 96.0, 100.0)
 	_refresh_hud()
-	await _snap_current("01_playable_midday_hud")
+	await _snap_current("01_fp_sword_meadow")
 
-	# 2. Close-Up of NEW Articulated 3D Pixel-Art Mobs (Spotted Cow + Upright Blue Spirit + Slime!)
-	hero.set_physics_process(false)
-	_tour_cam = Camera3D.new()
-	_tour_cam.fov = 44.0; _tour_cam.near = 0.12; _tour_cam.far = 320.0; _tour_cam.cull_mask = 1
-	world_root.add_child(_tour_cam)
-	_tour_cam.make_current()
-	hud.visible = false
+	# 2. FIRST-PERSON BLOCK BREAKING — Gold Pickaxe aimed at exposed Ore block w/ Crack Stage + Debris Particles!
+	game_data.selected_hotbar = 1
+	hero.set_equipped_mesh("pickaxe_gold")
+	hud.refresh_hotbar()
+	var tbx := int(floor(hero.position.x)) - 2
+	var tbz := int(floor(hero.position.z)) - 4
+	var target_cell := Vector3i(tbx + 2, int(floor(chunk_manager.sample_height_fast(float(tbx + 2) + 0.5, float(tbz) + 0.5))) + 1, tbz)
+	var tc_world := Vector3(target_cell) + Vector3(0.5, 0.5, 0.5)
+	var eye_pos := hero.position + Vector3(0.0, 1.62, 0.0)
+	var to_blk := (tc_world - eye_pos).normalized()
+	hero.cam_yaw = atan2(-to_blk.x, -to_blk.z)
+	hero.cam_pitch = asin(clampf(to_blk.y, -0.95, 0.95))
+	hero._update_camera_transform()
+	hero.trigger_fp_swing(4, 0.24)
+	for _f in range(3):
+		hero._update_fp_viewmodel(0.025, 0.0, "idle")
+	gameplay_sys._mine_target = target_cell
+	gameplay_sys._mine_progress = 0.68
+	gameplay_sys._spawn_debris_burst(tc_world, Color("#E28040"), 14, 3.6)
+	hud.update_mining_progress(0.68)
+	await _snap_current("02_fp_block_breaking_cracks")
+	hud.update_mining_progress(0.0)
+	gameplay_sys._mine_progress = 0.0
+
+	# 3. FIRST-PERSON COMBAT SLASH — Demonite Sword mid-slash hitting Slime w/ White Hit-Flash + HP Bar + Damage!
+	game_data.selected_hotbar = 0
+	hero.set_equipped_mesh("sword_demonite")
+	hud.refresh_hotbar()
 	var hp := hero.global_position
-	var cow_pos := hp + Vector3(-1.35, 0.0, -4.6)
+	var cow_pos := hp + Vector3(-1.45, 0.0, -4.6)
 	cow_pos.y = chunk_manager.sample_height_fast(cow_pos.x, cow_pos.z)
-	var seelie_pos := hp + Vector3(1.15, 0.0, -4.6)
+	var seelie_pos := hp + Vector3(1.45, 0.0, -4.6)
 	seelie_pos.y = chunk_manager.sample_height_fast(seelie_pos.x, seelie_pos.z)
-	var slime_pos := hp + Vector3(0.0, 0.0, -3.5)
+	var slime_pos := hp + Vector3(0.0, 0.0, -2.5)
 	slime_pos.y = chunk_manager.sample_height_fast(slime_pos.x, slime_pos.z)
-	var saved_cow_root: Node3D = null
-	var saved_seelie_root: Node3D = null
-	var saved_slime_root: Node3D = null
+	var slime_root: Node3D = null
 	for e in enemies.enemies:
 		var t: String = String(e.get("type", ""))
 		var r: Node3D = e["root"]
-		if t == "zelda_cow" and saved_cow_root == null:
-			saved_cow_root = r; e["home"] = Vector2(cow_pos.x, cow_pos.z); r.position = cow_pos; r.rotation.y = 0.42
-		elif t == "seelie_spirit" and saved_seelie_root == null:
-			saved_seelie_root = r; e["home"] = Vector2(seelie_pos.x, seelie_pos.z); r.position = seelie_pos; r.rotation.y = -0.35
-		elif t == "zelda_slime" and saved_slime_root == null:
-			saved_slime_root = r; e["home"] = Vector2(slime_pos.x, slime_pos.z); r.position = slime_pos; r.rotation.y = 0.1
-	_tour_cam.position = hp + Vector3(0.0, 1.55, -0.45)
-	_tour_cam.look_at(hp + Vector3(0.0, 0.95, -4.6), Vector3.UP)
-	await _snap_current("02_mobs_cow_seelie_closeup")
+		if t == "zelda_cow":
+			e["home"] = Vector2(cow_pos.x, cow_pos.z); r.position = cow_pos; r.rotation.y = 0.42
+		elif t == "seelie_spirit":
+			e["home"] = Vector2(seelie_pos.x, seelie_pos.z); r.position = seelie_pos; r.rotation.y = -0.35
+		elif t == "zelda_slime":
+			slime_root = r; e["home"] = Vector2(slime_pos.x, slime_pos.z); r.position = slime_pos; r.rotation.y = 0.0
+	var to_slime := (slime_pos + Vector3(0.0, 0.65, 0.0) - eye_pos).normalized()
+	hero.cam_yaw = atan2(-to_slime.x, -to_slime.z)
+	hero.cam_pitch = asin(clampf(to_slime.y, -0.95, 0.95))
+	hero._update_camera_transform()
+	hero.trigger_fp_swing(1, 0.28)
+	for _s in range(5):
+		hero._update_fp_viewmodel(0.028, 0.0, "idle")
+	if slime_root != null:
+		enemies.trigger_hit_react(slime_root)
+		gameplay_sys._update_mob_hp_bar(slime_root, 34, 60)
+		gameplay_sys.spawn_damage_number(slime_pos + Vector3(0.0, 1.55, 0.0), "26!", Color("#FFD858"))
+		gameplay_sys._spawn_debris_burst(slime_pos + Vector3(0.0, 0.65, 0.0), Color("#FFE27A"), 12, 4.2)
+	await _snap_current("03_fp_combat_slash_mob_hit")
 
-	# 3. Depth Occlusion Test — Place Cow directly BEHIND Workbench3D so half of Cow is occluded!
-	if saved_cow_root != null:
-		var wb_node := gameplay_sys.get_node_or_null("Workbench3D") as Node3D
-		if wb_node != null:
-			var wbp := wb_node.global_position
-			var behind_p := wbp + Vector3(0.0, 0.0, -2.0)
-			behind_p.y = chunk_manager.sample_height_fast(behind_p.x, behind_p.z)
-			saved_cow_root.position = behind_p
-			saved_cow_root.rotation.y = 0.35
-			_tour_cam.position = wbp + Vector3(0.15, 0.95, 2.35)
-			_tour_cam.look_at(wbp + Vector3(0.0, 0.72, -1.0), Vector3.UP)
-			await _snap_current("03_mob_occlusion_behind_workbench")
+	# 4. SEAMLESS THIRD-PERSON TOGGLE — Full articulated Hytale avatar + "3ª" button!
+	hero.toggle_camera_mode()
+	hero.cam_yaw = -0.32
+	hero.cam_pitch = -0.18
+	hero._facing_yaw = PI + 0.32
+	hero.visual_pivot.rotation.y = hero._facing_yaw
+	hero._update_camera_transform()
+	hero.avatar.update_animation("idle", 0.0, 0.016)
+	await _snap_current("04_third_person_toggle")
 
-	# 4. Close-Up FULL-BODY Sword Slash (Hit 1) — Blade Aligned w/ Slash Arc + Hip Twist + Lunge!
-	hero.visual_pivot.rotation.y = 0.42
-	hero.set_equipped_mesh("sword_demonite")
-	hero.avatar.trigger_attack(1, Color(0.86, 0.56, 1.0, 0.85))
-	for _a in range(6):
-		hero.avatar.update_animation("idle", 0.0, 0.028)
-	gameplay_sys.spawn_damage_number(hp + Vector3(-0.6, 1.65, 0.9), "86!", Color("#FFD858"))
-	_tour_cam.position = hp + Vector3(2.05, 1.48, 2.85)
-	_tour_cam.look_at(hp + Vector3(0.0, 0.98, 0.0), Vector3.UP)
-	await _snap_current("04_fullbody_sword_slash")
+	# 5. RESTORED 4-VIEW FAITHFUL GAUSSIAN SPLATTING MOBS CLOSE-UP (clean open emerald meadow framing!)
+	hero.set_physics_process(false)
+	hero.visible = false
+	_tour_cam = Camera3D.new()
+	_tour_cam.fov = 46.0; _tour_cam.near = 0.12; _tour_cam.far = 320.0; _tour_cam.cull_mask = 1
+	world_root.add_child(_tour_cam)
+	_tour_cam.make_current()
+	hud.visible = false
+	var mbase := hp + Vector3(8.5, 0.0, 6.0)
+	var placed := {
+		"mech_golem": Vector3(-2.6, 0.0, 0.0),
+		"zelda_cow": Vector3(-0.3, 0.0, 0.4),
+		"seelie_spirit": Vector3(1.6, 0.0, 0.2),
+		"zelda_slime": Vector3(1.2, 0.0, 1.8),
+	}
+	for e in enemies.enemies:
+		var t: String = String(e.get("type", ""))
+		if placed.has(t):
+			var r: Node3D = e["root"]
+			var mp: Vector3 = mbase + (placed[t] as Vector3)
+			mp.y = chunk_manager.sample_height_fast(mp.x, mp.z)
+			e["home"] = Vector2(mp.x, mp.z); e["react_timer"] = 0.0
+			r.position = mp; r.rotation.y = 0.28
+			var sm: ShaderMaterial = e.get("mat") as ShaderMaterial
+			if sm != null: sm.set_shader_parameter("flash_white", 0.0)
+			if gameplay_sys._mob_bars.has(r.get_instance_id()):
+				gameplay_sys._update_mob_hp_bar(r, 0, 1)
+	_tour_cam.position = mbase + Vector3(-0.1, 1.85, 5.2)
+	_tour_cam.look_at(mbase + Vector3(-0.2, 1.15, 0.2), Vector3.UP)
+	await _snap_current("05_mobs_faithful_cow_golem_seelie")
 
-	# 5. Close-Up FULL-BODY Pickaxe Swing (Mining Slam) — Proper Tool Orientation + Body Lean!
-	hero.visual_pivot.rotation.y = 0.65
-	hero.set_equipped_mesh("pickaxe_gold")
-	hero.avatar.trigger_mine_swing()
-	for _a in range(7):
-		hero.avatar.update_animation("idle", 0.0, 0.028)
-	_tour_cam.position = hp + Vector3(1.95, 1.38, 2.65)
-	_tour_cam.look_at(hp + Vector3(0.0, 0.95, 0.0), Vector3.UP)
-	await _snap_current("05_fullbody_pickaxe_swing")
-
+	hero.visible = true
 	_tour_cam.queue_free()
 	_tour_cam = null
 	hero.set_physics_process(true)
 	hero.camera.make_current()
-
-	# 6a & 6b. Deep Dark Night WITHOUT vs WITH 3D Torch
-	hud.visible = true
-	day_night.set_hour(22.75)
-	hero.position = orig_hp + Vector3(-16.0, 0.0, 12.0)
-	hero.position.y = chunk_manager.sample_height_fast(hero.position.x, hero.position.z)
-	game_data.selected_hotbar = 0
-	hero.set_equipped_mesh("sword_copper")
-	hud.refresh_hotbar()
-	hero.cam_yaw = -0.25; hero.cam_pitch = -0.08
-	hero._facing_yaw = PI + 0.25; hero.visual_pivot.rotation.y = hero._facing_yaw
-	hero._update_camera_transform()
-	hero.avatar.update_animation("idle", 0.0, 0.016)
-	await _snap_current("06a_night_no_torch")
-
-	game_data.selected_hotbar = 4
-	hero.set_equipped_mesh("torch")
-	hud.refresh_hotbar()
-	for _t in range(4):
-		hero.avatar.update_animation("idle", 0.0, 0.03)
-	await _snap_current("06b_night_with_torch")
-
 	chunk_manager.scheduler.shutdown()
 	get_tree().quit(0)
 

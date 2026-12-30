@@ -204,6 +204,33 @@ static func get_min_pick_power(id: int) -> int:
 		ORE_DEMONITE, ORE_CRIMTANE, OBSIDIAN: return 4
 		_: return 0
 
+static func get_particle_color(id: int) -> Color:
+	match id:
+		EMERALD_GRASS, LUSH_MOSS: return Color("#569E3B")
+		AUTUMN_GRASS: return Color("#C48A34")
+		DIRT: return Color("#7C5333")
+		SAND, SANDSTONE: return Color("#D9BE84")
+		OAK_LOG, PINE_LOG, WORKBENCH: return Color("#6E4B2B")
+		BIRCH_LOG: return Color("#D8D4C8")
+		OAK_LEAVES, PINE_LEAVES, BIRCH_LEAVES: return Color("#4A8C38")
+		AUTUMN_LEAVES: return Color("#D07A28")
+		SNOW, ICE: return Color("#E2EEF8")
+		ORE_COPPER: return Color("#E28040")
+		ORE_TIN: return Color("#B8B088")
+		ORE_IRON: return Color("#C2CAD2")
+		ORE_GOLD: return Color("#F6CE4B")
+		ORE_DEMONITE: return Color("#8A54F2")
+		ORE_CRIMTANE: return Color("#E83C4E")
+		_: return Color("#8A929A")
+
+static func get_place_voxel_id(item_id: String) -> int:
+	match item_id:
+		"dirt": return DIRT
+		"stone": return LIMESTONE
+		"wood": return OAK_LOG
+		"sand": return SAND
+		_: return AIR
+
 static func _reg(id: int, rpass: int, solid: bool, emissive: bool, top_l: int, side_l: int, bot_l: int) -> void:
 	_pass_of[id] = rpass
 	_solid_of[id] = 1 if solid else 0
