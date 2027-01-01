@@ -103,18 +103,77 @@ static func _build_library() -> void:
 	pin.set_v(4, 14, 4, VoxelIds.PINE_LEAVES)
 	_lib["hytale_pine"] = pin
 
-	# 5. ANCIENT WHITE-MARBLE RUIN ROTUNDA (Hytale Zone 1 landmark!)
-	var ruin := PrefabData.new("hytale_ruin", Vector3i(7, 8, 7), Vector3i(3, 0, 3))
-	ruin.fill_box(0, 0, 0, 6, 0, 6, VoxelIds.LIMESTONE)
-	ruin.fill_box(1, 1, 1, 5, 1, 5, VoxelIds.RUIN_MARBLE)
-	for sx in [1, 5]:
-		for sz in [1, 5]:
+	# 5. ANCIENT WHITE-MARBLE RUIN ROTUNDA (Hytale Zone 1 landmark with moss plinths & altar!)
+	var ruin := PrefabData.new("hytale_ruin", Vector3i(9, 9, 9), Vector3i(4, 0, 4))
+	ruin.fill_box(0, 0, 0, 8, 0, 8, VoxelIds.MOSS_STONE)
+	ruin.fill_box(1, 1, 1, 7, 1, 7, VoxelIds.LIMESTONE)
+	ruin.fill_box(2, 1, 2, 6, 1, 6, VoxelIds.RUIN_MARBLE)
+	# Corner columns + broken archways
+	for sx in [1, 7]:
+		for sz in [1, 7]:
 			ruin.fill_box(sx, 2, sz, sx, 6, sz, VoxelIds.RUIN_MARBLE)
-	ruin.fill_box(1, 6, 1, 5, 6, 5, VoxelIds.RUIN_MARBLE)
-	ruin.fill_box(2, 6, 2, 4, 6, 4, VoxelIds.AIR)
-	ruin.set_v(1, 7, 1, VoxelIds.LIMESTONE); ruin.set_v(5, 7, 5, VoxelIds.RUIN_MARBLE)
-	ruin.set_v(3, 2, 3, VoxelIds.GLOW_CRYSTAL)
+	ruin.fill_box(1, 6, 1, 7, 6, 7, VoxelIds.RUIN_MARBLE)
+	ruin.fill_box(2, 6, 2, 6, 6, 6, VoxelIds.AIR)
+	# Broken silhouette notches for ancient hand-crafted feel
+	ruin.set_v(4, 6, 1, VoxelIds.AIR); ruin.set_v(7, 6, 4, VoxelIds.AIR)
+	ruin.set_v(1, 7, 1, VoxelIds.MOSS_STONE); ruin.set_v(7, 7, 7, VoxelIds.RUIN_MARBLE)
+	ruin.set_v(1, 7, 7, VoxelIds.GLOW_CRYSTAL); ruin.set_v(7, 7, 1, VoxelIds.GLOW_CRYSTAL)
+	# Glowing crystal shrine altar at center
+	ruin.set_v(4, 2, 4, VoxelIds.DARK_SLATE)
+	ruin.set_v(4, 3, 4, VoxelIds.GLOW_CRYSTAL)
 	_lib["hytale_ruin"] = ruin
+
+	# 5b. ZONE 1 FANTASY WAYSHRINE / TORII GATE (inspired by sanctuary reference!)
+	var shrine := PrefabData.new("wayshrine_torii", Vector3i(9, 8, 7), Vector3i(4, 0, 3))
+	shrine.fill_box(0, 0, 0, 8, 0, 6, VoxelIds.MOSS_STONE)
+	shrine.fill_box(2, 0, 1, 6, 0, 5, VoxelIds.LIMESTONE)
+	shrine.fill_box(2, 1, 3, 2, 5, 3, VoxelIds.OAK_LOG)
+	shrine.fill_box(6, 1, 3, 6, 5, 3, VoxelIds.OAK_LOG)
+	shrine.fill_box(1, 4, 3, 7, 4, 3, VoxelIds.OAK_LOG)
+	shrine.fill_box(0, 6, 3, 8, 6, 3, VoxelIds.RUIN_MARBLE)
+	shrine.set_v(1, 7, 3, VoxelIds.DARK_SLATE); shrine.set_v(7, 7, 3, VoxelIds.DARK_SLATE)
+	shrine.fill_box(2, 7, 3, 6, 7, 3, VoxelIds.DARK_SLATE)
+	# Twin glowing stone lanterns flanking the path
+	for lx in [1, 7]:
+		shrine.set_v(lx, 1, 1, VoxelIds.LIMESTONE)
+		shrine.set_v(lx, 2, 1, VoxelIds.GLOW_CRYSTAL)
+		shrine.set_v(lx, 3, 1, VoxelIds.DARK_SLATE)
+	_lib["wayshrine_torii"] = shrine
+
+	# 5c. ZONE 2 DESERT SANDSTONE ARCH (ancient sun relic with crystal cache!)
+	var darch := PrefabData.new("desert_arch", Vector3i(9, 8, 5), Vector3i(4, 0, 2))
+	darch.fill_box(0, 0, 0, 8, 0, 4, VoxelIds.SANDSTONE)
+	darch.fill_box(1, 1, 1, 2, 5, 3, VoxelIds.SANDSTONE)
+	darch.fill_box(6, 1, 1, 7, 5, 3, VoxelIds.SANDSTONE)
+	darch.fill_box(2, 5, 1, 6, 6, 3, VoxelIds.SANDSTONE)
+	darch.fill_box(3, 6, 1, 5, 7, 3, VoxelIds.RUIN_MARBLE)
+	darch.set_v(4, 1, 2, VoxelIds.ORE_GOLD)
+	darch.set_v(4, 2, 2, VoxelIds.GLOW_CRYSTAL)
+	_lib["desert_arch"] = darch
+
+	# 5d. ZONE 3 TUNDRA ICE OBELISK (crystalline spire piercing the frost!)
+	var ice_ob := PrefabData.new("ice_obelisk", Vector3i(7, 11, 7), Vector3i(3, 0, 3))
+	ice_ob.fill_box(0, 0, 0, 6, 0, 6, VoxelIds.SNOW)
+	ice_ob.fill_box(1, 0, 1, 5, 0, 5, VoxelIds.ICE)
+	ice_ob.fill_box(2, 1, 2, 4, 4, 4, VoxelIds.RUIN_MARBLE)
+	ice_ob.fill_box(3, 1, 3, 3, 9, 3, VoxelIds.ICE)
+	ice_ob.set_v(3, 5, 3, VoxelIds.GLOW_CRYSTAL)
+	ice_ob.set_v(3, 10, 3, VoxelIds.GLOW_CRYSTAL)
+	for c in [Vector2i(1, 1), Vector2i(5, 1), Vector2i(1, 5), Vector2i(5, 5)]:
+		ice_ob.fill_box(c.x, 1, c.y, c.x, 2, c.y, VoxelIds.ICE)
+	_lib["ice_obelisk"] = ice_ob
+
+	# 5e. ZONE 4 VOLCANIC BASALT GATE (obsidian portal with glowing core!)
+	var bgate := PrefabData.new("basalt_gate", Vector3i(9, 9, 5), Vector3i(4, 0, 2))
+	bgate.fill_box(0, 0, 0, 8, 0, 4, VoxelIds.BASALT)
+	bgate.fill_box(1, 1, 2, 2, 7, 2, VoxelIds.OBSIDIAN)
+	bgate.fill_box(6, 1, 2, 7, 7, 2, VoxelIds.OBSIDIAN)
+	bgate.fill_box(1, 7, 2, 7, 8, 2, VoxelIds.BASALT)
+	bgate.set_v(2, 4, 2, VoxelIds.ORE_DEMONITE); bgate.set_v(6, 4, 2, VoxelIds.ORE_CRIMTANE)
+	bgate.set_v(4, 1, 2, VoxelIds.OBSIDIAN)
+	bgate.set_v(4, 2, 2, VoxelIds.GLOW_CRYSTAL)
+	bgate.set_v(4, 7, 2, VoxelIds.GLOW_CRYSTAL)
+	_lib["basalt_gate"] = bgate
 
 	# 6. MODULAR JIGSAW DUNGEON ROOMS (with exact DoorSockets!)
 	_lib["dg_start"] = _make_room("dg_start", Vector3i(9, 6, 9), VoxelIds.DARK_SLATE, VoxelIds.RUIN_MARBLE, true, [
@@ -143,10 +202,13 @@ static func _build_library() -> void:
 		DoorSocket.new(Vector3i(0, 1, 5), Vector3i(-1, 0, 0)),
 		DoorSocket.new(Vector3i(10, 1, 5), Vector3i(1, 0, 0)),
 	])
-	# Add glowing obsidian shrine altar inside boss vault
+	# Add glowing obsidian shrine altar, marble mosaic floor & corner ore trim inside boss vault
 	var vault: PrefabData = _lib["dg_vault"]
+	vault.fill_box(3, 0, 3, 7, 0, 7, VoxelIds.RUIN_MARBLE)
 	vault.fill_box(4, 1, 4, 6, 1, 6, VoxelIds.OBSIDIAN)
 	vault.set_v(5, 2, 5, VoxelIds.GLOW_CRYSTAL)
+	vault.set_v(4, 2, 4, VoxelIds.ORE_DEMONITE); vault.set_v(6, 2, 6, VoxelIds.ORE_CRIMTANE)
+	vault.set_v(4, 2, 6, VoxelIds.ORE_GOLD);     vault.set_v(6, 2, 4, VoxelIds.ORE_PLATINUM)
 
 static func _make_room(pid: String, sz: Vector3i, wall_id: int, floor_id: int, pillars: bool, d_socks: Array[DoorSocket]) -> PrefabData:
 	var p := PrefabData.new(pid, sz, Vector3i.ZERO)

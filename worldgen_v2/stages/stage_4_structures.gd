@@ -63,14 +63,27 @@ static func plan_region_anchors(ctx: WorldGenContext, rx: int, rz: int) -> Array
 
 			anchors.append(StructureAnchor.new(pid, Vector3i(wx, sy, wz), false))
 
-	# 2) ANCIENT WHITE-MARBLE HYTALE RUIN ROTUNDAS (2 per 128x128 region!)
-	for ri in range(2):
+	# 2) ANCIENT WHITE-MARBLE HYTALE RUIN ROTUNDAS & BIOME LANDMARKS (3 per 128x128 region!)
+	for ri in range(3):
 		var rwx: int = rox + WorldSeed.hash_range_int(ctx.world_seed, rx, ri, rz, 1010, 14, REGION_BLOCKS - 14)
 		var rwz: int = roz + WorldSeed.hash_range_int(ctx.world_seed, rx, ri + 7, rz, 1011, 14, REGION_BLOCKS - 14)
+		# Keep immediate hero spawn clearing unobstructed
+		if Vector2(float(rwx) + 18.0, float(rwz) - 56.0).length() < 16.0:
+			continue
 		var pt: Dictionary = ctx.biome_blender.evaluate_column_point(float(rwx) + 0.5, float(rwz) + 0.5)
 		var sy: int = int(round(float(pt["surface_y"])))
+		var bid: int = int(pt["biome_id"])
 		if sy > WorldGenContext.SEA_LEVEL + 2 and sy < 52:
-			anchors.append(StructureAnchor.new("hytale_ruin", Vector3i(rwx, sy - 1, rwz), true))
+			var lpid: String = "hytale_ruin"
+			if bid == BiomeDef.ZONE2_DESERT:
+				lpid = "desert_arch"
+			elif bid == BiomeDef.ZONE3_TUNDRA:
+				lpid = "ice_obelisk"
+			elif bid == BiomeDef.ZONE4_VOLCANIC:
+				lpid = "basalt_gate"
+			elif ri == 1:
+				lpid = "wayshrine_torii"
+			anchors.append(StructureAnchor.new(lpid, Vector3i(rwx, sy - 1, rwz), true))
 
 	# 3) MODULAR 6-ROOM JIGSAW UNDERGROUND DUNGEON (1 per 128x128 region, depth ~ y=10..16!)
 	var dgx: int = rox + WorldSeed.hash_range_int(ctx.world_seed, rx, 99, rz, 1020, 28, REGION_BLOCKS - 28)

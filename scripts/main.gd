@@ -124,6 +124,7 @@ func _build_game_world() -> void:
 	dynamic_grass = DynamicGrass.new()
 	world_root.add_child(dynamic_grass)
 	dynamic_grass.initialize(start_pos, chunk_manager)
+	chunk_manager.voxel_changed.connect(dynamic_grass.on_voxel_changed)
 
 	hero.world_ref = chunk_manager
 	world_root.add_child(hero)
@@ -288,7 +289,7 @@ func _on_avatar_stage_toggled(active: bool, zoom_face: bool) -> void:
 		# Place hero cleanly on flat sunlit meadow & face the turntable camera!
 		hero.position.y = chunk_manager.sample_height_fast(hero.position.x, hero.position.z)
 		hero.velocity = Vector3.ZERO
-		hero.set_equipped_mesh("none")
+		hero.set_equipped_mesh("")
 	_update_active_camera()
 
 func _on_avatar_turntable_dragged(dx: float) -> void:
@@ -313,15 +314,16 @@ func _sync_equipped_item() -> void:
 	if hero == null or game_data == null:
 		return
 	if _avatar_stage_active:
-		hero.set_equipped_mesh("none")
+		hero.set_equipped_mesh("")
 		return
 	var slot = game_data.hotbar[clampi(game_data.selected_hotbar, 0, 8)]
 	if slot is Dictionary:
 		var item_id: String = String((slot as Dictionary).get("id", ""))
 		var info: Dictionary = GameData.ITEMS.get(item_id, {})
-		hero.set_equipped_mesh(String(info.get("mesh", "none")))
+		var mesh_id: String = String(info.get("mesh", item_id))
+		hero.set_equipped_mesh("" if mesh_id == "none" else mesh_id)
 	else:
-		hero.set_equipped_mesh("none")
+		hero.set_equipped_mesh("")
 
 func _on_toggle_inventory() -> void:
 	if menu_ui.visible:
@@ -407,6 +409,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 
 	if k.keycode == KEY_ESCAPE:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			return
 		if inventory_ui.visible:
 			inventory_ui.close_inventory()
 		elif world_map.is_map_open():
@@ -421,13 +426,17 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 
 	if k.keycode == KEY_I or k.keycode == KEY_TAB:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_on_toggle_inventory()
 		return
 
 	if inventory_ui.visible:
 		return
 
-	if k.keycode == KEY_M:
+	if k.keycode == KEY_L:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+	elif k.keycode == KEY_M:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_on_toggle_map()
 	elif k.keycode == KEY_V:
 		hero.toggle_camera_mode()
@@ -441,6 +450,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		hero.request_attack()
 	elif k.keycode == KEY_C:
 		hero.toggle_crouch()
+	elif k.keycode == KEY_X:
+		hero.toggle_sit()
+		if hud != null:
+			hud.show_toast("Sentado (mova ou pule para levantar)" if hero.is_sitting else "Levantou-se", Color("#FFD88A"))
 	elif k.keycode >= KEY_1 and k.keycode <= KEY_9:
 		var slot_idx := int(k.keycode) - int(KEY_1)
 		game_data.selected_hotbar = slot_idx
@@ -486,20 +499,24 @@ func _process(delta: float) -> void:
 		dynamic_grass.set_hero_position(hero.global_position)
 		dynamic_grass.update_center(hero.global_position, active_cam)
 
-	# Hide pixel-art enemies layer during Avatar Creator close-up so background stays serene!
+	# Hide & pause pixel-art enemies SubViewport during Avatar Creator / Inventory to save mobile GPU!
+	var show_enemies := (not _avatar_stage_active) and (inventory_ui == null or not inventory_ui.visible)
 	if enemy_overlay_rect != null:
-		enemy_overlay_rect.visible = not _avatar_stage_active
+		enemy_overlay_rect.visible = show_enemies
+	if enemy_pixel_viewport != null:
+		enemy_pixel_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if show_enemies else SubViewport.UPDATE_DISABLED
 
-	if enemy_pixel_camera != null and active_cam != null:
+	if show_enemies and enemy_pixel_camera != null and active_cam != null:
 		enemy_pixel_camera.global_transform = active_cam.global_transform
 		enemy_pixel_camera.fov = active_cam.fov
 
-	var vp_sz := get_viewport().get_visible_rect().size
-	if vp_sz.y > 0.0:
-		var target_h := 300
-		var target_w := maxi(320, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
-		if enemy_pixel_viewport.size != Vector2i(target_w, target_h):
-			enemy_pixel_viewport.size = Vector2i(target_w, target_h)
+		var vp_sz := get_viewport().get_visible_rect().size
+		if vp_sz.y > 0.0:
+			var target_h := 264
+			var target_w := maxi(280, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
+			target_w = target_w - (target_w % 2)
+			if enemy_pixel_viewport.size != Vector2i(target_w, target_h):
+				enemy_pixel_viewport.size = Vector2i(target_w, target_h)
 
 	_status_timer += delta
 	if _status_timer >= 0.25:
@@ -685,11 +702,70 @@ func _run_v20_ui_avatar_qa() -> void:
 	_tour_cam.look_at(mbase + Vector3(-0.2, 1.15, 0.2), Vector3.UP)
 	await _snap_current("05_mobs_faithful_cow_golem_seelie")
 
-	hero.visible = true
+	# 6. INVENTORY & TERRARIA ARMOR CRAFTING TAB (verify all 7 armor sets + pixel-art icons!)
 	_tour_cam.queue_free()
 	_tour_cam = null
+	hero.visible = true
 	hero.set_physics_process(true)
 	hero.camera.make_current()
+	hero.set_first_person(true)
+	_on_toggle_inventory()
+	if inventory_ui != null:
+		inventory_ui.open_inventory("armadura")
+	await _snap_current("06_inventory_armor")
+	if inventory_ui != null:
+		inventory_ui.close_inventory()
+
+	# 7. COZY NIGHT CAMPFIRE + STARS + LOG BENCH + FIREFLIES + SEATED 1P!
+	hud.visible = true
+	day_night.set_hour(0.75)
+	# Park showcase golem back at its mountain perch so the starter meadow campfire feels serene & cozy!
+	for e in enemies.enemies:
+		if String(e.get("type", "")) == "mech_golem":
+			var gr: Node3D = e["root"]
+			gr.position = Vector3(-74.0, chunk_manager.sample_height_fast(-74.0, 18.0), 18.0)
+			e["home"] = Vector2(-74.0, 18.0)
+	var site_base := hero.global_position + Vector3(0.0, 0.0, 4.2)
+	var seat_pos := site_base + Vector3(-1.35, 0.0, 0.35)
+	seat_pos.y = chunk_manager.sample_height_fast(seat_pos.x, seat_pos.z)
+	hero.position = seat_pos
+	var cf_pos := site_base + Vector3(0.15, 0.0, -0.10)
+	cf_pos.y = chunk_manager.sample_height_fast(cf_pos.x, cf_pos.z)
+	gameplay_sys.spawn_campfire_prop(cf_pos)
+	if dynamic_grass != null and dynamic_grass.has_method("add_clearing"):
+		dynamic_grass.add_clearing(seat_pos, 1.35)
+	var torch_pos := site_base + Vector3(1.65, 0.0, -1.65)
+	torch_pos.y = chunk_manager.sample_height_fast(torch_pos.x, torch_pos.z)
+	gameplay_sys.spawn_torch_prop(torch_pos)
+	var bench_pos := site_base + Vector3(0.45, 0.0, -1.85)
+	bench_pos.y = chunk_manager.sample_height_fast(bench_pos.x, bench_pos.z)
+	gameplay_sys.spawn_log_bench_prop(bench_pos, 0.18)
+	hero.set_sitting(true)
+	var to_cf := (cf_pos + Vector3(0.0, 0.48, 0.0) - (hero.global_position + Vector3(0.0, 0.90, 0.0))).normalized()
+	hero.cam_yaw = atan2(-to_cf.x, -to_cf.z)
+	hero.cam_pitch = asin(clampf(to_cf.y, -0.75, 0.75))
+	hero._update_camera_transform()
+	for _nf in range(14):
+		hero.avatar.update_animation("sit", 0.0, 0.05)
+		gameplay_sys._process(0.08)
+	await _snap_current("07_night_cozy_campfire_1p")
+
+	# 8. COZY CAMPFIRE 3RD-PERSON SEATED VIEW (clear side-3/4 angle showing full boots/thighs flush on ground + glowing flame + broadside sword!)
+	hero.set_first_person(false)
+	hero._facing_yaw = atan2(to_cf.x, to_cf.z)
+	hero.visual_pivot.rotation.y = hero._facing_yaw
+	hero.cam_yaw = hero._facing_yaw + PI - 1.18
+	hero.cam_pitch = -0.06
+	hero.cam_distance = 3.6
+	hero._update_camera_transform()
+	for _s3 in range(22):
+		hero.avatar.update_animation("sit", 0.0, 0.05)
+		gameplay_sys._process(0.05)
+	await _snap_current("08_sit_campfire_3p")
+	hero.set_sitting(false)
+
+	# 9. PRINT RENDER BREAKDOWN & CLEAN EXIT
+	print("PERF_BREAKDOWN: chunks_loaded=", chunk_manager.chunks_loaded_count, " chunks_vis=", chunk_manager.chunks_visible_count, " grass_tiles_vis=", dynamic_grass.tiles_visible_count, " enemies=", enemies.enemies.size())
 	chunk_manager.scheduler.shutdown()
 	get_tree().quit(0)
 

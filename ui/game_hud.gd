@@ -547,17 +547,22 @@ func update_state_pill(st: String) -> void:
 		"roll":   _state_pill.text = "ESQUIVA"; _state_pill.visible = true
 		_:        _state_pill.visible = false
 
+func _has_button_at(node: Node, pt: Vector2) -> bool:
+	for child in node.get_children():
+		if child is Button:
+			var b := child as Button
+			if b.visible and b.get_global_rect().has_point(pt):
+				return true
+		elif child is Control:
+			if (child as Control).visible and _has_button_at(child, pt):
+				return true
+	return false
+
 func _is_point_on_hud_button(pt: Vector2) -> bool:
-	# Prevent joystick/camera drag from stealing taps on Hotbar, Action buttons, or Corner Utility buttons
 	for b in _hotbar_btns:
 		if b != null and b.visible and b.get_global_rect().has_point(pt):
 			return true
-	for child in _root.get_children():
-		if child is Control and child.visible:
-			for sub in child.get_children():
-				if sub is Button and sub.visible and (sub as Button).get_global_rect().has_point(pt):
-					return true
-	return false
+	return _root != null and _has_button_at(_root, pt)
 
 func _reset_touch_state() -> void:
 	if _joy_touch_id != -1 or _joy_vec != Vector2.ZERO:
@@ -570,10 +575,19 @@ func _reset_touch_state() -> void:
 	_mouse_dragging = false
 	attack_held_changed.emit(false)
 
+var _lmb_mining := false
+var _rmb_down_pos := Vector2.ZERO
+var _rmb_drag_dist := 0.0
+
 func _input(event: InputEvent) -> void:
 	if not visible:
-		if _joy_touch_id != -1 or _cam_touch_id != -1 or _mouse_dragging:
+		if _joy_touch_id != -1 or _cam_touch_id != -1 or _mouse_dragging or _lmb_mining:
+			_lmb_mining = false
 			_reset_touch_state()
+		return
+
+	# Never double-process Godot's synthetic mouse events generated from Android touchscreens!
+	if (event is InputEventMouseButton or event is InputEventMouseMotion) and event.device == InputEvent.DEVICE_ID_EMULATION:
 		return
 
 	var vp_w := get_viewport().get_visible_rect().size.x
@@ -582,12 +596,14 @@ func _input(event: InputEvent) -> void:
 		if st.pressed:
 			if _is_point_on_hud_button(st.position):
 				return
-			if st.position.x < vp_w * 0.44 and _joy_touch_id == -1:
+			# Bottom-left zone spawns dynamic virtual joystick; anywhere else turns the camera freely!
+			var in_joy_zone := (st.position.x < vp_w * 0.36 and st.position.y > get_viewport().get_visible_rect().size.y * 0.34)
+			if in_joy_zone and _joy_touch_id == -1:
 				_joy_touch_id = st.index
 				_joy_origin = st.position
 				_joy_vec = Vector2.ZERO
 				_joy_area.queue_redraw()
-			elif st.position.x >= vp_w * 0.44 and _cam_touch_id == -1:
+			elif _cam_touch_id == -1:
 				_cam_touch_id = st.index
 		else:
 			if st.index == _joy_touch_id:
@@ -602,38 +618,63 @@ func _input(event: InputEvent) -> void:
 		if sd.index == _joy_touch_id:
 			var raw := (sd.position - _joy_origin) / _joy_radius
 			var mag := raw.length()
-			# Radial deadzone (0.10) + rescaled smooth response per input-systems skill!
-			if mag <= 0.10:
+			if mag <= 0.08:
 				_joy_vec = Vector2.ZERO
 			else:
-				var scaled := minf((mag - 0.10) / 0.90, 1.0)
+				var scaled := minf((mag - 0.08) / 0.92, 1.0)
 				_joy_vec = (raw / mag) * scaled
 			joystick_changed.emit(_joy_vec)
 			_joy_area.queue_redraw()
 		elif sd.index == _cam_touch_id:
-			camera_dragged.emit(sd.relative * 1.35)
+			camera_dragged.emit(sd.relative * 1.85)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_LEFT:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_lmb_mining = mb.pressed
+				if mb.pressed:
+					attack_pressed.emit()
+				attack_held_changed.emit(mb.pressed)
+			elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+				use_pressed.emit()
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				if _is_point_on_hud_button(mb.position):
 					return
-				# Allow dragging virtual joystick with mouse on left side when testing on desktop!
-				if mb.button_index == MOUSE_BUTTON_LEFT and _joy_area != null and _joy_area.get_global_rect().grow(18.0).has_point(mb.position):
+				if _joy_area != null and _joy_area.get_global_rect().grow(18.0).has_point(mb.position):
 					_joy_touch_id = 999
 					_joy_origin = mb.position
 				else:
-					_mouse_dragging = true
+					_lmb_mining = true
+					attack_pressed.emit()
+					attack_held_changed.emit(true)
 			else:
 				if _joy_touch_id == 999:
 					_joy_touch_id = -1; _joy_vec = Vector2.ZERO
 					joystick_changed.emit(Vector2.ZERO); _joy_area.queue_redraw()
+				if _lmb_mining:
+					_lmb_mining = false
+					attack_held_changed.emit(false)
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				if _is_point_on_hud_button(mb.position):
+					return
+				_mouse_dragging = true
+				_rmb_down_pos = mb.position
+				_rmb_drag_dist = 0.0
+			else:
+				if _mouse_dragging and _rmb_drag_dist < 8.0:
+					use_pressed.emit()
 				_mouse_dragging = false
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if _joy_touch_id == 999:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			camera_dragged.emit(mm.relative * 1.15)
+		elif _joy_touch_id == 999:
 			var raw := (mm.position - _joy_origin) / _joy_radius
 			_joy_vec = raw.limit_length(1.0)
 			joystick_changed.emit(_joy_vec); _joy_area.queue_redraw()
 		elif _mouse_dragging:
-			camera_dragged.emit(mm.relative)
+			_rmb_drag_dist += mm.relative.length()
+			camera_dragged.emit(mm.relative * 1.35)

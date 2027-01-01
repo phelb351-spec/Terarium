@@ -31,7 +31,7 @@ vec4 eval_art_cell(sampler2D tex, vec2 cell, vec2 src_size) {
 	if (occ_cnt >= 2 && occ_cnt >= enm_cnt) {
 		return vec4(0.0, 0.0, 0.0, -1.0);
 	}
-	if (enm_cnt < 2) {
+	if (enm_cnt < 1 || (enm_cnt == 1 && occ_cnt >= 2)) {
 		return vec4(0.0, 0.0, 0.0, 0.0);
 	}
 
@@ -44,19 +44,23 @@ vec4 eval_art_cell(sampler2D tex, vec2 cell, vec2 src_size) {
 	if (is_enemy(s2)) { cols[n] = s2.rgb; n++; }
 	if (is_enemy(s3)) { cols[n] = s3.rgb; n++; }
 
+	// Closest-pair cluster average inside the 2x2 cell: kills stray Z-fight dots from
+	// overlapping splats while keeping locked Bayer 4x4 art-pixel dithering 100% crisp!
+	if (n == 1) {
+		return vec4(cols[0], 1.0);
+	}
 	vec3 best = cols[0];
 	float best_d = 1e9;
 	for (int i = 0; i < 4; i++) {
 		if (i >= n) break;
-		float d = 0.0;
-		for (int j = 0; j < 4; j++) {
+		for (int j = i + 1; j < 4; j++) {
 			if (j >= n) break;
 			vec3 diff = cols[i] - cols[j];
-			d += dot(diff, diff);
-		}
-		if (d < best_d) {
-			best_d = d;
-			best = cols[i];
+			float d = dot(diff, diff);
+			if (d < best_d) {
+				best_d = d;
+				best = (cols[i] + cols[j]) * 0.5;
+			}
 		}
 	}
 	return vec4(best, 1.0);
@@ -87,8 +91,8 @@ void fragment() {
 		else if (c_rt.a > 0.5) { ink_src = c_rt.rgb; hit = 1.0; }
 
 		if (hit > 0.5) {
-			// Self-colored retro pixel-art ink (ps_ink from pixelart-gaussiansplat-godot)
-			vec3 ink = clamp(ink_src * vec3(0.24, 0.22, 0.30), vec3(0.03, 0.03, 0.06), vec3(0.28));
+			// Crisp deep violet-ink pixel-art outline (matches reference turnaround car & dithering scene!)
+			vec3 ink = clamp(ink_src * vec3(0.18, 0.15, 0.26), vec3(0.03, 0.02, 0.06), vec3(0.20));
 			COLOR = vec4(ink, 1.0);
 		} else {
 			COLOR = vec4(0.0, 0.0, 0.0, 0.0);

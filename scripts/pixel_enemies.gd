@@ -97,40 +97,46 @@ func build_all(hero: Node3D, world: Node = null) -> void:
 	_shadow_quad = PlaneMesh.new()
 	_shadow_quad.size = Vector2(1.0, 1.0)
 
-	# --- NATURAL HABITAT SPAWNS (spaced out organically, zero tree-trunk clipping!) ---
-	# Riverbank & emerald meadow critters (close enough to see life immediately!)
+	# --- NATURAL HABITAT SPAWNS (Hytale-style ecological zoning!) ---
+	# Cozy Zone 1 Starter Meadow: friendly wildlife & spirits right outside camp!
 	_spawn_cute_bird(_find_clear_ground_pos(Vector2(-15.5, 51.0), true), 0.4, false, false)
 	_spawn_cute_bird(_find_clear_ground_pos(Vector2(-24.5, 45.0), false), 2.1, false, true) # Starts perched on a tree branch!
-	_spawn_zelda_slime(_find_clear_ground_pos(Vector2(-11.0, 44.5), true), 0.3)
-	_spawn_crystal_crab(_find_clear_ground_pos(Vector2(-13.5, 36.5), true), 1.1)
 	_spawn_seelie_spirit(_find_clear_ground_pos(Vector2(-16.0, 46.5), false), 0.7)
-	_spawn_zelda_cow(_find_clear_ground_pos(Vector2(-29.0, 53.0), false), 1.4)
+	_spawn_zelda_cow(_find_clear_ground_pos(Vector2(-27.0, 52.0), false), 1.4)
 	_spawn_retro_fox(_find_clear_ground_pos(Vector2(-24.0, 39.5), false), 2.0)
 	_spawn_mushroom_sprite(_find_clear_ground_pos(Vector2(-20.0, 42.5), false), 2.8)
+	_spawn_retro_owl(_find_clear_ground_pos(Vector2(-32.0, 48.0), false), 1.2, false) # Woodland perch!
+
+	# Outer meadow / shoreline hazards (never camping on the player's doorstep!)
+	_spawn_zelda_slime(_find_clear_ground_pos(Vector2(-30.0, 37.0), true), 0.3)
+	_spawn_crystal_crab(_find_clear_ground_pos(Vector2(-13.5, 32.5), true), 1.1)
 
 	# Fox Witch natural spawn disabled per user request (asset & code preserved!)
 	if ENABLE_FOX_WITCH_SPAWN:
 		_spawn_fox_witch(_find_clear_ground_pos(Vector2(-23.5, 49.0), false), 0.4)
 
-	# Woodland grove & outer ridge guardians (spaced naturally into the forest!)
-	_spawn_retro_owl(_find_clear_ground_pos(Vector2(-34.0, 48.0), false), 1.2, false) # Starts perched on a branch!
-	_spawn_floating_scarecrow(_find_clear_ground_pos(Vector2(-38.0, 34.0), false), 0.8)
-	_spawn_mech_golem(_find_clear_ground_pos(Vector2(-46.0, 44.0), false), 0.0)
-	_spawn_retro_zombie(_find_clear_ground_pos(Vector2(-52.0, 32.0), false), 0.5)
-	_spawn_skeleton_crossbow(_find_clear_ground_pos(Vector2(-56.0, 45.0), false), 1.6)
+	# Deep woodland ruins & distant night/dungeon guardians (Golem does NOT wander the starter meadow!)
+	_spawn_floating_scarecrow(_find_clear_ground_pos(Vector2(-48.0, 28.0), false), 0.8)
+	_spawn_retro_zombie(_find_clear_ground_pos(Vector2(-58.0, 24.0), false), 0.5)
+	_spawn_skeleton_crossbow(_find_clear_ground_pos(Vector2(-64.0, 38.0), false), 1.6)
+	_spawn_mech_golem(_find_clear_ground_pos(Vector2(-74.0, 18.0), false), 0.0) # Ancient Ruins Guardian!
 
 func _make_splat_mat() -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = _splat_shader
 	m.set_shader_parameter("sun_dir", WorldMath.SUN_DIR)
-	m.set_shader_parameter("dither_amount", 0.65)
+	m.set_shader_parameter("dither_amount", 0.92)
+	m.set_shader_parameter("art_pixel_scale", 2.0)
+	m.set_shader_parameter("palette_steps", 6.0)
 	return m
 
 func _make_mesh_mat() -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = _mesh_shader
 	m.set_shader_parameter("sun_dir", WorldMath.SUN_DIR)
-	m.set_shader_parameter("dither_amount", 0.72)
+	m.set_shader_parameter("dither_amount", 0.86)
+	m.set_shader_parameter("art_pixel_scale", 2.0)
+	m.set_shader_parameter("palette_steps", 6.0)
 	return m
 
 func _load_rig(cid: String, rig: Node3D) -> Dictionary:
@@ -755,7 +761,7 @@ func trigger_hit_react(target_root: Node3D) -> void:
 			e["react_timer"] = 1.65
 			var mat: ShaderMaterial = e.get("mat") as ShaderMaterial
 			if mat != null:
-				mat.set_shader_parameter("flash_white", 0.88)
+				mat.set_shader_parameter("flash_white", 0.56)
 			return
 
 func _process(delta: float) -> void:
@@ -775,7 +781,7 @@ func _process(delta: float) -> void:
 		var rt: float = maxf(0.0, float(e.get("react_timer", 0.0)) - delta)
 		e["react_timer"] = rt
 		var mat: ShaderMaterial = e["mat"]
-		mat.set_shader_parameter("flash_white", clampf((rt - 1.30) * 2.5, 0.0, 0.75))
+		mat.set_shader_parameter("flash_white", clampf((rt - 1.30) * 1.8, 0.0, 0.52))
 
 		var d_hero := root.global_position.distance_to(hpos)
 
@@ -815,6 +821,21 @@ func _anim_mech_golem(e: Dictionary, root: Node3D, home: Vector2, phase: float, 
 		lantern.rotation.x = -arm_lantern.rotation.x + sin(rt * 10.0) * 0.35
 		bell.rotation.z = sin(rt * 14.0) * 0.45
 		return
+
+	if d_hero > 24.0 and rt <= 0.0:
+		# Dormant ancient ruins sentinel: rests motionless until an intruder approaches!
+		gear_f.rotation.z -= delta * gspd * 0.92
+		gear_b.rotation.z += delta * gspd * 0.80
+		leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.0, delta * 3.0)
+		leg_r.rotation.x = lerpf(leg_r.rotation.x, 0.0, delta * 3.0)
+		upper.position.y = lerpf(upper.position.y, -0.06, delta * 3.0)
+		upper.rotation.x = lerpf(upper.rotation.x, 0.16, delta * 3.0)
+		head.rotation.x = lerpf(head.rotation.x, 0.24, delta * 3.0)
+		arm_heavy.rotation.x = lerpf(arm_heavy.rotation.x, 0.08, delta * 3.0)
+		arm_lantern.rotation.x = lerpf(arm_lantern.rotation.x, -0.10, delta * 3.0)
+		bell.rotation.z = lerpf(bell.rotation.z, 0.0, delta * 3.0)
+		return
+	head.rotation.x = lerpf(head.rotation.x, 0.0, delta * 4.0)
 
 	if d_hero < 11.0:
 		# Stoic guard survey: plants feet, turns torso toward intruder & holds glowing lantern out to scan!
@@ -922,10 +943,11 @@ func _anim_zelda_slime(e: Dictionary, root: Node3D, home: Vector2, phase: float,
 		root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
 		if float(e["state_t"]) <= 0.0 or rt > 0.0:
 			var tgt := _pick_wander_target(home, 5.5, t + phase)
-			if d_hero < 9.0 and d_hero > 3.2:
-				var away := Vector2(root.position.x - hpos.x, root.position.z - hpos.z).normalized()
-				var hop_c := Vector2(root.position.x, root.position.z) + away * 3.0
-				if _sample_ground_y(hop_c) >= _sea_level() + 0.3 and _is_clear_of_trunks(hop_c, 1.8):
+			# Reactive Slime AI: leaps TOWARD hero when provoked or hunting nearby!
+			if (rt > 0.0 or d_hero < 10.5) and d_hero > 1.8:
+				var toward := Vector2(hpos.x - root.position.x, hpos.z - root.position.z).normalized()
+				var hop_c := Vector2(root.position.x, root.position.z) + toward * 2.9
+				if _sample_ground_y(hop_c) >= _sea_level() + 0.3 and _is_clear_of_trunks(hop_c, 1.4):
 					tgt = hop_c
 			var d := tgt - Vector2(root.position.x, root.position.z)
 			if d.length() > 3.2:
@@ -961,8 +983,8 @@ func _anim_zelda_slime(e: Dictionary, root: Node3D, home: Vector2, phase: float,
 			sx = 1.0 + jig * 0.24; sy = 1.0 - jig * 0.22; tp = jig * 0.65
 		else:
 			e["state"] = "rest"
-			e["state_t"] = 1.8 + fmod(absf(sin(t * 2.1 + phase)) * 2.2, 2.2)
-		_keep_clear_of_hero(root, hpos, 2.0)
+			e["state_t"] = (0.75 if d_hero < 10.5 else 1.8) + fmod(absf(sin(t * 2.1 + phase)) * 1.6, 1.6)
+		_keep_clear_of_hero(root, hpos, 1.65)
 		root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z)) + arc_y
 
 	sh.position.y = -arc_y + 0.06
@@ -1017,12 +1039,20 @@ func _anim_seelie_spirit(e: Dictionary, root: Node3D, home: Vector2, phase: floa
 	var float_p: Node3D = e["float_p"]; var core: Node3D = e["core"]
 	var horn_l: Node3D = e["horn_l"]; var horn_r: Node3D = e["horn_r"]
 	var fin_l: Node3D = e["fin_l"]; var fin_r: Node3D = e["fin_r"]; var tail: Node3D = e["tail"]
-	# Serene, gentle drifting around its home meadow (or calmly hovering near hero without circling frantically)
-	var tx := home.x + cos(t * 0.35 + phase) * 2.8
-	var tz := home.y + sin(t * 0.42 + phase) * 2.8
+	# Cozy Seelie AI: attracted gently to nearby lit campfires for magical night ambiance!
+	var orbit_c := home
+	if is_inside_tree():
+		for cf in get_tree().get_nodes_in_group("campfires"):
+			if cf is Node3D:
+				var cp := (cf as Node3D).global_position
+				if Vector2(cp.x - root.position.x, cp.z - root.position.z).length() < 18.0:
+					orbit_c = Vector2(cp.x, cp.z)
+					break
+	var tx := orbit_c.x + cos(t * 0.42 + phase) * 2.6
+	var tz := orbit_c.y + sin(t * 0.48 + phase) * 2.6
 	root.position.x = lerpf(root.position.x, tx, delta * 0.85)
 	root.position.z = lerpf(root.position.z, tz, delta * 0.85)
-	_keep_clear_of_hero(root, hpos, 2.6)
+	_keep_clear_of_hero(root, hpos, 2.2)
 	root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
 	# Gently face the hero when nearby, otherwise face drift direction smoothly — NEVER spin!
 	var face_dx := (hpos.x - root.position.x) if d_hero < 12.0 else (tx - root.position.x)

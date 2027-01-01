@@ -48,10 +48,14 @@ var fp_swing_t := 0.0
 var fp_swing_dur := 0.28
 var fp_swing_kind := 0 # 0=idle, 1=slash_r, 2=slash_l, 3=slam, 4=mine, 5=place
 var fp_bob_phase := 0.0
+var _fp_sway_target := Vector2.ZERO
+var _fp_sway_curr := Vector2.ZERO
 var _equipped_mesh_id := ""
 var _fp_skin_col := Color("#F4C4A0")
 var _fp_sleeve_col := Color("#D87A2A")
+var _fp_top_style := 0
 var _fp_tools_mat: ShaderMaterial
+var _fp_arm_mat: ShaderMaterial
 var dust_particles: CPUParticles3D
 var splash_particles: CPUParticles3D
 
@@ -59,6 +63,7 @@ var move_input := Vector2.ZERO
 var sprint_held := false
 var crouch_held := false
 var block_held := false
+var is_sitting := false
 var first_person := true # Hytale-style First-Person default, toggleable to 3rd-person!
 var cam_yaw := -0.14
 var cam_pitch := -0.12
@@ -136,15 +141,19 @@ func _build_avatar() -> void:
 func apply_avatar_config(cfg: Dictionary) -> void:
 	if avatar != null:
 		avatar.rebuild(cfg)
-	# Match First-Person arm sleeve & skin colors to the player's customized Hytale avatar!
+	# Match First-Person arm sleeve & skin colors strictly to the player's customized Hytale avatar!
 	if cfg.has("skin_idx"):
 		var si := clampi(int(cfg["skin_idx"]), 0, GameData.PALETTE_SKIN.size() - 1)
 		_fp_skin_col = GameData.PALETTE_SKIN[si]
+	if cfg.has("top_style"):
+		_fp_top_style = int(cfg["top_style"])
 	if cfg.has("shirt_color") and cfg["shirt_color"] is Color:
 		_fp_sleeve_col = cfg["shirt_color"] as Color
 	elif cfg.has("top_color"):
 		var tc = cfg["top_color"]
-		if tc is Color:
+		if tc is int:
+			_fp_sleeve_col = GameData.PALETTE_COLORS[posmod(int(tc), GameData.PALETTE_COLORS.size())]
+		elif tc is Color:
 			_fp_sleeve_col = tc
 		elif tc is String and not tc.is_empty():
 			_fp_sleeve_col = Color(tc)
@@ -212,10 +221,10 @@ func _build_camera_rig() -> void:
 	camera.cull_mask = 1
 	camera_rig.add_child(camera)
 
-	# First-Person Viewmodel Rig (right arm + equipped tool/weapon/torch/block!)
+	# First-Person Viewmodel Rig (unified cohesive forearm + chunky Hytale fist gripping tool handle above hotbar!)
 	fp_root = Node3D.new()
 	fp_root.name = "FirstPersonViewmodel"
-	fp_root.position = Vector3(0.46, -0.36, -0.60)
+	fp_root.position = Vector3(0.35, -0.22, -0.52)
 	camera.add_child(fp_root)
 
 	fp_arm = Node3D.new()
@@ -224,14 +233,20 @@ func _build_camera_rig() -> void:
 
 	fp_tool_holder = Node3D.new()
 	fp_tool_holder.name = "FPTool"
-	fp_tool_holder.position = Vector3(-0.04, 0.14, -0.18)
+	fp_tool_holder.position = Vector3(-0.07, 0.055, -0.145)
 	fp_arm.add_child(fp_tool_holder)
 
 	_fp_tools_mat = ShaderMaterial.new()
 	_fp_tools_mat.shader = load("res://shaders/hytale_avatar.gdshader")
 	_fp_tools_mat.set_shader_parameter("avatar_tex", load("res://assets/textures/tools_3d_sheet.png"))
 	_fp_tools_mat.set_shader_parameter("alpha_cutout", 0.0)
-	_fp_tools_mat.set_shader_parameter("preview_lit", 0.25)
+	_fp_tools_mat.set_shader_parameter("preview_lit", 0.16)
+
+	_fp_arm_mat = ShaderMaterial.new()
+	_fp_arm_mat.shader = load("res://shaders/hytale_avatar.gdshader")
+	_fp_arm_mat.set_shader_parameter("avatar_tex", load("res://assets/textures/avatar_sheet.png"))
+	_fp_arm_mat.set_shader_parameter("alpha_cutout", 0.0)
+	_fp_arm_mat.set_shader_parameter("preview_lit", 0.16)
 
 	_rebuild_fp_arm()
 	_rebuild_fp_tool()
@@ -253,27 +268,55 @@ func _add_fp_occluder(parent: Node3D, mesh: ArrayMesh, xform_rot := Vector3.ZERO
 func _rebuild_fp_arm() -> void:
 	if fp_arm == null:
 		return
+	var old_pivot := fp_arm.get_node_or_null("ArmRig")
+	if old_pivot != null:
+		old_pivot.queue_free()
 	for n in ["ArmMesh", "ArmOcc"]:
 		var old_arm := fp_arm.get_node_or_null(n)
 		if old_arm != null:
 			old_arm.queue_free()
+
+	# Single straight articulated arm rig rotated once toward the grip — ZERO gaps or mismatched Euler angles!
+	var arm_rig := Node3D.new()
+	arm_rig.name = "ArmRig"
+	# Anchor right at the wrist/palm center and extend sleeve cleanly down-right toward bottom corner!
+	arm_rig.position = fp_tool_holder.position
+	arm_rig.basis = Basis(Vector3.UP, 0.42) * Basis(Vector3.RIGHT, 0.24) * Basis(Vector3.FORWARD, -0.08)
+	fp_arm.add_child(arm_rig)
+
+	var top_tc := 1
+	var top_tr := 1
+	if _fp_top_style == 1:
+		top_tc = 2; top_tr = 1
+	elif _fp_top_style == 2:
+		top_tc = 3; top_tr = 1
+	elif _fp_top_style >= 3:
+		top_tc = 2; top_tr = 3
+	var eff_slv := Color.WHITE if _fp_top_style >= 3 else _fp_sleeve_col
+
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Sleek Hytale forearm angled naturally toward crosshair
-	HytaleAvatar._add_tool_box(st, Vector3(0.0, -0.02, 0.12), Vector3(0.14, 0.14, 0.30), Vector3.ZERO, 0, 1, _fp_sleeve_col, 0.85, 1.0)
-	HytaleAvatar._add_tool_box(st, Vector3(0.0, -0.01, -0.08), Vector3(0.125, 0.125, 0.22), Vector3.ZERO, 0, 0, _fp_skin_col, 0.88, 1.0)
+	# All segments share exact local Z axis (0 = fist palm, +Z = back toward shoulder/bottom-right camera edge!)
+	# 1. Plaid flannel sleeve & cuff overlapping wrist seamlessly
+	HytaleAvatar._add_box(st, Vector3(0.0, 0.0, 0.270), Vector3(0.106, 0.106, 0.235), top_tc, top_tr, eff_slv, 0.80, 1.0)
+	HytaleAvatar._add_box(st, Vector3(0.0, 0.0, 0.152), Vector3(0.112, 0.112, 0.034), top_tc, top_tr, eff_slv.lightened(0.08), 0.84, 1.0)
+	# 2. Bare forearm seamlessly exiting cuff
+	HytaleAvatar._add_box(st, Vector3(0.0, 0.0, 0.090), Vector3(0.088, 0.088, 0.112), 0, 0, _fp_skin_col.darkened(0.04), 0.84, 0.98)
+	# 3. Chunky Hytale hand/palm hugging the right/back side of the weapon handle
+	HytaleAvatar._add_box(st, Vector3(0.018, -0.004, 0.006), Vector3(0.056, 0.092, 0.096), 0, 0, _fp_skin_col, 0.88, 1.0)
+	# 4. Wrapped fingers clasping across the front of the handle cleanly
+	HytaleAvatar._add_box(st, Vector3(-0.012, -0.006, -0.026), Vector3(0.054, 0.086, 0.038), 0, 0, _fp_skin_col.darkened(0.04), 0.84, 1.0)
+	# 5. Thumb resting across upper-inner side of the grip
+	HytaleAvatar._add_box(st, Vector3(-0.010, 0.036, 0.016), Vector3(0.042, 0.030, 0.068), 0, 0, _fp_skin_col.lightened(0.03), 0.90, 1.0)
+
 	var arm_mesh := st.commit()
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.82
 	var mi := MeshInstance3D.new()
 	mi.name = "ArmMesh"
 	mi.mesh = arm_mesh
-	mi.material_override = m
-	mi.rotation = Vector3(-0.18, 0.16, 0.0)
+	mi.material_override = _fp_arm_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	fp_arm.add_child(mi)
-	_add_fp_occluder(fp_arm, arm_mesh, mi.rotation, Vector3.ONE)
+	arm_rig.add_child(mi)
+	_add_fp_occluder(arm_rig, arm_mesh, Vector3.ZERO, Vector3.ONE)
 
 func _rebuild_fp_tool() -> void:
 	if fp_tool_holder == null:
@@ -291,58 +334,63 @@ func _rebuild_fp_tool() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	if mid.begins_with("sword_"):
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, -8.0 * px, 0.0), Vector3(4.8 * px, 4.2 * px, 4.8 * px), Vector3.ZERO, 1, 1, dark_c, 0.85, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, -1.0 * px, 0.0), Vector3(3.4 * px, 12.0 * px, 3.8 * px), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0,  6.5 * px, 0.0), Vector3(13.0 * px, 4.2 * px, 5.0 * px), Vector3.ZERO, 1, 1, dark_c.lightened(0.14), 0.86, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 23.5 * px, 0.0), Vector3(9.0 * px, 31.0 * px, 2.0 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 41.5 * px, 0.0), Vector3(6.2 * px, 7.2 * px, 1.8 * px), Vector3.ZERO, 0, 0, edge_c, 0.94, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 46.5 * px, 0.0), Vector3(3.2 * px, 5.0 * px, 1.5 * px), Vector3.ZERO, 0, 0, edge_c.lightened(0.12), 0.98, 1.0)
-		fp_tool_holder.basis = Basis(Vector3.UP, -0.40) * Basis(Vector3.RIGHT, -0.26) * Basis(Vector3.FORWARD, 0.14)
+		# Pommel clearly peeks BELOW palm, leather handle runs STRAIGHT THROUGH palm, crossguard rises clearly ABOVE thumb!
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, -14.0 * px, 0.0), Vector3(5.2 * px, 4.6 * px, 5.2 * px), Vector3.ZERO, 1, 1, dark_c, 0.85, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, -1.0 * px, 0.0), Vector3(3.8 * px, 22.0 * px, 4.0 * px), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 11.2 * px, 0.0), Vector3(14.5 * px, 4.2 * px, 5.4 * px), Vector3.ZERO, 1, 1, dark_c.lightened(0.14), 0.86, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 11.2 * px, 0.0), Vector3(4.6 * px, 4.6 * px, 6.2 * px), Vector3(0.0, 0.0, PI * 0.25), 0, 0, edge_c.lightened(0.14), 0.95, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 28.5 * px, 0.0), Vector3(9.4 * px, 31.0 * px, 2.2 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 46.5 * px, 0.0), Vector3(6.4 * px, 7.2 * px, 1.9 * px), Vector3.ZERO, 0, 0, edge_c, 0.94, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 51.8 * px, 0.0), Vector3(3.4 * px, 5.0 * px, 1.6 * px), Vector3.ZERO, 0, 0, edge_c.lightened(0.12), 0.98, 1.0)
+		fp_tool_holder.basis = Basis(Vector3.UP, -0.58) * Basis(Vector3.RIGHT, -0.18) * Basis(Vector3.FORWARD, 0.22)
 	elif mid.begins_with("pickaxe_"):
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 13.0 * px, 0.0), Vector3(3.8 * px, 44.0 * px, 4.0 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.86, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 34.0 * px, 0.0), Vector3(7.4 * px, 8.0 * px, 7.6 * px), Vector3.ZERO, 1, 1, dark_c, 0.88, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 33.5 * px,  11.5 * px), Vector3(4.6 * px, 6.2 * px, 13.5 * px), Vector3( 0.24, 0.0, 0.0), 0, 0, blade_c, 0.90, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 29.8 * px,  21.5 * px), Vector3(3.0 * px, 4.0 * px, 10.5 * px), Vector3( 0.52, 0.0, 0.0), 0, 0, edge_c, 0.96, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 33.5 * px, -11.5 * px), Vector3(4.6 * px, 6.2 * px, 13.5 * px), Vector3(-0.24, 0.0, 0.0), 0, 0, blade_c, 0.90, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 29.8 * px, -21.5 * px), Vector3(3.0 * px, 4.0 * px, 10.5 * px), Vector3(-0.52, 0.0, 0.0), 0, 0, edge_c, 0.96, 1.0)
-		fp_tool_holder.basis = Basis(Vector3.UP, -0.22) * Basis(Vector3.RIGHT, -0.20)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 11.0 * px, 0.0), Vector3(3.8 * px, 46.0 * px, 4.0 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.86, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 32.0 * px, 0.0), Vector3(7.4 * px, 8.0 * px, 7.6 * px), Vector3.ZERO, 1, 1, dark_c, 0.88, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 31.5 * px,  11.5 * px), Vector3(4.6 * px, 6.2 * px, 13.5 * px), Vector3( 0.24, 0.0, 0.0), 0, 0, blade_c, 0.90, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 27.8 * px,  21.5 * px), Vector3(3.0 * px, 4.0 * px, 10.5 * px), Vector3( 0.52, 0.0, 0.0), 0, 0, edge_c, 0.96, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 31.5 * px, -11.5 * px), Vector3(4.6 * px, 6.2 * px, 13.5 * px), Vector3(-0.24, 0.0, 0.0), 0, 0, blade_c, 0.90, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 27.8 * px, -21.5 * px), Vector3(3.0 * px, 4.0 * px, 10.5 * px), Vector3(-0.52, 0.0, 0.0), 0, 0, edge_c, 0.96, 1.0)
+		fp_tool_holder.basis = Basis(Vector3.UP, -0.32) * Basis(Vector3.RIGHT, -0.22) * Basis(Vector3.FORWARD, 0.14)
 	elif mid.begins_with("axe_"):
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 12.0 * px, 0.0), Vector3(3.8 * px, 42.0 * px, 4.2 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.86, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 30.5 * px,  8.0 * px), Vector3(4.0 * px, 15.0 * px, 12.0 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 29.0 * px, 15.0 * px), Vector3(2.2 * px, 18.0 * px, 4.6 * px), Vector3.ZERO, 0, 0, edge_c, 0.96, 1.0)
-		fp_tool_holder.basis = Basis(Vector3.UP, -0.22) * Basis(Vector3.RIGHT, -0.18)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 10.0 * px, 0.0), Vector3(3.8 * px, 44.0 * px, 4.2 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.86, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 28.5 * px,  8.0 * px), Vector3(4.0 * px, 15.0 * px, 12.0 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 27.0 * px, 15.0 * px), Vector3(2.2 * px, 18.0 * px, 4.6 * px), Vector3.ZERO, 0, 0, edge_c, 0.96, 1.0)
+		fp_tool_holder.basis = Basis(Vector3.UP, -0.28) * Basis(Vector3.RIGHT, -0.20) * Basis(Vector3.FORWARD, 0.12)
 	elif mid.begins_with("shovel_"):
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 16.0 * px, 0.0), Vector3(3.6 * px, 46.0 * px, 3.8 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.86, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 44.0 * px, 0.5 * px), Vector3(13.5 * px, 15.5 * px, 2.4 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
-		fp_tool_holder.basis = Basis(Vector3.UP, -0.18) * Basis(Vector3.RIGHT, -0.30)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 14.0 * px, 0.0), Vector3(3.6 * px, 46.0 * px, 3.8 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.86, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 42.0 * px, 0.5 * px), Vector3(13.5 * px, 15.5 * px, 2.4 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
+		fp_tool_holder.basis = Basis(Vector3.UP, -0.26) * Basis(Vector3.RIGHT, -0.32)
 	elif mid == "torch":
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 10.0 * px, 0.0), Vector3(4.4 * px, 28.0 * px, 4.4 * px), Vector3.ZERO, 1, 0, Color(0.92, 0.80, 0.68), 0.82, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 22.0 * px, 0.0), Vector3(5.6 * px, 4.2 * px, 5.6 * px), Vector3.ZERO, 1, 1, Color("#4E4A46"), 0.86, 1.0)
-		var fb := BoxMesh.new(); fb.size = Vector3(6.4 * px, 9.0 * px, 6.4 * px)
-		var fm := StandardMaterial3D.new(); fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; fm.albedo_color = Color(1.0, 0.84, 0.28)
-		var fmi := MeshInstance3D.new(); fmi.mesh = fb; fmi.material_override = fm; fmi.position = Vector3(0.0, 29.0 * px, 0.0)
-		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		fp_tool_holder.add_child(fmi)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 8.0 * px, 0.0), Vector3(4.4 * px, 30.0 * px, 4.4 * px), Vector3.ZERO, 1, 0, Color(0.92, 0.80, 0.68), 0.82, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 21.0 * px, 0.0), Vector3(5.6 * px, 4.2 * px, 5.6 * px), Vector3.ZERO, 1, 1, Color("#4E4A46"), 0.86, 1.0)
+		var fm := ShaderMaterial.new()
+		fm.shader = load("res://shaders/cozy_fire.gdshader")
+		fm.set_shader_parameter("pixel_steps", 12.0)
+		for ry in [0.0, PI * 0.5]:
+			var fq := QuadMesh.new(); fq.size = Vector2(11.0 * px, 15.0 * px)
+			var fmi := MeshInstance3D.new(); fmi.mesh = fq; fmi.material_override = fm; fmi.position = Vector3(0.0, 29.0 * px, 0.0); fmi.rotation.y = ry
+			fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			fp_tool_holder.add_child(fmi)
 		var tl := OmniLight3D.new()
-		tl.position = Vector3(0.0, 32.0 * px, -4.0 * px)
-		tl.light_color = Color(1.0, 0.66, 0.26)
-		tl.light_energy = 2.6
-		tl.omni_range = 13.5
-		tl.omni_attenuation = 1.4
+		tl.position = Vector3(0.0, 30.0 * px, -4.0 * px)
+		tl.light_color = Color(1.0, 0.58, 0.22)
+		tl.light_energy = 1.65
+		tl.omni_range = 10.5
+		tl.omni_attenuation = 1.85
 		fp_tool_holder.add_child(tl)
 		fp_tool_holder.basis = Basis(Vector3.RIGHT, 0.14)
 	elif mid == "potion_hp":
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 6.0 * px, 0.0), Vector3(11.0 * px, 12.0 * px, 11.0 * px), Vector3.ZERO, 0, 0, Color("#E83C54"), 0.92, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 4.0 * px, 0.0), Vector3(11.0 * px, 12.0 * px, 11.0 * px), Vector3.ZERO, 0, 0, Color("#E83C54"), 0.92, 1.0)
 		fp_tool_holder.basis = Basis.IDENTITY
 	else:
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 8.0 * px, 0.0), Vector3(16.0 * px, 16.0 * px, 16.0 * px), Vector3.ZERO, 1, 0 if mid in ["wood", "workbench", "chest", "dirt"] else 1, blade_c, 0.88, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 6.0 * px, 0.0), Vector3(14.0 * px, 14.0 * px, 14.0 * px), Vector3.ZERO, 1, 0 if mid in ["wood", "workbench", "chest", "dirt"] else 1, blade_c, 0.88, 1.0)
 		fp_tool_holder.basis = Basis(Vector3.UP, 0.45)
 
 	var tool_mesh := st.commit()
 	var mi := MeshInstance3D.new()
 	mi.mesh = tool_mesh
 	mi.material_override = _fp_tools_mat
-	mi.scale = Vector3.ONE * 0.66
+	mi.scale = Vector3.ONE * 0.54
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fp_tool_holder.add_child(mi)
 	_add_fp_occluder(fp_tool_holder, tool_mesh, Vector3.ZERO, mi.scale)
@@ -393,13 +441,27 @@ func set_joystick_input(vec: Vector2) -> void:
 func rotate_camera(dx: float, dy: float) -> void:
 	if controls_locked:
 		return
-	var s := 0.0056 * cam_sensitivity
-	cam_yaw -= dx * s
-	cam_pitch = clampf(cam_pitch - dy * s, deg_to_rad(-55.0), deg_to_rad(32.0))
+	var s := 0.0072 * cam_sensitivity
+	cam_yaw = wrapf(cam_yaw - dx * s, -PI, PI)
+	var pitch_min := deg_to_rad(-88.0) if first_person else deg_to_rad(-74.0)
+	var pitch_max := deg_to_rad(88.0) if first_person else deg_to_rad(62.0)
+	cam_pitch = clampf(cam_pitch - dy * s, pitch_min, pitch_max)
+	# Subtle inertial lag on First-Person weapon viewmodel!
+	_fp_sway_target = (_fp_sway_target + Vector2(-dx, -dy) * 0.0012).limit_length(0.065)
+
+func set_sitting(active: bool) -> void:
+	is_sitting = active
+	if active:
+		velocity = Vector3.ZERO
+
+func toggle_sit() -> void:
+	set_sitting(not is_sitting)
 
 func request_jump() -> void:
 	if controls_locked:
 		return
+	if is_sitting:
+		is_sitting = false
 	if _climbing:
 		# Kick off the wall upward & slightly backward!
 		_climbing = false
@@ -491,6 +553,31 @@ func _read_keyboard_input() -> Vector2:
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT): v.x += 1.0
 	return v.normalized() if v.length() > 1.0 else v
 
+func _is_voxel_solid_at(wx: int, wy: int, wz: int) -> bool:
+	if world_ref != null and world_ref.has_method("get_voxel_world"):
+		var vid: int = int(world_ref.call("get_voxel_world", wx, wy, wz))
+		return VoxelIds.is_solid(vid)
+	return wy < floori(_sample_h(float(wx) + 0.5, float(wz) + 0.5))
+
+func _is_voxel_fluid_at(wx: int, wy: int, wz: int) -> bool:
+	if world_ref != null and world_ref.has_method("get_voxel_world"):
+		return VoxelIds.is_fluid(int(world_ref.call("get_voxel_world", wx, wy, wz)))
+	return false
+
+func _collides_voxel_aabb(pos: Vector3, r := 0.32, h := 1.72) -> bool:
+	var x0: int = floori(pos.x - r)
+	var x1: int = floori(pos.x + r)
+	var y0: int = floori(pos.y + 0.02)
+	var y1: int = floori(pos.y + h)
+	var z0: int = floori(pos.z - r)
+	var z1: int = floori(pos.z + r)
+	for y in range(y0, y1 + 1):
+		for z in range(z0, z1 + 1):
+			for x in range(x0, x1 + 1):
+				if _is_voxel_solid_at(x, y, z):
+					return true
+	return false
+
 func _physics_process(delta: float) -> void:
 	_roll_cd = maxf(0.0, _roll_cd - delta)
 	_jump_buf_t = maxf(0.0, _jump_buf_t - delta)
@@ -523,8 +610,6 @@ func _physics_process(delta: float) -> void:
 	if _mantling:
 		_mantle_t += delta / _mantle_dur
 		mantle_u = clampf(_mantle_t, 0.0, 1.0)
-		var su := mantle_u * mantle_u * (3.0 - 2.0 * mantle_u)
-		# Vertical lift first, then horizontal vault over rim!
 		var horiz_u := smoothstep(0.32, 1.0, mantle_u)
 		var vert_u := smoothstep(0.0, 0.72, mantle_u)
 		position = Vector3(
@@ -546,17 +631,18 @@ func _physics_process(delta: float) -> void:
 			stamina = maxf(0.0, stamina - 12.0 * delta)
 			_stamina_regen_delay = 0.5
 		var side_dir := Vector3.UP.cross(_climb_normal).normalized()
-		position += Vector3(0.0, climb_up * CLIMB_SPEED * delta, 0.0) + side_dir * (climb_side * CLIMB_SPEED * 0.75 * delta)
-		_facing_yaw = lerp_angle(_facing_yaw, atan2(-_climb_normal.x, -_climb_normal.z), delta * 10.0)
+		var next_p := position + Vector3(0.0, climb_up * CLIMB_SPEED * delta, 0.0) + side_dir * (climb_side * CLIMB_SPEED * 0.75 * delta)
+		if not _collides_voxel_aabb(next_p):
+			position = next_p
+		_facing_yaw = lerp_angle(_facing_yaw, atan2(-_climb_normal.x, -_climb_normal.z), 1.0 - exp(-10.0 * delta))
 		anim_state = "climb"
 
-		# Reached top of cliff -> automatic silky Ledge Mantle onto the plateau!
 		if position.y >= _climb_top_y - 0.95:
 			_climbing = false
-			var rim_pos := position - _climb_normal * 0.95
-			rim_pos.y = _sample_h(rim_pos.x, rim_pos.z)
+			var rim_pos := position - _climb_normal * 0.92
+			rim_pos.y = _climb_top_y
 			_start_mantle(rim_pos)
-		elif position.y <= _sample_h(position.x, position.z) + 0.05 and climb_up < -0.1:
+		elif _collides_voxel_aabb(position + Vector3(0.0, -0.08, 0.0)) and climb_up < -0.1:
 			_climbing = false
 		elif stamina <= 0.5:
 			_climbing = false
@@ -565,16 +651,15 @@ func _physics_process(delta: float) -> void:
 		var v_up := 0.0
 		if Input.is_key_pressed(KEY_SPACE): v_up += 1.0
 		if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL): v_up -= 1.0
-		velocity = velocity.lerp(wish_dir * FLY_SPEED + Vector3(0.0, v_up * 24.0, 0.0), delta * 7.0)
+		velocity = velocity.lerp(wish_dir * FLY_SPEED + Vector3(0.0, v_up * 24.0, 0.0), 1.0 - exp(-7.0 * delta))
 		position += velocity * delta
 		if wish_dir.length() > 0.1:
-			_facing_yaw = lerp_angle(_facing_yaw, atan2(wish_dir.x, wish_dir.z), delta * 8.0)
+			_facing_yaw = lerp_angle(_facing_yaw, atan2(wish_dir.x, wish_dir.z), 1.0 - exp(-8.0 * delta))
 		anim_state = "fall"
-	# --- 4. GROUND / AIR / SWIM / ROLL MOVEMENT ---
+	# --- 4. TRUE 3D VOXEL GROUND / AIR / CAVE / SWIM / ROLL MOVEMENT ---
 	else:
-		var ground_y := _sample_h(position.x, position.z)
-		var in_water := ground_y < sea - 0.25 and position.y <= sea + 0.15
-		var on_ground := position.y <= ground_y + 0.12 and velocity.y <= 0.1 and not in_water
+		var in_water := _is_voxel_fluid_at(floori(position.x), floori(position.y + 0.55), floori(position.z))
+		var on_ground := (not in_water) and is_on_floor_voxel()
 
 		if on_ground:
 			_coyote_t = 0.12
@@ -591,58 +676,78 @@ func _physics_process(delta: float) -> void:
 			var tgt_spd := CROUCH_SPEED if want_crouch else (SPRINT_SPEED if want_sprint else WALK_SPEED)
 			if in_water:
 				tgt_spd = WALK_SPEED * 0.78
-			var accel := 12.0 if on_ground else 5.5
-			velocity.x = lerpf(velocity.x, wish_dir.x * tgt_spd, clampf(delta * accel, 0.0, 1.0))
-			velocity.z = lerpf(velocity.z, wish_dir.z * tgt_spd, clampf(delta * accel, 0.0, 1.0))
+			var accel := 14.0 if on_ground else 6.0
+			var ak := 1.0 - exp(-accel * delta)
+			velocity.x = lerpf(velocity.x, wish_dir.x * tgt_spd, ak)
+			velocity.z = lerpf(velocity.z, wish_dir.z * tgt_spd, ak)
 
 			if wish_dir.length() > 0.08:
-				_facing_yaw = lerp_angle(_facing_yaw, atan2(wish_dir.x, wish_dir.z), clampf(delta * 11.0, 0.0, 1.0))
+				_facing_yaw = lerp_angle(_facing_yaw, atan2(wish_dir.x, wish_dir.z), 1.0 - exp(-12.0 * delta))
 				if want_sprint and on_ground:
 					stamina = maxf(0.0, stamina - 11.0 * delta)
 					_stamina_regen_delay = 0.55
 
-		# Check ahead for step-up (<=1.08m), Ledge Mantle (1.08..2.35m), or Wall Climb (>2.35m)!
-		var step_x := position.x + velocity.x * delta
-		var step_z := position.z + velocity.z * delta
-		var probe_dir := Vector3(velocity.x, 0.0, velocity.z)
-		var blocked := false
-		if probe_dir.length() > 0.35 and not in_water:
-			var fwd_n := probe_dir.normalized()
-			var ahead_x := position.x + fwd_n.x * 0.78
-			var ahead_z := position.z + fwd_n.z * 0.78
-			var ahead_y := _sample_h(ahead_x, ahead_z)
-			var rise := ahead_y - position.y
-			if rise > 1.08 and rise <= 2.38 and auto_climb_enabled and _roll_t <= 0.0:
-				# AUTOMATIC HYTALE LEDGE MANTLE!
-				_start_mantle(Vector3(ahead_x, ahead_y, ahead_z))
-				blocked = true
-			elif rise > 2.38 and rise <= 14.0 and auto_climb_enabled and stamina > 12.0 and wish_dir.length() > 0.35 and _roll_t <= 0.0:
-				# LATCH ONTO CLIFF FACE FOR WALL CLIMBING!
-				_climbing = true
-				_climb_normal = -fwd_n
-				_climb_top_y = ahead_y
-				velocity = Vector3.ZERO
-				blocked = true
-			elif rise > 1.08:
-				# Slide softly along steep wall without phasing through!
-				velocity.x *= 0.1
-				velocity.z *= 0.1
-				blocked = true
+		# Apply horizontal movement with separate-axis 3D Voxel AABB collision + Ledge Mantle!
+		var dx := (velocity.x + _knock_vel.x) * delta
+		var dz := (velocity.z + _knock_vel.z) * delta
+		var blocked_xz := false
 
-		if not blocked and not _mantling and not _climbing:
-			position.x = step_x
-			position.z = step_z
+		if absf(dx) > 0.0001:
+			var try_x := Vector3(position.x + dx, position.y, position.z)
+			if not _collides_voxel_aabb(try_x):
+				position.x = try_x.x
+			else:
+				blocked_xz = true
+				velocity.x = 0.0
 
+		if absf(dz) > 0.0001:
+			var try_z := Vector3(position.x, position.y, position.z + dz)
+			if not _collides_voxel_aabb(try_z):
+				position.z = try_z.z
+			else:
+				blocked_xz = true
+				velocity.z = 0.0
+
+		# Solid Tree Trunk collision (push smoothly around bark!)
+		if world_ref != null and world_ref.has_method("push_out_of_tree_trunks"):
+			var pushed: Vector3 = world_ref.call("push_out_of_tree_trunks", position, 0.34)
+			position.x = pushed.x
+			position.z = pushed.z
+
+		# Automatic Hytale Ledge Mantle / Cliff Climb when pressing straight into a solid wall!
+		if blocked_xz and not in_water and auto_climb_enabled and wish_dir.length() > 0.35 and _roll_t <= 0.0:
+			var probe_n := wish_dir.normalized()
+			var px_i := floori(position.x + probe_n.x * 0.65)
+			var pz_i := floori(position.z + probe_n.z * 0.65)
+			var cur_y := floori(position.y)
+			# Scan upward up to 10 blocks to find open ledge rim with 2 blocks of headroom!
+			var ledge_y := -1
+			for dy_l in range(1, 10):
+				var ty := cur_y + dy_l
+				if not _is_voxel_solid_at(px_i, ty, pz_i) and not _is_voxel_solid_at(px_i, ty + 1, pz_i):
+					if _is_voxel_solid_at(px_i, ty - 1, pz_i):
+						ledge_y = ty
+						break
+			if ledge_y > 0:
+				var rise := float(ledge_y) - position.y
+				if rise > 0.05 and rise <= 2.25:
+					_start_mantle(Vector3(float(px_i) + 0.5, float(ledge_y), float(pz_i) + 0.5))
+				elif rise > 2.25 and stamina > 12.0:
+					_climbing = true
+					_climb_normal = -probe_n
+					_climb_top_y = float(ledge_y)
+					velocity = Vector3.ZERO
+
+		# Vertical physics with true voxel floor & ceiling collision!
 		if not _mantling and not _climbing:
-			var new_gy := _sample_h(position.x, position.z)
 			if in_water:
-				var swim_y := sea - 0.55
-				position.y = lerpf(position.y, swim_y, clampf(delta * 6.0, 0.0, 1.0))
-				velocity.y = 0.0
-				if _jump_buf_t > 0.0:
+				velocity.y = lerpf(velocity.y, 0.0, 1.0 - exp(-8.0 * delta))
+				if Input.is_key_pressed(KEY_SPACE) or _jump_buf_t > 0.0:
 					_jump_buf_t = 0.0
-					velocity.y = JUMP_VELOCITY * 0.85
-					position.y = sea + 0.18
+					velocity.y = 4.2
+				elif position.y < sea - 1.1:
+					position.y = lerpf(position.y, sea - 0.8, 1.0 - exp(-4.0 * delta))
+				position.y += velocity.y * delta
 				anim_state = "swim"
 			else:
 				if _jump_buf_t > 0.0 and _coyote_t > 0.0:
@@ -650,35 +755,65 @@ func _physics_process(delta: float) -> void:
 					_coyote_t = 0.0
 					velocity.y = JUMP_VELOCITY
 					dust_particles.emitting = true
-				velocity.y -= GRAVITY * delta
-				position.y += velocity.y * delta
-				if position.y > new_gy + 0.25:
-					if not _was_airborne:
-						_was_airborne = true
-						_fall_peak_y = position.y
+				velocity.y = maxf(velocity.y - GRAVITY * delta, -42.0)
+				var dy := velocity.y * delta
+				var try_y := Vector3(position.x, position.y + dy, position.z)
+				if dy > 0.0:
+					# Ceiling collision!
+					if _collides_voxel_aabb(try_y):
+						velocity.y = 0.0
+						position.y = float(floori(position.y + 1.72 + dy)) - 1.74
 					else:
-						_fall_peak_y = maxf(_fall_peak_y, position.y)
-				if position.y <= new_gy:
-					if _was_airborne:
-						var drop := _fall_peak_y - new_gy
-						if avatar != null and drop > 0.45:
-							avatar.trigger_land_squash(clampf(drop / 4.2, 0.35, 1.0))
-						if drop > 1.2 and dust_particles != null:
-							dust_particles.emitting = true
-						if drop > 4.6:
-							var fall_dmg := int(round((drop - 4.2) * 8.5))
-							if _roll_t > 0.0:
-								fall_dmg = int(round(fall_dmg * 0.45)) # Hytale fall-roll reduces damage!
-							if fall_dmg > 0:
-								take_damage(fall_dmg, "Queda")
-						_was_airborne = false
-						_fall_peak_y = new_gy
-					position.y = new_gy
+						position.y = try_y.y
+						if not _was_airborne:
+							_was_airborne = true
+							_fall_peak_y = position.y
+						else:
+							_fall_peak_y = maxf(_fall_peak_y, position.y)
+				else:
+					# Floor collision!
+					if _collides_voxel_aabb(try_y):
+						var landed_y := float(floori(position.y + 0.02 + dy) + 1)
+						if _was_airborne:
+							var drop := _fall_peak_y - landed_y
+							if avatar != null and drop > 0.55:
+								avatar.trigger_land_squash(clampf(drop / 4.2, 0.35, 1.0))
+							if drop > 1.3 and dust_particles != null:
+								dust_particles.emitting = true
+							if drop > 5.0:
+								var fall_dmg := int(round((drop - 4.4) * 8.0))
+								if _roll_t > 0.0:
+									fall_dmg = int(round(fall_dmg * 0.45))
+								if fall_dmg > 0:
+									take_damage(fall_dmg, "Queda")
+							_was_airborne = false
+							_fall_peak_y = landed_y
+						position.y = landed_y
+						velocity.y = 0.0
+					else:
+						position.y = try_y.y
+						if not _was_airborne and position.y < _fall_peak_y - 0.15:
+							_was_airborne = true
+							_fall_peak_y = position.y
+						elif not _was_airborne:
+							_fall_peak_y = position.y
+						else:
+							_fall_peak_y = maxf(_fall_peak_y, position.y)
+
+				# Safety rescue if player somehow falls below bedrock
+				if position.y < -6.0:
+					var sy := _sample_h(position.x, position.z)
+					position.y = sy + 1.0
 					velocity.y = 0.0
+
 				var hspd := Vector2(velocity.x, velocity.z).length()
-				if _roll_t > 0.0:
+				if is_sitting and inp.length() > 0.25:
+					is_sitting = false
+				if is_sitting and on_ground:
+					anim_state = "sit"
+				elif _roll_t > 0.0:
 					anim_state = "roll"
-				elif position.y > new_gy + 0.18:
+				elif not on_ground and not _collides_voxel_aabb(Vector3(position.x, position.y - 0.18, position.z)):
 					anim_state = "jump" if velocity.y > 0.0 else "fall"
 				elif want_crouch:
 					anim_state = "crouch"
@@ -689,18 +824,17 @@ func _physics_process(delta: float) -> void:
 				else:
 					anim_state = "idle"
 
-		# Apply knockback decay
+		# Decay knockback smoothly
 		if _knock_vel.length_squared() > 0.04:
-			position.x += _knock_vel.x * delta
-			position.z += _knock_vel.z * delta
-			_knock_vel = _knock_vel.lerp(Vector3.ZERO, clampf(delta * 8.0, 0.0, 1.0))
+			_knock_vel = _knock_vel.lerp(Vector3.ZERO, 1.0 - exp(-9.0 * delta))
+		else:
+			_knock_vel = Vector3.ZERO
 
-		# Particles
 		var hspd_now := Vector2(velocity.x, velocity.z).length()
 		dust_particles.emitting = (anim_state == "sprint" or anim_state == "roll") and not in_water
 		splash_particles.emitting = in_water and hspd_now > 1.0
 
-	# Combat timers & stamina regeneration (paused while blocking!)
+	# Combat timers & stamina regeneration
 	_invuln_t = maxf(0.0, _invuln_t - delta)
 	_attack_cd = maxf(0.0, _attack_cd - delta)
 	_cam_shake = maxf(0.0, _cam_shake - delta * 2.8)
@@ -719,8 +853,8 @@ func _physics_process(delta: float) -> void:
 
 	var gy_sh := _sample_h(position.x, position.z)
 	var height_above := maxf(0.0, position.y - gy_sh)
-	shadow_disc.position = Vector3(0.0, gy_sh - position.y + 0.05, 0.0)
-	shadow_disc.visible = height_above < 4.0 and not _climbing
+	shadow_disc.position = Vector3(0.0, -minf(height_above, 3.0) + 0.05, 0.0)
+	shadow_disc.visible = (not first_person) and height_above < 4.0 and not _climbing
 	var sc_sh := clampf(1.0 - height_above * 0.18, 0.4, 1.0)
 	shadow_disc.scale = Vector3(sc_sh, 1.0, sc_sh)
 
@@ -731,6 +865,9 @@ func _physics_process(delta: float) -> void:
 	if anim_state != _last_state:
 		_last_state = anim_state
 		state_label_changed.emit(anim_state)
+
+func is_on_floor_voxel() -> bool:
+	return _collides_voxel_aabb(Vector3(position.x, position.y - 0.10, position.z), 0.30, 0.15)
 
 func _update_fp_viewmodel(delta: float, hspd: float, anim_state: String) -> void:
 	if fp_root == null or fp_arm == null or not first_person:
@@ -774,9 +911,12 @@ func _update_fp_viewmodel(delta: float, hspd: float, anim_state: String) -> void
 				var p := sin(u * PI)
 				sw_pos = Vector3(-0.06 * p, 0.08 * p, -0.14 * p)
 				sw_rot = Vector3(0.36 * p, 0.12 * p, 0.0)
-	var base_pos := Vector3(0.36 if _equipped_mesh_id == "torch" else 0.42, -0.34, -0.58)
+	var base_pos := Vector3(0.32 if _equipped_mesh_id == "torch" else 0.35, -0.22, -0.52)
+	if anim_state == "sit":
+		base_pos.y -= 0.05
+		sw_rot += Vector3(-0.08, 0.06, 0.0)
 	if block_held:
-		base_pos = Vector3(0.14, -0.22, -0.50)
+		base_pos = Vector3(0.18, -0.18, -0.48)
 		sw_rot = Vector3(0.25, 0.65, -0.82)
 	fp_root.position = base_pos + Vector3(bob_x, bob_y, 0.0) + sw_pos
 	fp_arm.rotation = sw_rot
@@ -784,6 +924,12 @@ func _update_fp_viewmodel(delta: float, hspd: float, anim_state: String) -> void
 func set_day_night_lighting(sun_t: Color, amb_t: Color) -> void:
 	if avatar != null:
 		avatar.set_day_night_lighting(sun_t, amb_t)
+	if _fp_tools_mat != null:
+		_fp_tools_mat.set_shader_parameter("sun_tint", sun_t)
+		_fp_tools_mat.set_shader_parameter("ambient_tint", amb_t)
+	if _fp_arm_mat != null:
+		_fp_arm_mat.set_shader_parameter("sun_tint", sun_t)
+		_fp_arm_mat.set_shader_parameter("ambient_tint", amb_t)
 
 func get_aim_origin_and_dir() -> Array:
 	if camera != null and is_inside_tree():
@@ -856,22 +1002,23 @@ func _start_mantle(target_pos: Vector3) -> void:
 func _update_camera_transform() -> void:
 	if camera_rig == null or camera == null or not is_inside_tree():
 		return
-	var eye_h := (1.22 if crouch_held else 1.62) if first_person else (1.18 if crouch_held else 1.48)
+	var eye_h := (0.96 if is_sitting else (1.22 if crouch_held else 1.62)) if first_person else (0.92 if is_sitting else (1.18 if crouch_held else 1.48))
 	camera_rig.position.y = lerpf(camera_rig.position.y, eye_h, 0.25)
-	var shake_off := Vector3(sin(Time.get_ticks_msec() * 0.09), cos(Time.get_ticks_msec() * 0.11), 0.0) * (_cam_shake * 0.08 if first_person else _cam_shake * 0.18)
-	var pitch_min := deg_to_rad(-82.0) if first_person else deg_to_rad(-55.0)
-	var pitch_max := deg_to_rad(78.0) if first_person else deg_to_rad(32.0)
+	var shake_off := Vector3(sin(Time.get_ticks_msec() * 0.09), cos(Time.get_ticks_msec() * 0.11), 0.0) * (_cam_shake * 0.08 if first_person else _cam_shake * 0.16)
+	var pitch_min := deg_to_rad(-88.0) if first_person else deg_to_rad(-74.0)
+	var pitch_max := deg_to_rad(88.0) if first_person else deg_to_rad(62.0)
 	cam_pitch = clampf(cam_pitch, pitch_min, pitch_max)
 	camera_rig.rotation = Vector3(cam_pitch, cam_yaw, 0.0)
 	if first_person:
 		camera.position = shake_off
 		camera.rotation = Vector3.ZERO
 	else:
-		var dist := cam_distance + (0.65 if _last_state == "sprint" else 0.0)
-		var desired_local := Vector3(0.0, 0.26, dist) + shake_off
-		var world_cam := camera_rig.to_global(desired_local)
-		var cam_gy := _sample_h(world_cam.x, world_cam.z)
-		if world_cam.y < cam_gy + 0.65:
-			desired_local.y += (cam_gy + 0.65 - world_cam.y)
+		var target_dist := cam_distance + (0.65 if _last_state == "sprint" else 0.0)
+		var back_dir := camera_rig.global_basis.z.normalized()
+		if world_ref != null and world_ref.has_method("raycast_voxel"):
+			var hit: Dictionary = world_ref.call("raycast_voxel", camera_rig.global_position, back_dir, target_dist + 0.35)
+			if bool(hit.get("hit", false)):
+				target_dist = maxf(0.85, float(hit["dist"]) - 0.38)
+		var desired_local := Vector3(0.0, 0.22, target_dist) + shake_off
 		camera.position = desired_local
 		camera.look_at(camera_rig.global_position + Vector3(0.0, 0.14, 0.0), Vector3.UP)

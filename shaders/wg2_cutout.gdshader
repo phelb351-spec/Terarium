@@ -23,7 +23,14 @@ void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float ph = TIME * 2.0 + wp.x * 0.55 + wp.z * 0.45 + wp.y * 0.35;
 	vec3 w_disp = vec3(sin(ph) * 0.04, 0.0, cos(ph * 0.85) * 0.03);
-	VERTEX += (inverse(MODEL_MATRIX) * vec4(w_disp, 0.0)).xyz;
+	vec3 c0 = MODEL_MATRIX[0].xyz;
+	vec3 c1 = MODEL_MATRIX[1].xyz;
+	vec3 c2 = MODEL_MATRIX[2].xyz;
+	VERTEX += vec3(
+		dot(w_disp, c0) / max(dot(c0, c0), 1e-6),
+		dot(w_disp, c1) / max(dot(c1, c1), 1e-6),
+		dot(w_disp, c2) / max(dot(c2, c2), 1e-6)
+	);
 	v_world_pos = wp + w_disp;
 	v_tint = COLOR.rgb;
 	v_ao = COLOR.a;

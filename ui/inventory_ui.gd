@@ -117,7 +117,7 @@ func _build_ui() -> void:
 	vp.own_world_3d = true
 	vp.transparent_bg = true
 	vp.size = Vector2i(180, 320)
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	vpc.add_child(vp)
 
 	var light := DirectionalLight3D.new()
@@ -192,11 +192,11 @@ func _build_ui() -> void:
 
 	var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; b_top.add_child(sp)
 
-	for cat_def in [["sobrev", "SOBREV"], ["barras", "BARRAS"], ["espada", "ESPADAS"], ["picareta", "PICARETAS"], ["machado", "MACHADOS"], ["pa", "PAS"], ["bancada", "BANCADA"]]:
+	for cat_def in [["sobrev", "SOBR"], ["barras", "BARRAS"], ["espada", "ESPADA"], ["picareta", "PICAR."], ["machado", "MACH."], ["pa", "PAS"], ["armadura", "ARMAD."], ["bancada", "BANC."]]:
 		var cid: String = cat_def[0]
 		var cb := Button.new()
 		cb.text = String(cat_def[1])
-		cb.custom_minimum_size = Vector2(56, 24)
+		cb.custom_minimum_size = Vector2(50, 24)
 		HytaleTheme.style_button(cb, "secondary", 9)
 		cb.pressed.connect(func():
 			_active_cat = cid
@@ -354,9 +354,23 @@ func _on_slot_clicked(kind: String, idx: int) -> void:
 		var a1 := _get_slot_arr(String(_selected_slot["kind"]))
 		var i1 := int(_selected_slot["idx"])
 		var a2 := _get_slot_arr(kind)
-		var tmp = a1[i1]
-		a1[i1] = a2[idx]
-		a2[idx] = tmp
+		var item1 = a1[i1]
+		var item2 = a2[idx]
+		# Prevent placing non-armor items into armor slots (and vice versa!)
+		if kind == "armor" and item1 != null:
+			var info1: Dictionary = GameData.ITEMS.get(String((item1 as Dictionary)["id"]), {})
+			if String(info1.get("kind", "")) != "armor" or int(info1.get("armor_slot", -1)) != idx:
+				_selected_slot = {"kind": "", "idx": -1}
+				refresh_all()
+				return
+		if String(_selected_slot["kind"]) == "armor" and item2 != null:
+			var info2: Dictionary = GameData.ITEMS.get(String((item2 as Dictionary)["id"]), {})
+			if String(info2.get("kind", "")) != "armor" or int(info2.get("armor_slot", -1)) != i1:
+				_selected_slot = {"kind": "", "idx": -1}
+				refresh_all()
+				return
+		a1[i1] = item2
+		a2[idx] = item1
 		_selected_slot = {"kind": "", "idx": -1}
 		if _avatar_preview != null:
 			_avatar_preview.set_equipped_mesh(game_data.get_selected_item_id())
@@ -433,12 +447,17 @@ func _refresh_recipe_detail() -> void:
 	_detail_icon.texture = ItemIcons.get_icon(out_id)
 	_detail_title.text = String(info.get("name", out_id)) + (" x%d" % qty_out if qty_out > 1 else "")
 	var atk: int = int(info.get("atk", 0))
+	var def_v: int = int(info.get("def", 0))
 	var pow_v: int = int(info.get("power", 0))
 	var spd: float = float(info.get("speed", 1.0))
 	var heal: int = int(info.get("heal", 0))
 	var kind: String = String(info.get("kind", ""))
 	if atk > 0:
 		_detail_stats.text = "ATQ +%d · PODER %d · VEL %.1fx" % [atk, pow_v, spd]
+	elif def_v > 0:
+		var slot_names := ["Elmo", "Peitoral", "Grevas", "Botas"]
+		var si := clampi(int(info.get("armor_slot", 0)), 0, 3)
+		_detail_stats.text = "DEF +%d · Slot: %s" % [def_v, slot_names[si]]
 	elif heal > 0:
 		_detail_stats.text = "CURA +%d VIDA (usar na Hotbar)" % heal
 	elif kind == "torch":

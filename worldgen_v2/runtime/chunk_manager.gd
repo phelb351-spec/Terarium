@@ -9,6 +9,8 @@ extends Node3D
 # - Compatible height/shadow/biome interface for RockHero, PixelEnemies & Flora!
 # =========================================================================
 
+signal voxel_changed(wx: int, wy: int, wz: int, old_id: int, new_id: int)
+
 const HORIZ_RADIUS := 5 # 11x11 = 121 columns (176m x 176m crisp 3D Cubic Chunks!)
 const MIN_CY := 0       # Y = 0..80 (5 cubic vertical layers: deep caves -> sky peaks!)
 const MAX_CY := 4
@@ -27,11 +29,16 @@ var _mat_tree_wood: ShaderMaterial
 var _mat_tree_leaves: ShaderMaterial
 var _mat_ash_leaves: ShaderMaterial
 var _cloud_ring: Node3D
-var _tree_nodes: Dictionary = {}      # Vector2i column -> Node3D
-var _column_perches: Dictionary = {}  # Vector2i column -> Array[Vector3]
-var _column_trunks: Dictionary = {}   # Vector2i column -> Array[Vector2]
+var _tree_nodes: Dictionary = {}       # Vector2i column -> Node3D
+var _column_perches: Dictionary = {}   # Vector2i column -> Array[Vector3]
+var _column_trunks: Dictionary = {}    # Vector2i column -> Array[Vector2]
+var _column_tree_recs: Dictionary = {} # Vector2i column -> Array[Dictionary] (breakable solid trees!)
+var _tree_shakes: Array[Dictionary] = [] # Active chop-wobble springs on MultiMesh trees
+var _falling_trees: Array[Dictionary] = [] # Active Hytale-style toppling tree trunks + canopies
 
-var _chunk_nodes: Dictionary = {} # Vector3i -> Node3D
+var _chunk_nodes: Dictionary = {}      # Vector3i -> Node3D
+var _chunk_occ_nodes: Dictionary = {}  # Vector3i -> Node3D (avoids get_node_or_null per frame!)
+var _chunk_data_mt: Dictionary = {}    # Vector3i -> ChunkData (lock-free main-thread reads!)
 var _pending_queue: Array[Vector3i] = []
 var _last_center_col := Vector2i(999999, 999999)
 
@@ -53,10 +60,10 @@ func initialize(start_pos: Vector3, seed_val: int = WorldSeed.DEFAULT_SEED) -> v
 	_setup_materials()
 	_build_clouds()
 
-	# Synchronously build initial immediate radius around player (3x3 columns x 5 vertical chunks)
+	# Build immediate 5x5 radius synchronously first for snappy startup; stream outer ring asynchronously!
 	var ccol := _world_to_col(start_pos)
 	_last_center_col = ccol
-	var init_r: int = 3
+	var init_r: int = 2
 	for dz in range(-init_r, init_r + 1):
 		for dx in range(-init_r, init_r + 1):
 			for cy in range(MIN_CY, MAX_CY + 1):
@@ -65,7 +72,7 @@ func initialize(start_pos: Vector3, seed_val: int = WorldSeed.DEFAULT_SEED) -> v
 				_commit_chunk_mesh(res)
 			_build_column_hytale_trees(Vector2i(ccol.x + dx, ccol.y + dz))
 
-	# Re-mesh inner border chunks with now-present neighbors for 100% seamless cross-chunk AO!
+	# Re-mesh inner chunks with now-present neighbors for 100% seamless cross-chunk AO!
 	for dz in range(-init_r + 1, init_r):
 		for dx in range(-init_r + 1, init_r):
 			for cy in range(MIN_CY, MAX_CY + 1):
@@ -98,11 +105,14 @@ func regenerate_with_seed(new_seed: int, center_pos: Vector3) -> void:
 	for key in _chunk_nodes.keys():
 		(_chunk_nodes[key] as Node3D).queue_free()
 	_chunk_nodes.clear()
+	_chunk_occ_nodes.clear()
+	_chunk_data_mt.clear()
 	for key in _tree_nodes.keys():
 		(_tree_nodes[key] as Node3D).queue_free()
 	_tree_nodes.clear()
 	_column_perches.clear()
 	_column_trunks.clear()
+	_column_tree_recs.clear()
 	_pending_queue.clear()
 	ctx = WorldGenContext.new(new_seed)
 	scheduler.reset_context(ctx)
@@ -126,14 +136,16 @@ func set_time_of_day_colors(tod_light: Color, tod_shadow: Color, fog_col: Color)
 		_mat_fluid.set_shader_parameter("tod_light", tod_light)
 		_mat_fluid.set_shader_parameter("fog_color", fog_col)
 	if _cloud_ring != null:
+		var day_k := clampf((tod_light.r + tod_light.g + tod_light.b) / 3.0, 0.0, 1.0)
 		for ch in _cloud_ring.get_children():
 			if ch is GeometryInstance3D and ch.material_override is StandardMaterial3D:
 				var cmat := ch.material_override as StandardMaterial3D
+				cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 				var cloud_col := Color(
-					clampf(tod_light.r * 0.96, 0.10, 1.0),
-					clampf(tod_light.g * 0.97, 0.15, 1.0),
-					clampf(tod_light.b * 1.02, 0.24, 1.0),
-					0.92
+					clampf(tod_light.r * 0.90, 0.04, 1.0),
+					clampf(tod_light.g * 0.92, 0.06, 1.0),
+					clampf(tod_light.b * 0.98, 0.12, 1.0),
+					lerpf(0.22, 0.88, smoothstep(0.18, 0.65, day_k))
 				)
 				cmat.albedo_color = cloud_col
 
@@ -202,25 +214,60 @@ func get_biome_name_at(pos: Vector3) -> String:
 		return "Cavernas Profundas"
 	return BiomeDef.get_def(col.get_biome(lx, lz)).display_name
 
-func sample_height_fast(x: float, z: float) -> float:
-	var wx: int = int(floor(x))
-	var wz: int = int(floor(z))
-	var cx: int = int(floor(float(wx) / 16.0))
-	var cz: int = int(floor(float(wz) / 16.0))
+func get_top_surface_info(wx: int, wz: int) -> Dictionary:
+	var cx: int = floori(float(wx) / 16.0)
+	var cz: int = floori(float(wz) / 16.0)
 	var lx: int = posmod(wx, 16)
 	var lz: int = posmod(wz, 16)
-
+	var any_loaded := false
 	for cy in range(MAX_CY, MIN_CY - 1, -1):
-		var cd := scheduler.get_chunk_data(Vector3i(cx, cy, cz))
-		if cd == null or cd.mode == ChunkData.MODE_UNIFORM_EMPTY:
+		var cpos := Vector3i(cx, cy, cz)
+		var cd: ChunkData = _chunk_data_mt.get(cpos, null) as ChunkData
+		if cd == null:
+			continue
+		any_loaded = true
+		if cd.mode == ChunkData.MODE_UNIFORM_EMPTY:
+			continue
+		if cd.mode == ChunkData.MODE_UNIFORM_SOLID:
+			if VoxelIds.is_solid(cd.uniform_id) and VoxelIds.get_pass(cd.uniform_id) == VoxelIds.PASS_OPAQUE:
+				return {"y": cy * 16 + 16, "vid": cd.uniform_id, "loaded": true}
 			continue
 		for ly in range(15, -1, -1):
 			var vid: int = cd.get_voxel(lx, ly, lz)
 			if VoxelIds.is_solid(vid) and VoxelIds.get_pass(vid) == VoxelIds.PASS_OPAQUE:
-				return float(cy * 16 + ly + 1)
-
+				return {"y": cy * 16 + ly + 1, "vid": vid, "loaded": true}
 	var col := ctx.get_or_build_column(cx, cz)
-	return floorf(col.get_surface_y(lx, lz)) + 1.0
+	return {"y": int(floorf(col.get_surface_y(lx, lz))) + 1, "vid": VoxelIds.AIR, "loaded": any_loaded}
+
+func sample_height_fast(x: float, z: float) -> float:
+	var info := get_top_surface_info(floori(x), floori(z))
+	return float(info["y"])
+
+func push_out_of_tree_trunks(pos: Vector3, entity_radius: float) -> Vector3:
+	var cx: int = floori(pos.x / 16.0)
+	var cz: int = floori(pos.z / 16.0)
+	var out := pos
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var col_key := Vector2i(cx + dx, cz + dz)
+			if not _column_tree_recs.has(col_key):
+				continue
+			var recs: Array = _column_tree_recs[col_key]
+			for r in recs:
+				if not bool(r["alive"]):
+					continue
+				var tp: Vector3 = r["pos"]
+				if out.y > tp.y + float(r["height"]) or out.y + 1.75 < tp.y:
+					continue
+				var diff := Vector2(out.x - tp.x, out.z - tp.z)
+				var min_d: float = float(r["radius"]) + entity_radius
+				var d2 := diff.length_squared()
+				if d2 < min_d * min_d:
+					var d := sqrt(maxf(d2, 0.0001))
+					var push_dir := (diff / d) if d2 > 0.0001 else Vector2(1.0, 0.0)
+					out.x = tp.x + push_dir.x * min_d
+					out.z = tp.z + push_dir.y * min_d
+	return out
 
 func sample_normal_fast(x: float, z: float, _eps := 1.0) -> Vector3:
 	var hl := sample_height_fast(x - 1.0, z)
@@ -405,46 +452,213 @@ func _build_column_hytale_trees(col_pos: Vector2i) -> void:
 	var node := Node3D.new()
 	node.name = "Trees_%d_%d" % [col_pos.x, col_pos.y]
 	add_child(node)
-	_add_tree_pair(node, "Oak", oak_pair, oak_x, _mat_tree_leaves)
-	_add_tree_pair(node, "Autumn", aut_pair, aut_x, _mat_tree_leaves)
-	_add_tree_pair(node, "Birch", bir_pair, bir_x, _mat_tree_leaves)
-	_add_tree_pair(node, "Pine", pin_pair, pin_x, _mat_tree_leaves)
-	_add_tree_pair(node, "AshCave", ash_pair, ash_x, _mat_ash_leaves)
+	var tree_recs: Array[Dictionary] = []
+	_add_tree_pair(node, "Oak", oak_pair, oak_x, _mat_tree_leaves, "hytale_oak", tree_recs)
+	_add_tree_pair(node, "Autumn", aut_pair, aut_x, _mat_tree_leaves, "hytale_autumn", tree_recs)
+	_add_tree_pair(node, "Birch", bir_pair, bir_x, _mat_tree_leaves, "hytale_birch", tree_recs)
+	_add_tree_pair(node, "Pine", pin_pair, pin_x, _mat_tree_leaves, "hytale_pine", tree_recs)
+	_add_tree_pair(node, "AshCave", ash_pair, ash_x, _mat_ash_leaves, "hytale_ash", tree_recs)
 	_tree_nodes[col_pos] = node
 	if not perches.is_empty():
 		_column_perches[col_pos] = perches
 	if not trunks.is_empty():
 		_column_trunks[col_pos] = trunks
+	if not tree_recs.is_empty():
+		_column_tree_recs[col_pos] = tree_recs
 
-func _add_tree_pair(parent: Node3D, label: String, pair: Dictionary, xforms: Array[Transform3D], leaf_mat: Material) -> void:
+func _add_tree_pair(parent: Node3D, label: String, pair: Dictionary, xforms: Array[Transform3D], leaf_mat: Material, prefab_id: String, out_recs: Array[Dictionary]) -> void:
 	if xforms.is_empty():
 		return
-	for sub in [
-		[label + "_W", pair["wood"], _mat_tree_wood, GeometryInstance3D.SHADOW_CASTING_SETTING_ON],
-		[label + "_L", pair["leaves"], leaf_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED],
-	]:
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = sub[1] as ArrayMesh
-		mm.instance_count = xforms.size()
-		for i in range(xforms.size()):
-			mm.set_instance_transform(i, xforms[i])
-		var mmi := MultiMeshInstance3D.new()
-		mmi.name = String(sub[0])
-		mmi.multimesh = mm
-		mmi.material_override = sub[2] as Material
-		mmi.layers = 1
-		mmi.cast_shadow = int(sub[3]) as GeometryInstance3D.ShadowCastingSetting
-		parent.add_child(mmi)
+	var mm_w := MultiMesh.new()
+	mm_w.transform_format = MultiMesh.TRANSFORM_3D
+	mm_w.mesh = pair["wood"] as ArrayMesh
+	mm_w.instance_count = xforms.size()
 
-		# Layer-3 depth occluder so pixel-art mobs behind tree trunks/canopies NEVER bleed through!
-		var occ_mmi := MultiMeshInstance3D.new()
-		occ_mmi.name = label + "_" + String(sub[0]) + "_Occ"
-		occ_mmi.multimesh = mm
-		occ_mmi.material_override = _mat_occluder
-		occ_mmi.layers = 4
-		occ_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		parent.add_child(occ_mmi)
+	var mm_l := MultiMesh.new()
+	mm_l.transform_format = MultiMesh.TRANSFORM_3D
+	mm_l.mesh = pair["leaves"] as ArrayMesh
+	mm_l.instance_count = xforms.size()
+
+	for i in range(xforms.size()):
+		mm_w.set_instance_transform(i, xforms[i])
+		mm_l.set_instance_transform(i, xforms[i])
+
+	var mmi_w := MultiMeshInstance3D.new()
+	mmi_w.name = label + "_W"
+	mmi_w.multimesh = mm_w
+	mmi_w.material_override = _mat_tree_wood
+	mmi_w.layers = 1
+	mmi_w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	parent.add_child(mmi_w)
+
+	var occ_w := MultiMeshInstance3D.new()
+	occ_w.name = label + "_WOcc"
+	occ_w.multimesh = mm_w
+	occ_w.material_override = _mat_occluder
+	occ_w.layers = 4
+	occ_w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(occ_w)
+
+	var mmi_l := MultiMeshInstance3D.new()
+	mmi_l.name = label + "_L"
+	mmi_l.multimesh = mm_l
+	mmi_l.material_override = leaf_mat
+	mmi_l.layers = 1
+	mmi_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+	parent.add_child(mmi_l)
+
+	var occ_l := MultiMeshInstance3D.new()
+	occ_l.name = label + "_LOcc"
+	occ_l.multimesh = mm_l
+	occ_l.material_override = _mat_occluder
+	occ_l.layers = 4
+	occ_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(occ_l)
+
+	var trunk_r := 0.42 if prefab_id == "hytale_birch" else 0.56
+	var trunk_h := 7.0 if prefab_id == "hytale_pine" else 5.0
+	for i in range(xforms.size()):
+		out_recs.append({
+			"pos": xforms[i].origin,
+			"base_xf": xforms[i],
+			"radius": trunk_r,
+			"height": trunk_h,
+			"prefab_id": prefab_id,
+			"mm_w": mm_w,
+			"mm_l": mm_l,
+			"mesh_w": mm_w.mesh,
+			"mesh_l": mm_l.mesh,
+			"leaf_mat": leaf_mat,
+			"idx": i,
+			"alive": true,
+		})
+
+func raycast_tree_trunk(origin: Vector3, dir: Vector3, max_dist := 5.2) -> Dictionary:
+	var d := dir.normalized()
+	var cx: int = floori(origin.x / 16.0)
+	var cz: int = floori(origin.z / 16.0)
+	var best_t := max_dist + 1.0
+	var best_hit: Dictionary = {"hit": false}
+	for dz in range(-1, 2):
+		for dx in range(-1, 2):
+			var col_key := Vector2i(cx + dx, cz + dz)
+			if not _column_tree_recs.has(col_key):
+				continue
+			var recs: Array = _column_tree_recs[col_key]
+			for ri in range(recs.size()):
+				var r: Dictionary = recs[ri]
+				if not bool(r["alive"]):
+					continue
+				var tp: Vector3 = r["pos"]
+				var rad: float = float(r["radius"]) + 0.14
+				var th: float = float(r["height"])
+				# Fast ray vs vertical cylinder (XZ quadratic)
+				var ox := origin.x - tp.x
+				var oz := origin.z - tp.z
+				var a := d.x * d.x + d.z * d.z
+				var t_hit := -1.0
+				if a > 0.0001:
+					var b := 2.0 * (ox * d.x + oz * d.z)
+					var c := ox * ox + oz * oz - rad * rad
+					var disc := b * b - 4.0 * a * c
+					if disc >= 0.0:
+						var sq := sqrt(disc)
+						var t0 := (-b - sq) / (2.0 * a)
+						var t1 := (-b + sq) / (2.0 * a)
+						var tc := t0 if t0 >= 0.1 else t1
+						if tc >= 0.1 and tc <= max_dist:
+							var hy := origin.y + d.y * tc
+							if hy >= tp.y - 0.15 and hy <= tp.y + th:
+								t_hit = tc
+				if t_hit > 0.0 and t_hit < best_t:
+					best_t = t_hit
+					best_hit = {
+						"hit": true,
+						"col": col_key,
+						"rec_idx": ri,
+						"pos": tp,
+						"hit_world": origin + d * t_hit,
+						"prefab_id": String(r["prefab_id"]),
+						"dist": t_hit,
+					}
+	return best_hit
+
+func shake_tree_trunk(col_key: Vector2i, rec_idx: int, hit_dir: Vector3) -> void:
+	if not _column_tree_recs.has(col_key):
+		return
+	var recs: Array = _column_tree_recs[col_key]
+	if rec_idx < 0 or rec_idx >= recs.size():
+		return
+	var r: Dictionary = recs[rec_idx]
+	if not bool(r["alive"]):
+		return
+	var axis := Vector3(-hit_dir.z, 0.0, hit_dir.x)
+	if axis.length_squared() < 0.001:
+		axis = Vector3.RIGHT
+	else:
+		axis = axis.normalized()
+	for s in _tree_shakes:
+		if s["col"] == col_key and int(s["rec_idx"]) == rec_idx:
+			s["t"] = 0.0
+			s["axis"] = axis
+			return
+	_tree_shakes.append({
+		"col": col_key,
+		"rec_idx": rec_idx,
+		"base_xf": r["base_xf"],
+		"mm_w": r["mm_w"],
+		"mm_l": r["mm_l"],
+		"idx": int(r["idx"]),
+		"axis": axis,
+		"t": 0.0,
+	})
+
+func break_tree_trunk(col_key: Vector2i, rec_idx: int, fall_dir: Vector3 = Vector3.RIGHT) -> Dictionary:
+	if not _column_tree_recs.has(col_key):
+		return {}
+	var recs: Array = _column_tree_recs[col_key]
+	if rec_idx < 0 or rec_idx >= recs.size():
+		return {}
+	var r: Dictionary = recs[rec_idx]
+	if not bool(r["alive"]):
+		return {}
+	r["alive"] = false
+	var zero_xf := Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3(0.0, -500.0, 0.0))
+	var mm_w: MultiMesh = r["mm_w"]
+	var mm_l: MultiMesh = r["mm_l"]
+	var idx: int = int(r["idx"])
+	mm_w.set_instance_transform(idx, zero_xf)
+	mm_l.set_instance_transform(idx, zero_xf)
+
+	# Spawn a Hytale-style toppling tree trunk + canopy that tips over and bursts on impact!
+	var base_xf: Transform3D = r["base_xf"]
+	var fall_root := Node3D.new()
+	fall_root.name = "FallingTree"
+	fall_root.global_transform = base_xf
+	var mw := MeshInstance3D.new()
+	mw.mesh = r["mesh_w"] as Mesh
+	mw.material_override = _mat_tree_wood
+	mw.layers = 1
+	fall_root.add_child(mw)
+	var ml := MeshInstance3D.new()
+	ml.mesh = r["mesh_l"] as Mesh
+	ml.material_override = r["leaf_mat"] as Material
+	ml.layers = 1
+	fall_root.add_child(ml)
+	add_child(fall_root)
+	var faxis := Vector3(-fall_dir.z, 0.0, fall_dir.x)
+	if faxis.length_squared() < 0.001:
+		faxis = Vector3.RIGHT
+	else:
+		faxis = faxis.normalized()
+	_falling_trees.append({
+		"node": fall_root,
+		"axis": faxis,
+		"angle": 0.0,
+		"vel": 0.55,
+		"life": 1.35,
+	})
+	return {"pos": r["pos"], "prefab_id": String(r["prefab_id"])}
 
 func _build_clouds() -> void:
 	_cloud_ring = Node3D.new()
@@ -494,11 +708,16 @@ func _remesh_existing_sync(cpos: Vector3i) -> void:
 
 func _commit_chunk_mesh(res: Dictionary) -> void:
 	var cpos: Vector3i = res["cpos"]
+	var cd: ChunkData = res.get("chunk", null) as ChunkData
 	var mesh_data: Dictionary = res["mesh_data"]
+
+	if cd != null:
+		_chunk_data_mt[cpos] = cd
 
 	if _chunk_nodes.has(cpos):
 		(_chunk_nodes[cpos] as Node3D).queue_free()
 		_chunk_nodes.erase(cpos)
+	_chunk_occ_nodes.erase(cpos)
 
 	var am := ChunkMesher.commit_array_mesh(mesh_data, _mat_opaque, _mat_cutout, _mat_fluid)
 	var node := Node3D.new()
@@ -514,18 +733,22 @@ func _commit_chunk_mesh(res: Dictionary) -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cpos.y >= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(mi)
 
-		# Attach Layer-3 depth occluder on ALL solid chunks (cy >= 0) so mobs never bleed through walls/caves!
+		# Attach Layer-3 depth occluder using opaque surface only when solid chunk exists
+		# Share the GPU ArrayMesh directly when chunk is opaque-only (saves VRAM & upload time!)
 		var op_buf: ChunkMesher.SurfaceBuf = mesh_data["opaque"]
 		if not op_buf.is_empty():
-			var occ_am := ArrayMesh.new()
-			occ_am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, op_buf.to_arrays())
+			var occ_mesh: ArrayMesh = am
+			if am.get_surface_count() > 1:
+				occ_mesh = ArrayMesh.new()
+				occ_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, op_buf.to_arrays())
 			var occ := MeshInstance3D.new()
 			occ.name = "ChunkOcc"
-			occ.mesh = occ_am
+			occ.mesh = occ_mesh
 			occ.material_override = _mat_occluder
 			occ.layers = 4
 			occ.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			node.add_child(occ)
+			_chunk_occ_nodes[cpos] = occ
 
 	_chunk_nodes[cpos] = node
 	chunks_loaded_count = _chunk_nodes.size()
@@ -534,6 +757,49 @@ func update_streaming(player_pos: Vector3, active_cam: Camera3D, delta: float) -
 	if _cloud_ring != null:
 		_cloud_ring.position = Vector3(player_pos.x, 0.0, player_pos.z)
 		_cloud_ring.rotation.y += delta * 0.003
+
+	# Update elastic chop-shake wobble on MultiMesh trees!
+	for i in range(_tree_shakes.size() - 1, -1, -1):
+		var s: Dictionary = _tree_shakes[i]
+		s["t"] = float(s["t"]) + delta
+		var t_s: float = float(s["t"])
+		var mm_w: MultiMesh = s["mm_w"]
+		var mm_l: MultiMesh = s["mm_l"]
+		var idx: int = int(s["idx"])
+		var bxf: Transform3D = s["base_xf"]
+		if t_s >= 0.48:
+			if is_instance_valid(mm_w) and is_instance_valid(mm_l):
+				mm_w.set_instance_transform(idx, bxf)
+				mm_l.set_instance_transform(idx, bxf)
+			_tree_shakes.remove_at(i)
+		else:
+			var ang: float = sin(t_s * 38.0) * exp(-t_s * 7.5) * 0.075
+			var ax: Vector3 = s["axis"]
+			var rot_b := Basis(ax, ang) * bxf.basis
+			var wxf := Transform3D(rot_b, bxf.origin)
+			if is_instance_valid(mm_w) and is_instance_valid(mm_l):
+				mm_w.set_instance_transform(idx, wxf)
+				mm_l.set_instance_transform(idx, wxf)
+
+	# Update Hytale-style toppling falling trees!
+	for i in range(_falling_trees.size() - 1, -1, -1):
+		var ft: Dictionary = _falling_trees[i]
+		var fn: Node3D = ft["node"] as Node3D
+		ft["life"] = float(ft["life"]) - delta
+		var ang: float = float(ft["angle"])
+		var vel: float = float(ft["vel"]) + delta * 3.8
+		ang = minf(ang + vel * delta, PI * 0.48)
+		ft["angle"] = ang
+		ft["vel"] = vel
+		if is_instance_valid(fn):
+			fn.rotate(ft["axis"] as Vector3, vel * delta if ang < PI * 0.48 else 0.0)
+			if float(ft["life"]) < 0.35:
+				var sc_f := clampf(float(ft["life"]) / 0.35, 0.02, 1.0)
+				fn.scale = fn.scale.lerp(Vector3(sc_f, sc_f, sc_f), 0.35)
+		if float(ft["life"]) <= 0.0:
+			if is_instance_valid(fn):
+				fn.queue_free()
+			_falling_trees.remove_at(i)
 
 	var ccol := _world_to_col(player_pos)
 	var cam_fwd := -active_cam.global_basis.z if active_cam != null else Vector3(0.0, 0.0, -1.0)
@@ -555,8 +821,9 @@ func update_streaming(player_pos: Vector3, active_cam: Camera3D, delta: float) -
 		var cpos: Vector3i = res["cpos"]
 		if absi(cpos.x - ccol.x) <= HORIZ_RADIUS + 1 and absi(cpos.z - ccol.y) <= HORIZ_RADIUS + 1:
 			_commit_chunk_mesh(res)
-			if cpos.y == 2:
-				_build_column_hytale_trees(Vector2i(cpos.x, cpos.z))
+			var col_key := Vector2i(cpos.x, cpos.z)
+			if not _tree_nodes.has(col_key) and _chunk_data_mt.has(Vector3i(cpos.x, 2, cpos.z)) and _chunk_data_mt.has(Vector3i(cpos.x, 3, cpos.z)):
+				_build_column_hytale_trees(col_key)
 
 	if active_cam != null:
 		_cull_to_camera(active_cam)
@@ -571,6 +838,8 @@ func _unload_distant_chunks(center_col: Vector2i) -> void:
 	for cpos in to_drop:
 		(_chunk_nodes[cpos] as Node3D).queue_free()
 		_chunk_nodes.erase(cpos)
+		_chunk_occ_nodes.erase(cpos)
+		_chunk_data_mt.erase(cpos)
 		scheduler.remove_chunk_data(cpos)
 
 	var drop_t: Array[Vector2i] = []
@@ -583,6 +852,7 @@ func _unload_distant_chunks(center_col: Vector2i) -> void:
 		_tree_nodes.erase(cp)
 		_column_perches.erase(cp)
 		_column_trunks.erase(cp)
+		_column_tree_recs.erase(cp)
 	chunks_loaded_count = _chunk_nodes.size()
 
 func _enqueue_missing_chunks(center_col: Vector2i, cam_fwd: Vector3) -> void:
@@ -612,19 +882,18 @@ func _cull_to_camera(cam: Camera3D) -> void:
 		var dist := flat.length()
 		var show := true
 		if on_surface and cpos.y == 0 and dist > 20.0:
-			# Cull deep subterranean cave chunks when player is high on the surface -> huge mobile GPU win!
 			show = false
 		elif dist > 148.0:
 			show = false
-		elif dist > 22.0:
-			if (flat.dot(cam_fwd) / dist) < 0.14:
+		elif dist > 24.0:
+			if (flat.dot(cam_fwd) / dist) < 0.08:
 				show = false
 		node.visible = show
 		if show:
 			vis += 1
-			var occ := node.get_node_or_null("ChunkOcc") as Node3D
+			var occ: Node3D = _chunk_occ_nodes.get(cpos, null) as Node3D
 			if occ != null:
-				occ.visible = (dist < 62.0)
+				occ.visible = (dist < 46.0)
 
 	for tkey in _tree_nodes.keys():
 		var cp: Vector2i = tkey
@@ -637,8 +906,8 @@ func _cull_to_camera(cam: Camera3D) -> void:
 			show = false
 		elif dist > 148.0:
 			show = false
-		elif dist > 22.0:
-			if (flat.dot(cam_fwd) / dist) < 0.14:
+		elif dist > 24.0:
+			if (flat.dot(cam_fwd) / dist) < 0.08:
 				show = false
 		tnode.visible = show
 
@@ -651,14 +920,17 @@ func get_world_env() -> WorldEnvironment:
 	return get_node_or_null("WorldEnvironment") as WorldEnvironment
 
 func get_voxel_world(wx: int, wy: int, wz: int) -> int:
-	if scheduler == null:
-		return VoxelIds.AIR
 	var cx: int = floori(float(wx) / 16.0)
 	var cy: int = floori(float(wy) / 16.0)
 	var cz: int = floori(float(wz) / 16.0)
-	var cd := scheduler.get_chunk_data(Vector3i(cx, cy, cz))
+	var cd: ChunkData = _chunk_data_mt.get(Vector3i(cx, cy, cz), null) as ChunkData
 	if cd == null:
-		return VoxelIds.AIR
+		if scheduler == null:
+			return VoxelIds.AIR
+		cd = scheduler.get_chunk_data(Vector3i(cx, cy, cz))
+		if cd == null:
+			return VoxelIds.AIR
+		_chunk_data_mt[Vector3i(cx, cy, cz)] = cd
 	return cd.get_voxel(posmod(wx, 16), posmod(wy, 16), posmod(wz, 16))
 
 func set_voxel_world(wx: int, wy: int, wz: int, id: int) -> bool:
@@ -668,12 +940,17 @@ func set_voxel_world(wx: int, wy: int, wz: int, id: int) -> bool:
 	var cy: int = floori(float(wy) / 16.0)
 	var cz: int = floori(float(wz) / 16.0)
 	var cpos := Vector3i(cx, cy, cz)
-	var cd := scheduler.get_chunk_data(cpos)
+	var cd: ChunkData = _chunk_data_mt.get(cpos, null) as ChunkData
+	if cd == null:
+		cd = scheduler.get_chunk_data(cpos)
 	if cd == null:
 		return false
 	var lx: int = posmod(wx, 16)
 	var ly: int = posmod(wy, 16)
 	var lz: int = posmod(wz, 16)
+	var old_id: int = cd.get_voxel(lx, ly, lz)
+	if old_id == id:
+		return false
 	cd.set_voxel(lx, ly, lz, id)
 	_remesh_single_chunk_now(cpos)
 	if lx == 0:  _remesh_single_chunk_now(cpos + Vector3i(-1, 0, 0))
@@ -682,10 +959,13 @@ func set_voxel_world(wx: int, wy: int, wz: int, id: int) -> bool:
 	if ly == 15: _remesh_single_chunk_now(cpos + Vector3i(0,  1, 0))
 	if lz == 0:  _remesh_single_chunk_now(cpos + Vector3i(0, 0, -1))
 	if lz == 15: _remesh_single_chunk_now(cpos + Vector3i(0, 0,  1))
+	voxel_changed.emit(wx, wy, wz, old_id, id)
 	return true
 
 func _remesh_single_chunk_now(cpos: Vector3i) -> void:
-	var cd := scheduler.get_chunk_data(cpos)
+	var cd: ChunkData = _chunk_data_mt.get(cpos, null) as ChunkData
+	if cd == null:
+		cd = scheduler.get_chunk_data(cpos)
 	if cd == null:
 		return
 	var neighbors: Dictionary = {}
@@ -694,24 +974,67 @@ func _remesh_single_chunk_now(cpos: Vector3i) -> void:
 		Vector3i(0, 1, 0), Vector3i(0, -1, 0),
 		Vector3i(0, 0, 1), Vector3i(0, 0, -1),
 	]:
-		var nc := scheduler.get_chunk_data(cpos + off)
+		var np: Vector3i = cpos + off
+		var nc: ChunkData = _chunk_data_mt.get(np, null) as ChunkData
+		if nc == null:
+			nc = scheduler.get_chunk_data(np)
 		if nc != null:
 			neighbors[off] = nc
 	var mesh_data := ChunkMesher.build_mesh_data(cd, neighbors)
 	_commit_chunk_mesh({"cpos": cpos, "chunk": cd, "mesh_data": mesh_data})
 
-func raycast_voxel(origin: Vector3, dir: Vector3, max_dist := 5.5) -> Dictionary:
+func raycast_voxel(origin: Vector3, dir: Vector3, max_dist := 5.6) -> Dictionary:
+	# Exact Amanatides & Woo 3D DDA voxel traversal -> pixel-accurate block face & normal!
 	var d := dir.normalized()
-	var prev_cell := Vector3i(floori(origin.x), floori(origin.y), floori(origin.z))
-	var step := 0.16
-	var t := 0.25
-	while t <= max_dist:
-		var p := origin + d * t
-		var cell := Vector3i(floori(p.x), floori(p.y), floori(p.z))
-		var id := get_voxel_world(cell.x, cell.y, cell.z)
-		if id != VoxelIds.AIR and not VoxelIds.is_fluid(id):
-			return {"hit": true, "pos": cell, "place_pos": prev_cell, "id": id, "dist": t}
-		prev_cell = cell
-		t += step
+	if d.length_squared() < 0.0001:
+		return {"hit": false}
+
+	var x: int = floori(origin.x)
+	var y: int = floori(origin.y)
+	var z: int = floori(origin.z)
+
+	var step_x: int = 1 if d.x > 0.0 else (-1 if d.x < 0.0 else 0)
+	var step_y: int = 1 if d.y > 0.0 else (-1 if d.y < 0.0 else 0)
+	var step_z: int = 1 if d.z > 0.0 else (-1 if d.z < 0.0 else 0)
+
+	var t_delta_x: float = absf(1.0 / d.x) if absf(d.x) > 1e-6 else 1e30
+	var t_delta_y: float = absf(1.0 / d.y) if absf(d.y) > 1e-6 else 1e30
+	var t_delta_z: float = absf(1.0 / d.z) if absf(d.z) > 1e-6 else 1e30
+
+	var t_max_x: float = ((float(x + 1) - origin.x) if step_x > 0 else (origin.x - float(x))) * t_delta_x if step_x != 0 else 1e30
+	var t_max_y: float = ((float(y + 1) - origin.y) if step_y > 0 else (origin.y - float(y))) * t_delta_y if step_y != 0 else 1e30
+	var t_max_z: float = ((float(z + 1) - origin.z) if step_z > 0 else (origin.z - float(z))) * t_delta_z if step_z != 0 else 1e30
+
+	var normal := Vector3i.ZERO
+	var t: float = 0.0
+	for _i in range(48):
+		if t > max_dist:
+			break
+		if t > 0.05:
+			var id := get_voxel_world(x, y, z)
+			if id != VoxelIds.AIR and not VoxelIds.is_fluid(id):
+				var cell := Vector3i(x, y, z)
+				return {
+					"hit": true,
+					"pos": cell,
+					"place_pos": cell + normal,
+					"normal": Vector3(normal),
+					"id": id,
+					"dist": t,
+				}
+		if t_max_x < t_max_y:
+			if t_max_x < t_max_z:
+				x += step_x; t = t_max_x; t_max_x += t_delta_x
+				normal = Vector3i(-step_x, 0, 0)
+			else:
+				z += step_z; t = t_max_z; t_max_z += t_delta_z
+				normal = Vector3i(0, 0, -step_z)
+		else:
+			if t_max_y < t_max_z:
+				y += step_y; t = t_max_y; t_max_y += t_delta_y
+				normal = Vector3i(0, -step_y, 0)
+			else:
+				z += step_z; t = t_max_z; t_max_z += t_delta_z
+				normal = Vector3i(0, 0, -step_z)
 	return {"hit": false}
 

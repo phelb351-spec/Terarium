@@ -66,8 +66,9 @@ static func ensure_catalog() -> void:
 		"wood":         {"name": "Madeira",              "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#9E6E3B", "icon": "wood"},
 		"stick":        {"name": "Graveto",              "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#9B7344", "icon": "stick"},
 		"stone":        {"name": "Pedra",                "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#8A929C", "icon": "stone"},
-		"dirt":         {"name": "Terra",                "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#7C5A3C", "icon": "block"},
-		"sand":         {"name": "Areia",                "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#DEC68C", "icon": "block"},
+		"dirt":         {"name": "Terra",                "kind": "block",  "stack": 99, "rarity": "common",   "col": "#7C5A3C", "icon": "block"},
+		"sand":         {"name": "Areia",                "kind": "block",  "stack": 99, "rarity": "common",   "col": "#DEC68C", "icon": "block"},
+		"leaves":       {"name": "Folhagem",             "kind": "block",  "stack": 99, "rarity": "common",   "col": "#4A8C38", "icon": "fiber"},
 		"coal":         {"name": "Carvao",               "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#3C3E44", "icon": "coal"},
 		"fiber":        {"name": "Fibra Vegetal",        "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#8FB86A", "icon": "fiber"},
 		"gel":          {"name": "Gel de Slime",         "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#48C2E8", "icon": "gel"},
@@ -154,6 +155,49 @@ static func ensure_catalog() -> void:
 		RECIPES.append({"out": pk_id, "qty": 1, "cat": "picareta", "req": req_pk})
 		RECIPES.append({"out": ax_id, "qty": 1, "cat": "machado",  "req": req_ax})
 		RECIPES.append({"out": sh_id, "qty": 1, "cat": "pa",       "req": req_sh})
+
+	# Terraria-inspired full Armor Sets (Helmet, Chestplate, Leggings, Boots) with real DEF stats!
+	var armor_tiers: Array = [
+		# [tid, pt_name, col, rar, mat_id, base_def]
+		["wood",     "Madeira",  "#B88952", "common",   "wood",           1],
+		["copper",   "Cobre",    "#DF7D3E", "common",   "ingot_copper",   3],
+		["iron",     "Ferro",    "#C2C7CE", "uncommon", "ingot_iron",     5],
+		["silver",   "Prata",    "#DCE6F2", "uncommon", "ingot_silver",   7],
+		["gold",     "Ouro",     "#F6CE4B", "rare",     "ingot_gold",     9],
+		["demonite", "Demonita", "#8A54F2", "epic",     "ingot_demonite", 13],
+		["crimtane", "Carmim",   "#E83C4E", "epic",     "ingot_crimtane", 15],
+	]
+	for at in armor_tiers:
+		var tid: String = at[0]
+		var tname: String = at[1]
+		var col: String = at[2]
+		var rar: String = at[3]
+		var mat_id: String = at[4]
+		var bdef: int = at[5]
+		var q_mul: int = 2 if tid == "wood" else 1
+
+		var helm_id := "helmet_" + tid
+		var chest_id := "chest_" + tid
+		var legs_id := "legs_" + tid
+		var boots_id := "boots_" + tid
+
+		ITEMS[helm_id]  = {"name": "Elmo de " + tname,     "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "helmet",     "def": bdef,                "armor_slot": 0}
+		ITEMS[chest_id] = {"name": "Peitoral de " + tname, "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "chestplate", "def": bdef + maxi(1, bdef >> 1), "armor_slot": 1}
+		ITEMS[legs_id]  = {"name": "Grevas de " + tname,   "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "leggings",   "def": bdef,                "armor_slot": 2}
+		ITEMS[boots_id] = {"name": "Botas de " + tname,    "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "boots",      "def": maxi(1, bdef - 1),   "armor_slot": 3}
+
+		var req_h := {mat_id: 4 * q_mul}
+		var req_c := {mat_id: 7 * q_mul}
+		var req_l := {mat_id: 5 * q_mul}
+		var req_b := {mat_id: 3 * q_mul}
+		if tid == "wood":
+			req_c["fiber"] = 3
+		elif tid == "demonite" or tid == "crimtane":
+			req_c["gel"] = 4
+		RECIPES.append({"out": helm_id,  "qty": 1, "cat": "armadura", "req": req_h})
+		RECIPES.append({"out": chest_id, "qty": 1, "cat": "armadura", "req": req_c})
+		RECIPES.append({"out": legs_id,  "qty": 1, "cat": "armadura", "req": req_l})
+		RECIPES.append({"out": boots_id, "qty": 1, "cat": "armadura", "req": req_b})
 
 var account: Dictionary = {}
 var avatar: Dictionary = {}
@@ -256,17 +300,18 @@ func _init_starter_inventory() -> void:
 		{"id": "pickaxe_copper", "qty": 1},
 		{"id": "axe_copper",     "qty": 1},
 		{"id": "shovel_copper",  "qty": 1},
-		{"id": "torch",          "qty": 8},
+		{"id": "torch",          "qty": 12},
 		{"id": "workbench",      "qty": 1},
 		{"id": "potion_hp",      "qty": 3},
-		null, null,
+		{"id": "dirt",           "qty": 32},
+		{"id": "wood",           "qty": 24},
 	]
 	backpack.clear()
 	for _i in range(27):
 		backpack.append(null)
-	backpack[0] = {"id": "wood",     "qty": 16}
+	backpack[0] = {"id": "stone",    "qty": 24}
 	backpack[1] = {"id": "stick",    "qty": 12}
-	backpack[2] = {"id": "stone",    "qty": 14}
+	backpack[2] = {"id": "sand",     "qty": 16}
 	backpack[3] = {"id": "coal",     "qty": 10}
 	backpack[4] = {"id": "fiber",    "qty": 8}
 	backpack[5] = {"id": "gel",      "qty": 6}

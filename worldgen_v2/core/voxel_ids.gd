@@ -176,6 +176,7 @@ static func get_drop_item_id(id: int) -> String:
 		ORE_PLATINUM: return "ore_platinum"
 		ORE_DEMONITE: return "ore_demonite"
 		ORE_CRIMTANE: return "ore_crimtane"
+		OAK_LEAVES, AUTUMN_LEAVES, PINE_LEAVES, BIRCH_LEAVES, ASH_LEAVES: return "leaves"
 		WORKBENCH:    return "workbench"
 		_:            return ""
 
@@ -183,19 +184,28 @@ static func get_preferred_tool(id: int) -> String:
 	match id:
 		OAK_LOG, BIRCH_LOG, PINE_LOG, WORKBENCH: return "axe"
 		EMERALD_GRASS, AUTUMN_GRASS, DIRT, SAND, SNOW, LUSH_MOSS: return "shovel"
+		OAK_LEAVES, AUTUMN_LEAVES, PINE_LEAVES, BIRCH_LEAVES, ASH_LEAVES: return "axe"
 		_: return "pickaxe"
 
 static func get_hardness(id: int) -> float:
+	# Base break time in seconds with bare hands (Minecraft/Hytale-balanced!)
 	match id:
-		EMERALD_GRASS, AUTUMN_GRASS, DIRT, SAND, SNOW, LUSH_MOSS: return 0.7
-		OAK_LOG, BIRCH_LOG, PINE_LOG, WORKBENCH: return 1.1
-		LIMESTONE, SANDSTONE, MOSS_STONE, RUIN_MARBLE, ORE_COAL: return 1.5
-		ORE_COPPER, ORE_TIN: return 1.8
-		ORE_IRON, ORE_LEAD, DARK_SLATE: return 2.2
-		ORE_SILVER, ORE_TUNGSTEN, BASALT: return 2.8
-		ORE_GOLD, ORE_PLATINUM: return 3.4
-		ORE_DEMONITE, ORE_CRIMTANE, OBSIDIAN: return 4.4
-		_: return 1.0
+		OAK_LEAVES, AUTUMN_LEAVES, PINE_LEAVES, BIRCH_LEAVES, ASH_LEAVES: return 0.30
+		SAND, SNOW: return 0.78
+		EMERALD_GRASS, AUTUMN_GRASS, DIRT, LUSH_MOSS: return 0.98
+		ICE: return 1.20
+		OAK_LOG, BIRCH_LOG, PINE_LOG, WORKBENCH: return 2.35
+		LIMESTONE, SANDSTONE, MOSS_STONE, RUIN_MARBLE, ORE_COAL: return 3.20
+		ORE_COPPER, ORE_TIN: return 3.75
+		ORE_IRON, ORE_LEAD, DARK_SLATE: return 4.55
+		ORE_SILVER, ORE_TUNGSTEN, BASALT: return 5.50
+		ORE_GOLD, ORE_PLATINUM: return 6.50
+		ORE_DEMONITE, ORE_CRIMTANE, OBSIDIAN: return 8.20
+		GLOW_CRYSTAL: return 1.80
+		_: return 1.60
+
+static func is_grass_top(id: int) -> bool:
+	return id == EMERALD_GRASS or id == AUTUMN_GRASS or id == LUSH_MOSS
 
 static func get_min_pick_power(id: int) -> int:
 	match id:
@@ -229,6 +239,7 @@ static func get_place_voxel_id(item_id: String) -> int:
 		"stone": return LIMESTONE
 		"wood": return OAK_LOG
 		"sand": return SAND
+		"leaves": return OAK_LEAVES
 		_: return AIR
 
 static func _reg(id: int, rpass: int, solid: bool, emissive: bool, top_l: int, side_l: int, bot_l: int) -> void:

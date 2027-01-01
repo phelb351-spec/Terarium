@@ -38,13 +38,24 @@ static func run(ctx: WorldGenContext, chunk: ChunkData, col: ColumnCache) -> voi
 	for gy in range(GRID_N):
 		var wy: float = float(oy + gy * STRIDE)
 		for gz in range(GRID_N):
-			var lz_c: int = mini(gz * STRIDE, 15)
-			var wz: float = float(oz + gz * STRIDE)
+			var lz_off: int = gz * STRIDE
+			var wz: float = float(oz + lz_off)
 			for gx in range(GRID_N):
-				var lx_c: int = mini(gx * STRIDE, 15)
-				var wx: float = float(ox + gx * STRIDE)
-				var sy: float = col.get_surface_y(lx_c, lz_c)
-				var bdef: BiomeDef = BiomeDef.get_def(col.get_biome(lx_c, lz_c))
+				var lx_off: int = gx * STRIDE
+				var wx: float = float(ox + lx_off)
+				var sy: float
+				var bdef: BiomeDef
+				if lx_off < 16 and lz_off < 16:
+					sy = col.get_surface_y(lx_off, lz_off)
+					bdef = BiomeDef.get_def(col.get_biome(lx_off, lz_off))
+				else:
+					var ncx: int = chunk.chunk_pos.x + (1 if lx_off >= 16 else 0)
+					var ncz: int = chunk.chunk_pos.z + (1 if lz_off >= 16 else 0)
+					var nlx: int = lx_off & 15
+					var nlz: int = lz_off & 15
+					var ncol: ColumnCache = ctx.get_or_build_column(ncx, ncz)
+					sy = ncol.get_surface_y(nlx, nlz)
+					bdef = BiomeDef.get_def(ncol.get_biome(nlx, nlz))
 
 				# Base vertical signed distance + 3D JSON graph overhangs/arches/floating islands!
 				var base_d: float = (sy - wy) * 0.12

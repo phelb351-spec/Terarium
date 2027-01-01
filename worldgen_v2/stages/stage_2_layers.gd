@@ -88,13 +88,23 @@ func run(ctx: WorldGenContext, chunk: ChunkData, col: ColumnCache, caves: Stage1
 				if cur != VoxelIds.LIMESTONE:
 					continue
 
-				var above: int = chunk.get_voxel(lx, ly + 1, lz) if ly < 15 else (VoxelIds.AIR if float(wy + 1) > sy + 0.5 else VoxelIds.LIMESTONE)
+				var above: int
+				if ly < 15:
+					above = chunk.get_voxel(lx, ly + 1, lz)
+				else:
+					var ay: float = float(wy + 1)
+					var ad_base: float = (sy - ay) * 0.12
+					var ag3d: float = ctx.terrain_graph.sample(float(wx), ay, float(wz))
+					var aband: float = clampf(1.0 - absf(ay - sy) / 22.0, 0.0, 1.0)
+					var aisland: float = clampf((ay - 52.0) / 16.0, 0.0, 1.0) * 0.45
+					var ad: float = ad_base + ag3d * (bdef.overhang_strength * aband + aisland)
+					above = VoxelIds.LIMESTONE if ad > 0.0 else (VoxelIds.WATER if (wy + 1) <= WorldGenContext.SEA_LEVEL else VoxelIds.AIR)
 				var below: int = chunk.get_voxel(lx, ly - 1, lz) if ly > 0 else VoxelIds.LIMESTONE
 				var exposed_above: bool = (above == VoxelIds.AIR or VoxelIds.is_fluid(above))
 				var exposed_below: bool = (below == VoxelIds.AIR)
 
 				var depth_from_sky: float = sy - float(wy)
-				var near_sky: bool = (depth_from_sky < 5.5)
+				var near_sky: bool = (depth_from_sky < 7.5)
 
 				if exposed_above:
 					depth_into_floor = 1
@@ -107,10 +117,13 @@ func run(ctx: WorldGenContext, chunk: ChunkData, col: ColumnCache, caves: Stage1
 								chunk.set_voxel(lx, ly, lz, cliff_ore)
 							else:
 								chunk.set_voxel(lx, ly, lz, VoxelIds.MOSS_STONE if bid == BiomeDef.ZONE1_EMERALD else bdef.cliff_block)
-						elif wy >= 56 and bid != BiomeDef.ZONE2_DESERT and bid != BiomeDef.ZONE4_VOLCANIC:
+						elif wy >= 66 and bid != BiomeDef.ZONE2_DESERT and bid != BiomeDef.ZONE4_VOLCANIC:
 							chunk.set_voxel(lx, ly, lz, VoxelIds.SNOW)
 						else:
-							chunk.set_voxel(lx, ly, lz, bdef.surface_block)
+							var surf_ore: int = 0
+							if slope > 1.05 and WorldSeed.hash_float01(ctx.world_seed, wx, wy, wz, 733) > 0.94:
+								surf_ore = VoxelIds.ORE_COAL if (wy & 1) == 0 else VoxelIds.ORE_COPPER
+							chunk.set_voxel(lx, ly, lz, surf_ore if surf_ore != 0 else bdef.surface_block)
 					else:
 						# CAVE FLOOR COVER! (Lush Moss in Zone 1 & Zone 4 inverted chambers + occasional Glow Crystals!)
 						var lush: bool = (bid == BiomeDef.ZONE1_EMERALD) or caves.is_lush_inverted_chamber(float(wx), float(wy), float(wz), depth_from_sky, bid)

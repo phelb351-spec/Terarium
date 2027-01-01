@@ -48,8 +48,15 @@ void vertex() {
 		}
 	}
 
-	// Apply displacement in object space so Godot's shadow depth pass matches 100%!
-	VERTEX += (inverse(MODEL_MATRIX) * vec4(w_disp, 0.0)).xyz;
+	// Apply displacement in object space without expensive 4x4 inverse() so shadow pass matches 100%!
+	vec3 c0 = MODEL_MATRIX[0].xyz;
+	vec3 c1 = MODEL_MATRIX[1].xyz;
+	vec3 c2 = MODEL_MATRIX[2].xyz;
+	VERTEX += vec3(
+		dot(w_disp, c0) / max(dot(c0, c0), 1e-6),
+		dot(w_disp, c1) / max(dot(c1, c1), 1e-6),
+		dot(w_disp, c2) / max(dot(c2, c2), 1e-6)
+	);
 	v_world_pos = wp + w_disp;
 	v_tint = COLOR.rgb;
 	v_tip = sway_w;

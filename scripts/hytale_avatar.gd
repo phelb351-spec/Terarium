@@ -40,10 +40,14 @@ var face_open_mi: MeshInstance3D
 var face_blink_mi: MeshInstance3D
 var face_iris_mi: MeshInstance3D
 var arm_l: Node3D
+var forearm_l: Node3D
 var arm_r: Node3D
+var forearm_r: Node3D
 var hand_socket: Node3D
 var leg_l: Node3D
+var shin_l: Node3D
 var leg_r: Node3D
+var shin_r: Node3D
 var cape_pivot: Node3D
 
 var _blink_timer := 4.4
@@ -337,50 +341,72 @@ func rebuild(cfg: Dictionary) -> void:
 	face_blink_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	face_blink_mi.visible = false
 
-	# --- 4. OFFICIAL 3-SEGMENT HYTALE ARMS (7.8x20x12 -> 8x16x12 -> CHUNKY 10x12x14 HAND!) ---
+	# --- 4. ARTICULATED HYTALE ARMS (Shoulder -> Upper Arm -> Elbow -> Forearm -> Chunky Hand!) ---
 	arm_l = Node3D.new(); arm_l.name = "ArmL"; arm_l.position = Vector3(-18.2 * PX, 37.5 * PX, 0.0); torso.add_child(arm_l)
 	arm_r = Node3D.new(); arm_r.name = "ArmR"; arm_r.position = Vector3( 18.2 * PX, 37.5 * PX, 0.0); torso.add_child(arm_r)
-	for side_pair in [[arm_l, "ArmLMesh"], [arm_r, "ArmRMesh"]]:
-		var st_a := SurfaceTool.new(); st_a.begin(Mesh.PRIMITIVE_TRIANGLES)
-		# Upper Arm (7.84 x 20 x 12) + layered sleeve wrapping cleanly over shoulder!
-		var slv_h := 16.0 if top_style == 1 else 24.0
-		_add_box(st_a, Vector3(0.0, -slv_h * 0.5 * PX, 0.0), Vector3(10.0 * PX, slv_h * PX, 14.0 * PX), top_tile_col, top_tile_row, eff_top_col, 0.80, 1.0)
-		if top_style == 0:
-			# Rolled plaid cuff at mid-forearm (exact boy in barkkt.jpg!)
-			_add_box(st_a, Vector3(0.0, -(slv_h + 1.4) * PX, 0.0), Vector3(10.6 * PX, 3.0 * PX, 14.6 * PX), 1, 1, eff_top_col.lightened(0.10), 0.84, 1.0)
-		# Slender Forearm (8 x 16 x 12 px — narrower in X, deeper in Z!)
-		var fore_h := 34.0 - slv_h
-		_add_box(st_a, Vector3(0.0, -(slv_h + fore_h * 0.5) * PX, 0.0), Vector3(8.0 * PX, (fore_h + 2.0) * PX, 12.0 * PX), 0, 0, skin_col.darkened(0.03), 0.84, 0.98)
-		# ICONIC CHUNKY HYTALE HAND (10 x 12 x 14 px — wider & deeper than forearm!)
-		_add_box(st_a, Vector3(0.0, -39.5 * PX, 0.8 * PX), Vector3(10.0 * PX, 11.5 * PX, 13.8 * PX), 0, 0, skin_col, 0.86, 1.0)
-		_make_mi(side_pair[0] as Node3D, st_a.commit(), _mat_solid, String(side_pair[1]))
+	forearm_l = Node3D.new(); forearm_l.name = "ForearmL"; forearm_l.position = Vector3(0.0, -18.0 * PX, 0.0); arm_l.add_child(forearm_l)
+	forearm_r = Node3D.new(); forearm_r.name = "ForearmR"; forearm_r.position = Vector3(0.0, -18.0 * PX, 0.0); arm_r.add_child(forearm_r)
+
+	for arm_cfg in [[arm_l, forearm_l, "ArmL"], [arm_r, forearm_r, "ArmR"]]:
+		var up_node: Node3D = arm_cfg[0]
+		var lo_node: Node3D = arm_cfg[1]
+		var aname: String = String(arm_cfg[2])
+		var st_ua := SurfaceTool.new(); st_ua.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var slv_up_h := 16.0 if top_style == 1 else 20.0
+		_add_box(st_ua, Vector3(0.0, -slv_up_h * 0.5 * PX, 0.0), Vector3(10.0 * PX, slv_up_h * PX, 14.0 * PX), top_tile_col, top_tile_row, eff_top_col, 0.80, 1.0)
+		if top_style == 1:
+			_add_box(st_ua, Vector3(0.0, -17.5 * PX, 0.0), Vector3(8.2 * PX, 4.0 * PX, 12.2 * PX), 0, 0, skin_col.darkened(0.03), 0.84, 0.98)
+		_make_mi(up_node, st_ua.commit(), _mat_solid, aname + "UpperMesh")
+
+		var st_fa := SurfaceTool.new(); st_fa.begin(Mesh.PRIMITIVE_TRIANGLES)
+		if top_style != 1:
+			_add_box(st_fa, Vector3(0.0, -2.5 * PX, 0.0), Vector3(10.0 * PX, 6.2 * PX, 14.0 * PX), top_tile_col, top_tile_row, eff_top_col, 0.80, 1.0)
+			if top_style == 0:
+				_add_box(st_fa, Vector3(0.0, -6.8 * PX, 0.0), Vector3(10.6 * PX, 3.0 * PX, 14.6 * PX), 1, 1, eff_top_col.lightened(0.10), 0.84, 1.0)
+			_add_box(st_fa, Vector3(0.0, -12.0 * PX, 0.0), Vector3(8.0 * PX, 10.5 * PX, 12.0 * PX), 0, 0, skin_col.darkened(0.03), 0.84, 0.98)
+		else:
+			_add_box(st_fa, Vector3(0.0, -8.0 * PX, 0.0), Vector3(8.0 * PX, 18.0 * PX, 12.0 * PX), 0, 0, skin_col.darkened(0.03), 0.84, 0.98)
+		# ICONIC CHUNKY HYTALE HAND (attached cleanly to forearm!)
+		_add_box(st_fa, Vector3(0.0, -21.5 * PX, 0.8 * PX), Vector3(10.0 * PX, 11.5 * PX, 13.8 * PX), 0, 0, skin_col, 0.86, 1.0)
+		_make_mi(lo_node, st_fa.commit(), _mat_solid, aname + "ForearmMesh")
 
 	hand_socket = Node3D.new()
 	hand_socket.name = "HandSocket"
-	hand_socket.position = Vector3(0.0, -41.0 * PX, 5.0 * PX)
-	arm_r.add_child(hand_socket)
+	hand_socket.position = Vector3(0.0, -22.5 * PX, 1.5 * PX)
+	forearm_r.add_child(hand_socket)
 
-	# --- 5. OFFICIAL 3-SEGMENT HYTALE LEGS (Thigh 9.8x20x12 -> Calf 10x24x12 -> Foot 13.3x7.6x19!) ---
+	# --- 5. ARTICULATED HYTALE LEGS (Hip -> Thigh -> Knee -> Calf -> Chunky Boot/Foot!) ---
 	leg_l = Node3D.new(); leg_l.name = "LegL"; leg_l.position = Vector3(-6.8 * PX, 0.0, 0.0); leg_l.rotation.y =  0.038; pelvis.add_child(leg_l)
 	leg_r = Node3D.new(); leg_r.name = "LegR"; leg_r.position = Vector3( 6.8 * PX, 0.0, 0.0); leg_r.rotation.y = -0.038; pelvis.add_child(leg_r)
+	shin_l = Node3D.new(); shin_l.name = "ShinL"; shin_l.position = Vector3(0.0, -20.0 * PX, 0.0); leg_l.add_child(shin_l)
+	shin_r = Node3D.new(); shin_r.name = "ShinR"; shin_r.position = Vector3(0.0, -20.0 * PX, 0.0); leg_r.add_child(shin_r)
+
 	var eff_pant_col := Color.WHITE if pants_style == 3 else pant_col
 	var pant_tile_col := 2 if pants_style == 3 else 0
 	var pant_tile_row := 3 if pants_style == 3 else 2
 	var eff_boot_col := Color(0.84, 0.89, 0.95) if boot_style == 3 else boot_col
 
-	for leg_pair in [[leg_l, "LegLMesh"], [leg_r, "LegRMesh"]]:
-		var st_l := SurfaceTool.new(); st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
-		# Thigh (9.8 x 20 x 12) + upper Calf (10 x 24 x 12)
+	for leg_cfg in [[leg_l, shin_l, "LegL"], [leg_r, shin_r, "LegR"]]:
+		var th_node: Node3D = leg_cfg[0]
+		var sh_node: Node3D = leg_cfg[1]
+		var lname: String = String(leg_cfg[2])
+		var st_th := SurfaceTool.new(); st_th.begin(Mesh.PRIMITIVE_TRIANGLES)
 		if pants_style == 2:
-			_add_box(st_l, Vector3(0.0, -14.0 * PX, 0.0), Vector3(10.0 * PX, 28.0 * PX, 12.2 * PX), 0, 0, skin_col, 0.82, 0.96)
+			_add_box(st_th, Vector3(0.0, -10.5 * PX, 0.0), Vector3(10.0 * PX, 21.5 * PX, 12.2 * PX), 0, 0, skin_col, 0.82, 0.96)
 		else:
-			_add_box(st_l, Vector3(0.0, -14.0 * PX, 0.0), Vector3(11.6 * PX, 29.0 * PX, 14.0 * PX), pant_tile_col, pant_tile_row, eff_pant_col, 0.78, 0.98)
-		# Chunky Hytale Cuffed Leather Boot wrapping lower Calf + official forward-extending Foot (13.3 x 7.6 x 19)!
-		_add_box(st_l, Vector3(0.0, -28.0 * PX, 0.4 * PX), Vector3(14.4 * PX, 6.2 * PX, 16.4 * PX), 1, 2, eff_boot_col.lightened(0.09), 0.80, 1.0)
-		_add_box(st_l, Vector3(0.0, -37.5 * PX, 0.8 * PX), Vector3(13.4 * PX, 14.5 * PX, 15.6 * PX), 1, 2, eff_boot_col, 0.74, 0.98)
-		# Prominent forward-extending Hytale boot foot & thick sole (13.8 x 8.0 x 19.6 px!)
-		_add_box(st_l, Vector3(0.0, -45.0 * PX, 3.0 * PX), Vector3(13.8 * PX, 8.2 * PX, 19.6 * PX), 1, 2, eff_boot_col.darkened(0.04), 0.72, 0.96)
-		_make_mi(leg_pair[0] as Node3D, st_l.commit(), _mat_solid, String(leg_pair[1]))
+			_add_box(st_th, Vector3(0.0, -10.5 * PX, 0.0), Vector3(11.6 * PX, 22.0 * PX, 14.0 * PX), pant_tile_col, pant_tile_row, eff_pant_col, 0.78, 0.98)
+		_make_mi(th_node, st_th.commit(), _mat_solid, lname + "ThighMesh")
+
+		var st_sh := SurfaceTool.new(); st_sh.begin(Mesh.PRIMITIVE_TRIANGLES)
+		if pants_style == 2:
+			_add_box(st_sh, Vector3(0.0, -4.0 * PX, 0.0), Vector3(10.0 * PX, 10.0 * PX, 12.2 * PX), 0, 0, skin_col, 0.82, 0.96)
+		else:
+			_add_box(st_sh, Vector3(0.0, -4.0 * PX, 0.0), Vector3(11.6 * PX, 10.0 * PX, 14.0 * PX), pant_tile_col, pant_tile_row, eff_pant_col, 0.78, 0.98)
+		# Chunky Hytale Cuffed Leather Boot wrapping lower Calf + forward-extending Foot!
+		_add_box(st_sh, Vector3(0.0, -8.0 * PX, 0.4 * PX), Vector3(14.4 * PX, 6.2 * PX, 16.4 * PX), 1, 2, eff_boot_col.lightened(0.09), 0.80, 1.0)
+		_add_box(st_sh, Vector3(0.0, -17.5 * PX, 0.8 * PX), Vector3(13.4 * PX, 14.5 * PX, 15.6 * PX), 1, 2, eff_boot_col, 0.74, 0.98)
+		_add_box(st_sh, Vector3(0.0, -25.0 * PX, 3.0 * PX), Vector3(13.8 * PX, 8.2 * PX, 19.6 * PX), 1, 2, eff_boot_col.darkened(0.04), 0.72, 0.96)
+		_make_mi(sh_node, st_sh.commit(), _mat_solid, lname + "ShinMesh")
 
 func _build_hair_geometry(st: SurfaceTool, style: int, col: Color, wearing_hat: bool) -> void:
 	# Official Hytale cube-layered hair (strictly 6-sided cubes, NO skewed spikes!)
@@ -534,25 +560,29 @@ static func _tier_color_for_item(item_id: String) -> Array:
 	return [Color("#C2CAD2"), Color("#78828E"), 0.0]
 
 func set_equipped_mesh(mesh_id: String) -> void:
-	_equipped_mesh_id = mesh_id
+	_equipped_mesh_id = "" if mesh_id == "none" else mesh_id
 	if hand_socket == null:
 		return
 	for ch in hand_socket.get_children():
 		ch.queue_free()
-	if mesh_id.is_empty():
+	if _equipped_mesh_id.is_empty():
 		return
 
 	var holder := Node3D.new()
 	holder.name = "EquippedTool"
-	holder.position = Vector3(0.0, -2.0 * PX, 3.0 * PX)
+	# Dead-center inside the chunky right fist palm (hand spans y:-4.75..+6.75*PX, z:-7.6..+6.2*PX relative to hand_socket)
+	holder.position = Vector3(0.0, 0.2 * PX, 1.6 * PX)
 	if mesh_id.begins_with("sword_"):
-		# Apply Y-spin FIRST (so cutting edge faces +Z) and X-pitch SECOND (so blade extends forward out of fist!)
-		holder.basis = Basis(Vector3.RIGHT, PI * 0.44) * Basis(Vector3.UP, PI * 0.5)
+		# Angle broadside mostly forward (~12 deg) so the wide beveled blade & winged crossguard read clearly in BOTH inventory and 3P!
+		holder.basis = Basis(Vector3.FORWARD, -0.26) * Basis(Vector3.RIGHT, PI * 0.34) * Basis(Vector3.UP, 0.22)
 	elif mesh_id == "torch":
-		holder.rotation = Vector3(PI * 0.34, 0.0, 0.0)
+		holder.rotation = Vector3(1.18, 0.0, -0.06)
+	elif mesh_id in ["potion_hp", "apple", "bread", "mushroom"]:
+		holder.position = Vector3(0.0, 2.0 * PX, 3.6 * PX)
+		holder.rotation = Vector3(0.0, 0.0, 0.0)
 	else:
-		# Pickaxe, Axe, Shovel: shaft extends naturally out of fist with head pointing forward (+Z)
-		holder.rotation = Vector3(PI * 0.46, 0.0, 0.0)
+		# Pickaxe, Axe, Shovel: shaft seated cleanly inside fist, head angled forward-up & slightly outward
+		holder.rotation = Vector3(PI * 0.40, 0.0, -0.14)
 	hand_socket.add_child(holder)
 
 	var tier_info := _tier_color_for_item(mesh_id)
@@ -566,18 +596,18 @@ func set_equipped_mesh(mesh_id: String) -> void:
 
 	if mesh_id.begins_with("sword_"):
 		# Authentic Hytale Broadsword: forged pommel, stitched leather grip, winged crossguard w/ gem, beveled diagonal-sheen blade!
-		_add_tool_box(st, Vector3(0.0, -7.8 * PX, 0.0), Vector3(5.0 * PX, 4.4 * PX, 5.0 * PX), Vector3.ZERO, 1, 1, dark_c, 0.85, 1.0)
-		_add_tool_box(st, Vector3(0.0, -1.0 * PX, 0.0), Vector3(3.4 * PX, 12.0 * PX, 3.8 * PX), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
-		# Winged Hytale Crossguard + glowing center gem!
-		_add_tool_box(st, Vector3(0.0,  6.5 * PX, 0.0), Vector3(13.0 * PX, 4.2 * PX, 5.0 * PX), Vector3.ZERO, 1, 1, dark_c.lightened(0.12), 0.86, 1.0)
-		_add_tool_box(st, Vector3(-8.5 * PX, 7.6 * PX, 0.0), Vector3(6.5 * PX, 3.4 * PX, 4.4 * PX), Vector3(0.0, 0.0,  0.34), 1, 1, dark_c.lightened(0.18), 0.88, 1.0)
-		_add_tool_box(st, Vector3( 8.5 * PX, 7.6 * PX, 0.0), Vector3(6.5 * PX, 3.4 * PX, 4.4 * PX), Vector3(0.0, 0.0, -0.34), 1, 1, dark_c.lightened(0.18), 0.88, 1.0)
-		_add_tool_box(st, Vector3(0.0,  6.5 * PX, 0.0), Vector3(4.6 * PX, 4.6 * PX, 5.8 * PX), Vector3(0.0, 0.0, PI * 0.25), 0, 0, edge_c.lightened(0.15), 0.95, 1.0)
+		_add_tool_box(st, Vector3(0.0, -8.8 * PX, 0.0), Vector3(5.2 * PX, 4.6 * PX, 5.2 * PX), Vector3.ZERO, 1, 1, dark_c, 0.85, 1.0)
+		_add_tool_box(st, Vector3(0.0, -0.6 * PX, 0.0), Vector3(3.6 * PX, 14.0 * PX, 4.0 * PX), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
+		# Winged Hytale Crossguard + glowing center gem clearly above fist!
+		_add_tool_box(st, Vector3(0.0,  7.8 * PX, 0.0), Vector3(13.6 * PX, 4.2 * PX, 5.2 * PX), Vector3.ZERO, 1, 1, dark_c.lightened(0.12), 0.86, 1.0)
+		_add_tool_box(st, Vector3(-8.8 * PX, 8.9 * PX, 0.0), Vector3(6.6 * PX, 3.4 * PX, 4.4 * PX), Vector3(0.0, 0.0,  0.34), 1, 1, dark_c.lightened(0.18), 0.88, 1.0)
+		_add_tool_box(st, Vector3( 8.8 * PX, 8.9 * PX, 0.0), Vector3(6.6 * PX, 3.4 * PX, 4.4 * PX), Vector3(0.0, 0.0, -0.34), 1, 1, dark_c.lightened(0.18), 0.88, 1.0)
+		_add_tool_box(st, Vector3(0.0,  7.8 * PX, 0.0), Vector3(4.6 * PX, 4.6 * PX, 6.0 * PX), Vector3(0.0, 0.0, PI * 0.25), 0, 0, edge_c.lightened(0.15), 0.95, 1.0)
 		# Broad painted blade with bright cutting bevel & raised fuller spine!
-		_add_tool_box(st, Vector3(0.0, 23.5 * PX, 0.0), Vector3(9.4 * PX, 31.0 * PX, 2.0 * PX), Vector3.ZERO, 0, 0, blade_c, 0.88, 1.0)
-		_add_tool_box(st, Vector3(0.0, 21.5 * PX, 0.0), Vector3(3.4 * PX, 26.0 * PX, 3.2 * PX), Vector3.ZERO, 1, 1, dark_c.lightened(0.22), 0.90, 1.0)
-		_add_tool_box(st, Vector3(0.0, 41.5 * PX, 0.0), Vector3(6.6 * PX, 7.2 * PX, 1.8 * PX), Vector3.ZERO, 0, 0, edge_c, 0.92, 1.0)
-		_add_tool_box(st, Vector3(0.0, 47.0 * PX, 0.0), Vector3(3.4 * PX, 5.2 * PX, 1.5 * PX), Vector3.ZERO, 0, 0, edge_c.lightened(0.12), 0.95, 1.0)
+		_add_tool_box(st, Vector3(0.0, 24.8 * PX, 0.0), Vector3(9.4 * PX, 31.0 * PX, 2.0 * PX), Vector3.ZERO, 0, 0, blade_c, 0.88, 1.0)
+		_add_tool_box(st, Vector3(0.0, 22.8 * PX, 0.0), Vector3(3.4 * PX, 26.0 * PX, 3.2 * PX), Vector3.ZERO, 1, 1, dark_c.lightened(0.22), 0.90, 1.0)
+		_add_tool_box(st, Vector3(0.0, 42.8 * PX, 0.0), Vector3(6.6 * PX, 7.2 * PX, 1.8 * PX), Vector3.ZERO, 0, 0, edge_c, 0.92, 1.0)
+		_add_tool_box(st, Vector3(0.0, 48.3 * PX, 0.0), Vector3(3.4 * PX, 5.2 * PX, 1.5 * PX), Vector3.ZERO, 0, 0, edge_c.lightened(0.12), 0.95, 1.0)
 	elif mesh_id.begins_with("pickaxe_"):
 		# Authentic Hytale Pickaxe: real oak woodgrain shaft, leather wrap, forged socket, asymmetrical curved metallic sheen head!
 		_add_tool_box(st, Vector3(0.0, 14.0 * PX, 0.0), Vector3(3.8 * PX, 46.0 * PX, 4.2 * PX), Vector3.ZERO, 1, 0, Color.WHITE, 0.84, 1.0)
@@ -600,41 +630,32 @@ func set_equipped_mesh(mesh_id: String) -> void:
 		_add_tool_box(st, Vector3(0.0, 52.0 * PX, 0.6 * PX), Vector3(14.5 * PX, 16.5 * PX, 2.4 * PX), Vector3.ZERO, 0, 0, blade_c, 0.88, 1.0)
 		_add_tool_box(st, Vector3(0.0, 61.5 * PX, 0.6 * PX), Vector3(10.5 * PX, 4.5 * PX, 2.0 * PX), Vector3.ZERO, 0, 0, edge_c, 0.94, 1.0)
 	elif mesh_id == "torch":
-		# Authentic Hytale Wooden Torch with carved grip, iron collar, glowing flame core & flickering amber OmniLight3D!
+		# Authentic Hytale Wooden Torch with carved grip, iron collar & animated shader flame quads!
 		_add_tool_box(st, Vector3(0.0, 12.0 * PX, 0.0), Vector3(4.2 * PX, 30.0 * PX, 4.2 * PX), Vector3.ZERO, 1, 0, Color(0.92, 0.80, 0.68), 0.80, 0.98)
 		_add_tool_box(st, Vector3(0.0, 23.0 * PX, 0.0), Vector3(5.6 * PX, 4.0 * PX, 5.6 * PX), Vector3.ZERO, 1, 1, Color("#4E4A46"), 0.85, 1.0)
 		_add_tool_box(st, Vector3(0.0, 26.5 * PX, 0.0), Vector3(5.0 * PX, 4.5 * PX, 5.0 * PX), Vector3.ZERO, 1, 1, Color("#2C2624"), 0.80, 0.95)
-		var flame_box := BoxMesh.new()
-		flame_box.size = Vector3(6.2 * PX, 8.8 * PX, 6.2 * PX)
-		var flame_mat := StandardMaterial3D.new()
-		flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		flame_mat.albedo_color = Color(1.0, 0.84, 0.28)
-		var flame_mi := MeshInstance3D.new()
-		flame_mi.name = "TorchFlame"
-		flame_mi.mesh = flame_box
-		flame_mi.material_override = flame_mat
-		flame_mi.position = Vector3(0.0, 31.5 * PX, 0.0)
-		flame_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(flame_mi)
-		var inner_b := BoxMesh.new()
-		inner_b.size = Vector3(3.8 * PX, 5.2 * PX, 3.8 * PX)
-		var inner_m := StandardMaterial3D.new()
-		inner_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		inner_m.albedo_color = Color(1.0, 0.97, 0.78)
-		var inner_mi := MeshInstance3D.new()
-		inner_mi.mesh = inner_b
-		inner_mi.material_override = inner_m
-		inner_mi.position = Vector3(0.0, 30.8 * PX, 0.0)
-		inner_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(inner_mi)
+		var flame_mat := ShaderMaterial.new()
+		flame_mat.shader = load("res://shaders/cozy_fire.gdshader")
+		flame_mat.set_shader_parameter("pixel_steps", 12.0)
+		flame_mat.set_shader_parameter("flicker_speed", 6.2)
+		var flame_root := Node3D.new()
+		flame_root.name = "TorchFlame"
+		flame_root.position = Vector3(0.0, 32.5 * PX, 0.0)
+		holder.add_child(flame_root)
+		for ry in [0.0, PI * 0.5]:
+			var fq := QuadMesh.new(); fq.size = Vector2(10.5 * PX, 14.5 * PX)
+			var fmi := MeshInstance3D.new()
+			fmi.mesh = fq; fmi.material_override = flame_mat; fmi.rotation.y = ry
+			fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			flame_root.add_child(fmi)
 		if not is_ui_preview:
 			var tlight := OmniLight3D.new()
 			tlight.name = "HandheldTorchLight"
 			tlight.position = Vector3(0.0, 34.0 * PX, 4.0 * PX)
-			tlight.light_color = Color(1.0, 0.64, 0.24)
-			tlight.light_energy = 2.6
-			tlight.omni_range = 12.5
-			tlight.omni_attenuation = 1.45
+			tlight.light_color = Color(1.0, 0.58, 0.22)
+			tlight.light_energy = 1.65
+			tlight.omni_range = 10.5
+			tlight.omni_attenuation = 1.85
 			holder.add_child(tlight)
 	elif mesh_id == "potion_hp":
 		_add_tool_box(st, Vector3(0.0, 4.0 * PX, 0.0), Vector3(8.0 * PX, 9.0 * PX, 8.0 * PX), Vector3.ZERO, 0, 0, Color("#E83C54"), 0.90, 1.0)
@@ -763,7 +784,7 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 	# Live handheld torch flame flicker & warm ambient pulse!
 	if hand_socket != null and hand_socket.get_child_count() > 0:
 		var holder := hand_socket.get_child(0)
-		var fl := holder.get_node_or_null("TorchFlame") as MeshInstance3D
+		var fl := holder.get_node_or_null("TorchFlame") as Node3D
 		if fl != null:
 			var flick := 1.0 + sin(_anim_t * 17.3) * 0.09 + sin(_anim_t * 29.1) * 0.05
 			fl.scale = Vector3(1.0 / sqrt(flick), flick, 1.0 / sqrt(flick))
@@ -798,87 +819,119 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 	var tgt_head_ry := 0.0
 	var tgt_arm_l_rx := 0.0; var tgt_arm_l_ry := 0.0; var tgt_arm_l_rz := -0.105
 	var tgt_arm_r_rx := 0.0; var tgt_arm_r_ry := 0.0; var tgt_arm_r_rz :=  0.105
+	var tgt_elbow_l_rx := -0.16; var tgt_elbow_r_rx := -0.22
 	var tgt_hand_rx := 0.0;  var tgt_hand_ry := 0.0;  var tgt_hand_rz := 0.0
 	var tgt_leg_l_rx := 0.0; var tgt_leg_r_rx := 0.0
+	var tgt_knee_l_rx := 0.04; var tgt_knee_r_rx := 0.04
 	var tgt_cape_rx := 0.10 + sin(_anim_t * 2.2) * 0.05
 	var has_item := not _equipped_mesh_id.is_empty()
 	var is_torch := (_equipped_mesh_id == "torch")
 
 	match state:
 		"preview":
-			var br := sin(_anim_t * 2.25) # ~2.8s SineInOut cycle
-			tgt_pelvis_y = base_pelvis_y + br * 0.016
-			tgt_torso_rx = br * 0.032
-			tgt_head_ry = sin(_anim_t * 0.85) * 0.11
-			tgt_arm_l_rx = br * 0.05; tgt_arm_l_rz = -0.11
-			tgt_arm_r_rx = -br * 0.05; tgt_arm_r_rz = 0.11
+			var br := sin(_anim_t * 2.25)
+			tgt_pelvis_y = base_pelvis_y + br * 0.018
+			tgt_torso_rx = br * 0.035
+			tgt_head_ry = sin(_anim_t * 0.85) * 0.12
+			tgt_arm_l_rx = br * 0.06; tgt_arm_l_rz = -0.12
+			tgt_arm_r_rx = (-0.24 if has_item else -br * 0.06); tgt_arm_r_rz = (0.24 if has_item else 0.14)
+			tgt_elbow_l_rx = -0.22 - br * 0.06
+			tgt_elbow_r_rx = (-0.58 if has_item else -0.24 + br * 0.06)
+			tgt_knee_l_rx = 0.06; tgt_knee_r_rx = 0.06
 			tgt_cape_rx = 0.12 + sin(_anim_t * 2.4) * 0.06
 			if _emote_t > 0.0:
 				var eu := sin(clampf(_emote_t / 1.25, 0.0, 1.0) * PI)
 				tgt_pelvis_y += eu * 0.12
 				tgt_arm_r_rx = -1.85 * eu
+				tgt_elbow_r_rx = -0.45 * eu
 				tgt_arm_r_rz = 0.35 * eu + sin(_anim_t * 14.0) * 0.22 * eu
 				tgt_head_ry = 0.18 * eu
 		"idle":
-			var br := sin(_anim_t * 2.25) # ~2.8s breathing cycle
+			var br := sin(_anim_t * 2.25)
 			tgt_pelvis_y = base_pelvis_y + br * 0.018
 			tgt_torso_rx = br * 0.035
-			tgt_torso_ry = -0.14 if has_item else 0.0 # -8 deg subtle combat/ready stance
-			tgt_arm_l_rx = (0.24 if has_item else br * 0.05)
+			tgt_torso_ry = -0.14 if has_item else 0.0
+			tgt_arm_l_rx = (0.16 if has_item else br * 0.06)
 			tgt_arm_l_rz = -0.12
+			tgt_elbow_l_rx = -0.32 if has_item else (-0.18 - br * 0.05)
 			if is_torch:
-				tgt_arm_r_rx = -0.92 + br * 0.03 # Held forward-high to illuminate dark path!
+				tgt_arm_r_rx = -0.78 + br * 0.03
+				tgt_elbow_r_rx = -0.58 + br * 0.04
 				tgt_arm_r_rz = 0.18
 			elif has_item:
-				tgt_arm_r_rx = -0.44 + br * 0.04 # Ready weapon stance (~25 deg)
-				tgt_arm_r_rz = 0.14
+				tgt_arm_r_rx = -0.30 + br * 0.04
+				tgt_elbow_r_rx = -0.52 + br * 0.05
+				tgt_arm_r_rz = 0.20
 			else:
-				tgt_arm_r_rx = -br * 0.05
-				tgt_arm_r_rz = 0.11
+				tgt_arm_r_rx = -br * 0.06
+				tgt_elbow_r_rx = -0.18 + br * 0.05
+				tgt_arm_r_rz = 0.12
+			tgt_knee_l_rx = 0.05; tgt_knee_r_rx = 0.05
 			tgt_head_ry = sin(_anim_t * 0.72) * 0.09 + (0.12 if has_item else 0.0)
 		"walk":
-			# 0.64s full 2-step cycle at ~5.5 b/s -> omega = TAU/0.64 ~= 9.8
 			_walk_phase += delta * clampf(horiz_speed * 1.65, 6.2, 10.2)
 			var s := sin(_walk_phase)
-			var c := absf(cos(_walk_phase)) # Double-frequency hip bob!
-			tgt_pelvis_y = base_pelvis_y + (c - 0.5) * 0.085
-			tgt_torso_rx = 0.075
-			tgt_torso_ry = s * 0.14 # ±8 deg opposing twist
-			tgt_head_ry = -s * 0.10 # Head gaze stabilization
-			tgt_leg_l_rx = s * 0.52; tgt_leg_r_rx = -s * 0.52 # ±30 deg thigh swing
-			tgt_arm_l_rx = -s * 0.44
-			tgt_arm_r_rx = (-0.88 + s * 0.14) if is_torch else (s * (0.24 if has_item else 0.44) - (0.34 if has_item else 0.0))
+			var c := absf(cos(_walk_phase))
+			tgt_pelvis_y = base_pelvis_y + (c - 0.5) * 0.09
+			tgt_torso_rx = 0.085
+			tgt_torso_ry = s * 0.16
+			tgt_head_ry = -s * 0.11
+			tgt_leg_l_rx = s * 0.54; tgt_leg_r_rx = -s * 0.54
+			# Authentic bent knee on passing/swing leg, nearly straight on plant!
+			tgt_knee_l_rx = maxf(0.04, -s * 0.62)
+			tgt_knee_r_rx = maxf(0.04,  s * 0.62)
+			tgt_arm_l_rx = -s * 0.48
+			tgt_elbow_l_rx = -0.22 - maxf(0.0, s * 0.48)
+			if is_torch:
+				tgt_arm_r_rx = -0.74 + s * 0.12
+				tgt_elbow_r_rx = -0.62
+			elif has_item:
+				tgt_arm_r_rx = s * 0.24 - 0.28
+				tgt_elbow_r_rx = -0.52 - maxf(0.0, -s * 0.26)
+			else:
+				tgt_arm_r_rx = s * 0.48
+				tgt_elbow_r_rx = -0.22 - maxf(0.0, -s * 0.48)
 			tgt_cape_rx = 0.28 + c * 0.16
 		"sprint":
-			# 0.46s brisk sprint cycle (~13.6 rad/s), forward lean 18 deg, head counter-pitch -15 deg!
 			_walk_phase += delta * 13.6
 			var s := sin(_walk_phase)
 			var c := absf(cos(_walk_phase))
-			tgt_pelvis_y = base_pelvis_y - 0.04 + c * 0.11
-			tgt_torso_rx = 0.31 # +18 deg sprint lean
-			tgt_torso_ry = s * 0.24 # ±14 deg twist
-			tgt_head_rx = -0.26 # -15 deg horizon stabilization
-			tgt_head_ry = -s * 0.14
-			tgt_leg_l_rx = s * 0.88 + 0.10; tgt_leg_r_rx = -s * 0.88 + 0.10 # high knee drive!
-			tgt_arm_l_rx = -s * 0.84 - 0.20
-			tgt_arm_r_rx = (-0.98 + s * 0.18) if is_torch else (s * 0.78 - (0.28 if has_item else 0.18))
+			tgt_pelvis_y = base_pelvis_y - 0.05 + c * 0.12
+			tgt_torso_rx = 0.32
+			tgt_torso_ry = s * 0.26
+			tgt_head_rx = -0.26
+			tgt_head_ry = -s * 0.16
+			tgt_leg_l_rx = s * 0.90 + 0.08; tgt_leg_r_rx = -s * 0.90 + 0.08
+			tgt_knee_l_rx = maxf(0.10, -s * 1.15 + 0.28)
+			tgt_knee_r_rx = maxf(0.10,  s * 1.15 + 0.28)
+			tgt_arm_l_rx = -s * 0.88 - 0.16
+			tgt_elbow_l_rx = -1.05 - maxf(0.0, s * 0.35)
+			if is_torch:
+				tgt_arm_r_rx = -0.84 + s * 0.16
+				tgt_elbow_r_rx = -0.68
+			else:
+				tgt_arm_r_rx = s * 0.82 - (0.24 if has_item else 0.14)
+				tgt_elbow_r_rx = -0.98 - maxf(0.0, -s * 0.35)
 			tgt_arm_l_rz = -0.16; tgt_arm_r_rz = 0.16
 			tgt_cape_rx = 0.82 + sin(_anim_t * 15.0) * 0.16
 		"crouch":
 			_walk_phase += delta * (5.4 if horiz_speed > 0.3 else 0.0)
 			var s := sin(_walk_phase) if horiz_speed > 0.3 else 0.0
-			tgt_pelvis_y = base_pelvis_y - 0.28 + absf(s) * 0.035
-			tgt_torso_rx = 0.44 # 25 deg hunch
-			tgt_head_rx = -0.36 # -21 deg head level
-			tgt_leg_l_rx = -0.45 + s * 0.32; tgt_leg_r_rx = -0.45 - s * 0.32
-			tgt_arm_l_rx = -0.30 - s * 0.24
-			tgt_arm_r_rx = -0.82 if is_torch else (-0.30 + s * 0.24)
+			tgt_pelvis_y = base_pelvis_y - 0.26 + absf(s) * 0.035
+			tgt_torso_rx = 0.42
+			tgt_head_rx = -0.34
+			tgt_leg_l_rx = -0.74 + s * 0.30; tgt_leg_r_rx = -0.74 - s * 0.30
+			tgt_knee_l_rx = 0.92; tgt_knee_r_rx = 0.92
+			tgt_arm_l_rx = -0.28 - s * 0.22; tgt_elbow_l_rx = -0.58
+			tgt_arm_r_rx = (-0.72 if is_torch else (-0.28 + s * 0.22)); tgt_elbow_r_rx = -0.62
 			tgt_cape_rx = 0.48
 		"jump":
-			tgt_pelvis_y = base_pelvis_y + 0.05
-			tgt_torso_rx = 0.16
-			tgt_leg_l_rx = -0.68; tgt_leg_r_rx = 0.42 # crisp lead knee drive!
-			tgt_arm_l_rx = -1.12; tgt_arm_r_rx = -0.95 if not is_torch else -1.20
+			tgt_pelvis_y = base_pelvis_y + 0.06
+			tgt_torso_rx = 0.18
+			tgt_leg_l_rx = -0.82; tgt_leg_r_rx = 0.36
+			tgt_knee_l_rx = 0.96; tgt_knee_r_rx = 0.48
+			tgt_arm_l_rx = -1.05; tgt_arm_r_rx = -0.88 if not is_torch else -1.10
+			tgt_elbow_l_rx = -0.58; tgt_elbow_r_rx = -0.58
 			tgt_arm_l_rz = -0.32; tgt_arm_r_rz = 0.32
 			tgt_cape_rx = 0.62
 		"fall":
@@ -886,7 +939,9 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 			tgt_torso_rx = 0.12
 			tgt_leg_l_rx = -0.36 + sin(_anim_t * 9.0) * 0.18
 			tgt_leg_r_rx =  0.28 - sin(_anim_t * 9.0) * 0.18
-			tgt_arm_l_rx = -1.72; tgt_arm_r_rx = -1.68 # high balance flutter
+			tgt_knee_l_rx = 0.56; tgt_knee_r_rx = 0.40
+			tgt_arm_l_rx = -1.62; tgt_arm_r_rx = -1.58
+			tgt_elbow_l_rx = -0.32; tgt_elbow_r_rx = -0.32
 			tgt_arm_l_rz = -0.48; tgt_arm_r_rz = 0.48
 			tgt_cape_rx = 1.12 + sin(_anim_t * 14.0) * 0.14
 		"climb":
@@ -897,34 +952,38 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 			tgt_torso_rx = 0.16
 			tgt_torso_ry = sw * 0.18
 			tgt_head_rx = -0.38
-			tgt_arm_l_rx = -2.35 + sw * 0.72; tgt_arm_r_rx = -2.35 - sw * 0.72
+			tgt_arm_l_rx = -2.20 + sw * 0.72; tgt_arm_r_rx = -2.20 - sw * 0.72
+			tgt_elbow_l_rx = -0.68 - sw * 0.30; tgt_elbow_r_rx = -0.68 + sw * 0.30
 			tgt_arm_l_rz = -0.22; tgt_arm_r_rz = 0.22
-			tgt_leg_l_rx = -0.45 - sw * 0.60; tgt_leg_r_rx = -0.45 + sw * 0.60
+			tgt_leg_l_rx = -0.58 - sw * 0.55; tgt_leg_r_rx = -0.58 + sw * 0.55
+			tgt_knee_l_rx = 0.88; tgt_knee_r_rx = 0.88
 			tgt_cape_rx = 0.22
 		"mantle":
 			var u := clampf(mantle_u, 0.0, 1.0)
 			if u < 0.50:
 				var ek := _ease_out_cubic(u / 0.50)
 				tgt_torso_rx = lerpf(0.32, 0.60, ek)
-				tgt_arm_l_rx = lerpf(-2.60, -1.05, ek)
-				tgt_arm_r_rx = lerpf(-2.60, -1.05, ek)
-				tgt_leg_l_rx = lerpf(0.25, -0.95, ek)
-				tgt_leg_r_rx = lerpf(0.45, -0.40, ek)
+				tgt_arm_l_rx = lerpf(-2.45, -1.05, ek); tgt_arm_r_rx = lerpf(-2.45, -1.05, ek)
+				tgt_elbow_l_rx = lerpf(-0.45, -1.05, ek); tgt_elbow_r_rx = lerpf(-0.45, -1.05, ek)
+				tgt_leg_l_rx = lerpf(0.25, -0.95, ek); tgt_leg_r_rx = lerpf(0.45, -0.40, ek)
+				tgt_knee_l_rx = lerpf(0.30, 1.15, ek); tgt_knee_r_rx = lerpf(0.20, 0.65, ek)
 			else:
 				var ek := _ease_out_cubic((u - 0.50) / 0.50)
 				tgt_torso_rx = lerpf(0.60, 0.08, ek)
-				tgt_arm_l_rx = lerpf(-1.05, 0.12, ek)
-				tgt_arm_r_rx = lerpf(-1.05, 0.12, ek)
-				tgt_leg_l_rx = lerpf(-0.95, 0.0, ek)
-				tgt_leg_r_rx = lerpf(-0.40, 0.0, ek)
+				tgt_arm_l_rx = lerpf(-1.05, 0.12, ek); tgt_arm_r_rx = lerpf(-1.05, 0.12, ek)
+				tgt_elbow_l_rx = lerpf(-1.05, -0.22, ek); tgt_elbow_r_rx = lerpf(-1.05, -0.22, ek)
+				tgt_leg_l_rx = lerpf(-0.95, 0.0, ek); tgt_leg_r_rx = lerpf(-0.40, 0.0, ek)
+				tgt_knee_l_rx = lerpf(1.15, 0.08, ek); tgt_knee_r_rx = lerpf(0.65, 0.08, ek)
 			tgt_cape_rx = 0.66
 		"roll":
-			tgt_pelvis_y = base_pelvis_y - 0.32
+			tgt_pelvis_y = base_pelvis_y - 0.30
 			tgt_pelvis_rx = clampf(roll_u, 0.0, 1.0) * TAU
 			tgt_torso_rx = 0.58
 			tgt_head_rx = -0.55
-			tgt_leg_l_rx = -1.05; tgt_leg_r_rx = -1.05
-			tgt_arm_l_rx = -1.10; tgt_arm_r_rx = -1.10
+			tgt_leg_l_rx = -1.15; tgt_leg_r_rx = -1.15
+			tgt_knee_l_rx = 1.45; tgt_knee_r_rx = 1.45
+			tgt_arm_l_rx = -1.05; tgt_arm_r_rx = -1.05
+			tgt_elbow_l_rx = -0.95; tgt_elbow_r_rx = -0.95
 			tgt_cape_rx = 0.95
 		"swim":
 			var sw := sin(_anim_t * 6.8)
@@ -932,246 +991,203 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 			tgt_pelvis_rx = 1.18
 			tgt_head_rx = -0.85
 			tgt_arm_l_rx = -1.95 + sw * 0.78; tgt_arm_r_rx = -1.95 - sw * 0.78
+			tgt_elbow_l_rx = -0.35; tgt_elbow_r_rx = -0.35
 			tgt_arm_l_rz = -0.34; tgt_arm_r_rz = 0.34
-			tgt_leg_l_rx = sw * 0.58; tgt_leg_r_rx = -sw * 0.58
+			tgt_leg_l_rx = sw * 0.52; tgt_leg_r_rx = -sw * 0.52
+			tgt_knee_l_rx = 0.35 + maxf(0.0, -sw * 0.35)
+			tgt_knee_r_rx = 0.35 + maxf(0.0,  sw * 0.35)
 			tgt_cape_rx = 0.25
+		"sit":
+			# Exact flush ground sit: thighs half-thickness = 7.0*PX, boot cuff/heel = 7.8*PX below hip axis!
+			# Setting pelvis_y = 8.4*PX keeps BOTH pelvis, thighs AND boots resting cleanly ON y=0.0 with ZERO clipping!
+			var br := sin(_anim_t * 1.9)
+			tgt_pelvis_y = 8.4 * PX
+			tgt_torso_rx = 0.08 + br * 0.025
+			tgt_head_rx = -0.05 + sin(_anim_t * 0.85) * 0.04
+			tgt_head_ry = sin(_anim_t * 0.52) * 0.22
+			tgt_leg_l_rx = -1.55; tgt_leg_r_rx = -1.55
+			tgt_knee_l_rx = 0.0; tgt_knee_r_rx = 0.0
+			tgt_arm_l_rx = -0.58 + br * 0.03; tgt_elbow_l_rx = -0.52
+			tgt_arm_r_rx = -0.38 - br * 0.03; tgt_elbow_r_rx = -0.58
+			tgt_arm_l_rz = -0.18; tgt_arm_r_rz = 0.22
+			tgt_cape_rx = 0.28
 
 	# Authentic Hytale Landing Squash (FallEffectDuration ~0.22s CubicOut rebound!)
 	if _land_squash_t > 0.0 and state != "roll":
 		var lu := 1.0 - (_land_squash_t / maxf(_land_squash_dur, 0.01))
 		var sq := (1.0 - _ease_out_cubic(lu))
 		tgt_pelvis_y -= 0.22 * sq
-		tgt_torso_rx += 0.38 * sq
+		tgt_torso_rx += 0.36 * sq
 		tgt_head_rx -= 0.24 * sq
-		tgt_leg_l_rx -= 0.42 * sq
-		tgt_leg_r_rx -= 0.42 * sq
-		tgt_arm_l_rx += 0.34 * sq
-		tgt_arm_r_rx += 0.24 * sq
+		tgt_leg_l_rx -= 0.55 * sq
+		tgt_leg_r_rx -= 0.55 * sq
+		tgt_knee_l_rx += 0.85 * sq
+		tgt_knee_r_rx += 0.85 * sq
+		tgt_arm_l_rx += 0.24 * sq
+		tgt_arm_r_rx += 0.20 * sq
 
-	# Guard / Block stance (raises weapon/arm across chest with braced knees!)
+	# Guard / Block stance
 	if _is_blocking and _attack_t <= 0.0:
 		tgt_pelvis_y -= 0.08
 		tgt_pelvis_ry = -0.22
 		tgt_torso_ry = -0.28
 		tgt_head_ry = 0.42
-		tgt_arm_r_rx = -1.18
-		tgt_arm_r_ry = 0.48
-		tgt_arm_r_rz = -0.35
+		tgt_arm_r_rx = -1.05; tgt_arm_r_ry = 0.44; tgt_arm_r_rz = -0.32
+		tgt_elbow_r_rx = -0.78
 		tgt_hand_rz = -0.55
-		tgt_arm_l_rx = -0.88
-		tgt_arm_l_rz = 0.40
+		tgt_arm_l_rx = -0.82; tgt_arm_l_rz = 0.38; tgt_elbow_l_rx = -0.65
+		tgt_knee_l_rx = 0.22; tgt_knee_r_rx = 0.22
 
-	# FULL-BODY Hytale 3-Hit Combat & Mining Kinematics!
-	# Hips twist, legs lunge, torso leans, head stays locked on target, off-hand counter-balances,
-	# shoulder sweeps in the true slash plane, and wrist aligns the blade edge with the arc!
+	# FULL-BODY Hytale 3-Hit Combat & Mining Kinematics (with explosive elbow extension!)
 	if _attack_t > 0.0:
 		var au := 1.0 - (_attack_t / maxf(_attack_dur, 0.01))
 		match _attack_combo:
-			1: # Hit 1: Full-body Horizontal Right -> Left Cleave!
+			1: # Hit 1: Horizontal Right -> Left Cleave
 				if au < 0.26:
 					var w := _ease_in_back(au / 0.26)
-					tgt_pelvis_y -= 0.08 * w
-					tgt_pelvis_z = -0.08 * w
-					tgt_pelvis_ry = -0.40 * w
-					tgt_torso_ry = -0.48 * w
-					tgt_torso_rx = -0.08 * w
+					tgt_pelvis_y -= 0.08 * w; tgt_pelvis_z = -0.08 * w
+					tgt_pelvis_ry = -0.40 * w; tgt_torso_ry = -0.48 * w; tgt_torso_rx = -0.08 * w
 					tgt_head_ry = 0.72 * w
 					tgt_leg_l_rx = -0.32 * w; tgt_leg_r_rx = 0.42 * w
-					tgt_arm_r_rx = lerpf(-0.44, -1.42, w)
-					tgt_arm_r_ry = lerpf(0.0, -0.82, w)
-					tgt_arm_r_rz = lerpf(0.14, 0.22, w)
-					tgt_hand_rx = 1.42 * w
-					tgt_hand_ry = 0.0
-					tgt_hand_rz = 0.0
-					tgt_arm_l_rx = -0.52 * w; tgt_arm_l_rz = -0.24 * w
+					tgt_knee_l_rx = 0.34 * w; tgt_knee_r_rx = 0.28 * w
+					tgt_arm_r_rx = lerpf(-0.34, -1.22, w); tgt_arm_r_ry = lerpf(0.0, -0.82, w); tgt_arm_r_rz = lerpf(0.15, 0.22, w)
+					tgt_elbow_r_rx = lerpf(-0.54, -0.95, w)
+					tgt_hand_rx = 1.25 * w
+					tgt_arm_l_rx = -0.48 * w; tgt_elbow_l_rx = -0.65 * w; tgt_arm_l_rz = -0.24 * w
 				elif au < 0.54:
 					var s := _ease_out_expo((au - 0.26) / 0.28)
-					tgt_pelvis_y -= lerpf(0.08, 0.14, s)
-					tgt_pelvis_z = lerpf(-0.08, 0.24, s)
-					tgt_pelvis_ry = lerpf(-0.40, 0.44, s)
-					tgt_torso_ry = lerpf(-0.48, 0.44, s)
-					tgt_torso_rx = lerpf(-0.08, 0.26, s)
-					tgt_head_ry = lerpf(0.72, -0.74, s)
-					tgt_head_rx = -0.16 * s
+					tgt_pelvis_y -= lerpf(0.08, 0.14, s); tgt_pelvis_z = lerpf(-0.08, 0.24, s)
+					tgt_pelvis_ry = lerpf(-0.40, 0.44, s); tgt_torso_ry = lerpf(-0.48, 0.44, s); tgt_torso_rx = lerpf(-0.08, 0.26, s)
+					tgt_head_ry = lerpf(0.72, -0.74, s); tgt_head_rx = -0.16 * s
 					tgt_leg_l_rx = lerpf(-0.32, -0.58, s); tgt_leg_r_rx = lerpf(0.42, 0.64, s)
-					tgt_arm_r_rx = -1.48
-					tgt_arm_r_ry = lerpf(-0.82, 0.88, s)
-					tgt_arm_r_rz = lerpf(0.22, -0.14, s)
-					tgt_hand_rx = 1.44
-					tgt_hand_ry = 0.0
-					tgt_hand_rz = 0.0
-					tgt_arm_l_rx = lerpf(-0.52, 0.78, s); tgt_arm_l_rz = -0.45 * s
+					tgt_knee_l_rx = lerpf(0.34, 0.48, s); tgt_knee_r_rx = lerpf(0.28, 0.20, s)
+					tgt_arm_r_rx = -1.36; tgt_arm_r_ry = lerpf(-0.82, 0.88, s); tgt_arm_r_rz = lerpf(0.22, -0.14, s)
+					tgt_elbow_r_rx = lerpf(-0.95, -0.12, s) # Whip-snap elbow extension!
+					tgt_hand_rx = 1.38
+					tgt_arm_l_rx = lerpf(-0.48, 0.72, s); tgt_elbow_l_rx = lerpf(-0.65, -0.45, s); tgt_arm_l_rz = -0.45 * s
 					tgt_cape_rx = 0.72
 				else:
 					var r := _ease_out_cubic((au - 0.54) / 0.46)
-					tgt_pelvis_y -= lerpf(0.14, 0.0, r)
-					tgt_pelvis_z = lerpf(0.24, 0.0, r)
-					tgt_pelvis_ry = lerpf(0.44, 0.0, r)
-					tgt_torso_ry = lerpf(0.44, -0.14 if has_item else 0.0, r)
-					tgt_torso_rx = lerpf(0.26, 0.0, r)
-					tgt_head_ry = lerpf(-0.74, 0.0, r)
+					tgt_pelvis_y -= lerpf(0.14, 0.0, r); tgt_pelvis_z = lerpf(0.24, 0.0, r)
+					tgt_pelvis_ry = lerpf(0.44, 0.0, r); tgt_torso_ry = lerpf(0.44, -0.14 if has_item else 0.0, r)
+					tgt_torso_rx = lerpf(0.26, 0.0, r); tgt_head_ry = lerpf(-0.74, 0.0, r)
 					tgt_leg_l_rx = lerpf(-0.58, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.64, tgt_leg_r_rx, r)
-					tgt_arm_r_rx = lerpf(-1.48, -0.44, r)
-					tgt_arm_r_ry = lerpf(0.88, 0.0, r)
-					tgt_arm_r_rz = lerpf(-0.14, 0.14, r)
-					tgt_hand_rx = lerpf(1.44, 0.0, r)
-					tgt_hand_rz = 0.0
-					tgt_arm_l_rx = lerpf(0.78, 0.24, r)
-			2: # Hit 2: Reverse Left -> Right Upward Diagonal Cleave!
+					tgt_arm_r_rx = lerpf(-1.36, -0.34, r); tgt_arm_r_ry = lerpf(0.88, 0.0, r); tgt_arm_r_rz = lerpf(-0.14, 0.15, r)
+					tgt_elbow_r_rx = lerpf(-0.12, -0.54, r)
+					tgt_hand_rx = lerpf(1.38, 0.0, r)
+					tgt_arm_l_rx = lerpf(0.72, 0.16, r); tgt_elbow_l_rx = lerpf(-0.45, -0.32, r)
+			2: # Hit 2: Reverse Left -> Right Upward Cleave
 				if au < 0.26:
 					var w := _ease_in_back(au / 0.26)
-					tgt_pelvis_y -= 0.10 * w
-					tgt_pelvis_z = -0.06 * w
-					tgt_pelvis_ry = 0.42 * w
-					tgt_torso_ry = 0.46 * w
-					tgt_torso_rx = 0.14 * w
+					tgt_pelvis_y -= 0.10 * w; tgt_pelvis_z = -0.06 * w
+					tgt_pelvis_ry = 0.42 * w; tgt_torso_ry = 0.46 * w; tgt_torso_rx = 0.14 * w
 					tgt_head_ry = -0.74 * w
 					tgt_leg_l_rx = 0.36 * w; tgt_leg_r_rx = -0.34 * w
-					tgt_arm_r_rx = lerpf(-0.44, -1.05, w)
-					tgt_arm_r_ry = lerpf(0.0, 1.15, w)
-					tgt_arm_r_rz = -0.28 * w
-					tgt_hand_rx = 1.40 * w
-					tgt_hand_rz = 0.0
+					tgt_knee_l_rx = 0.28 * w; tgt_knee_r_rx = 0.36 * w
+					tgt_arm_r_rx = lerpf(-0.34, -0.95, w); tgt_arm_r_ry = lerpf(0.0, 1.15, w); tgt_arm_r_rz = -0.28 * w
+					tgt_elbow_r_rx = lerpf(-0.54, -0.88, w)
+					tgt_hand_rx = 1.25 * w
 					tgt_arm_l_rx = 0.48 * w
 				elif au < 0.54:
 					var s := _ease_out_expo((au - 0.26) / 0.28)
-					tgt_pelvis_y -= lerpf(0.10, 0.04, s)
-					tgt_pelvis_z = lerpf(-0.06, 0.22, s)
-					tgt_pelvis_ry = lerpf(0.42, -0.44, s)
-					tgt_torso_ry = lerpf(0.46, -0.42, s)
-					tgt_torso_rx = lerpf(0.14, 0.18, s)
+					tgt_pelvis_y -= lerpf(0.10, 0.04, s); tgt_pelvis_z = lerpf(-0.06, 0.22, s)
+					tgt_pelvis_ry = lerpf(0.42, -0.44, s); tgt_torso_ry = lerpf(0.46, -0.42, s); tgt_torso_rx = lerpf(0.14, 0.18, s)
 					tgt_head_ry = lerpf(-0.74, 0.72, s)
 					tgt_leg_l_rx = lerpf(0.36, 0.56, s); tgt_leg_r_rx = lerpf(-0.34, -0.54, s)
-					tgt_arm_r_rx = lerpf(-1.05, -1.78, s)
-					tgt_arm_r_ry = lerpf(1.15, -1.12, s)
-					tgt_arm_r_rz = lerpf(-0.28, 0.42, s)
-					tgt_hand_rx = 1.44
-					tgt_hand_rz = 0.0
+					tgt_arm_r_rx = lerpf(-0.95, -1.68, s); tgt_arm_r_ry = lerpf(1.15, -1.12, s); tgt_arm_r_rz = lerpf(-0.28, 0.42, s)
+					tgt_elbow_r_rx = lerpf(-0.88, -0.10, s)
+					tgt_hand_rx = 1.38
 					tgt_arm_l_rx = lerpf(0.48, -0.64, s)
 					tgt_cape_rx = 0.68
 				else:
 					var r := _ease_out_cubic((au - 0.54) / 0.46)
-					tgt_pelvis_z = lerpf(0.22, 0.0, r)
-					tgt_pelvis_ry = lerpf(-0.44, 0.0, r)
-					tgt_torso_ry = lerpf(-0.42, -0.14 if has_item else 0.0, r)
-					tgt_torso_rx = lerpf(0.18, 0.0, r)
+					tgt_pelvis_z = lerpf(0.22, 0.0, r); tgt_pelvis_ry = lerpf(-0.44, 0.0, r)
+					tgt_torso_ry = lerpf(-0.42, -0.14 if has_item else 0.0, r); tgt_torso_rx = lerpf(0.18, 0.0, r)
 					tgt_head_ry = lerpf(0.72, 0.0, r)
 					tgt_leg_l_rx = lerpf(0.56, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(-0.54, tgt_leg_r_rx, r)
-					tgt_arm_r_rx = lerpf(-1.78, -0.44, r)
-					tgt_arm_r_ry = lerpf(-1.12, 0.0, r)
-					tgt_arm_r_rz = lerpf(0.42, 0.14, r)
-					tgt_hand_rx = lerpf(1.44, 0.0, r)
-					tgt_hand_rz = 0.0
-					tgt_arm_l_rx = lerpf(-0.64, 0.24, r)
-			3: # Hit 3: Heavy Two-Handed Overhead Finisher Slam!
+					tgt_arm_r_rx = lerpf(-1.68, -0.34, r); tgt_arm_r_ry = lerpf(-1.12, 0.0, r); tgt_arm_r_rz = lerpf(0.42, 0.15, r)
+					tgt_elbow_r_rx = lerpf(-0.10, -0.54, r)
+					tgt_hand_rx = lerpf(1.38, 0.0, r)
+					tgt_arm_l_rx = lerpf(-0.64, 0.16, r)
+			3: # Hit 3: Heavy Two-Handed Overhead Finisher Slam
 				if au < 0.34:
 					var w := _ease_in_back(au / 0.34)
-					tgt_pelvis_y += 0.08 * w
-					tgt_pelvis_z = -0.10 * w
-					tgt_torso_rx = -0.28 * w
-					tgt_head_rx = 0.18 * w
+					tgt_pelvis_y += 0.08 * w; tgt_pelvis_z = -0.10 * w; tgt_torso_rx = -0.28 * w; tgt_head_rx = 0.18 * w
 					tgt_leg_l_rx = -0.22 * w; tgt_leg_r_rx = 0.28 * w
-					tgt_arm_r_rx = lerpf(-0.44, -2.68, w)
-					tgt_arm_l_rx = lerpf(0.10, -2.20, w)
+					tgt_arm_r_rx = lerpf(-0.34, -2.55, w); tgt_arm_l_rx = lerpf(0.10, -2.10, w)
+					tgt_elbow_r_rx = lerpf(-0.54, -0.75, w); tgt_elbow_l_rx = lerpf(-0.32, -0.72, w)
 					tgt_hand_rx = 0.45 * w
 				elif au < 0.60:
 					var s := _ease_out_expo((au - 0.34) / 0.26)
-					tgt_pelvis_y -= lerpf(-0.08, 0.18, s)
-					tgt_pelvis_z = lerpf(-0.10, 0.28, s)
-					tgt_torso_rx = lerpf(-0.28, 0.46, s)
-					tgt_head_rx = lerpf(0.18, -0.32, s)
+					tgt_pelvis_y -= lerpf(-0.08, 0.18, s); tgt_pelvis_z = lerpf(-0.10, 0.28, s)
+					tgt_torso_rx = lerpf(-0.28, 0.46, s); tgt_head_rx = lerpf(0.18, -0.32, s)
 					tgt_leg_l_rx = lerpf(-0.22, -0.64, s); tgt_leg_r_rx = lerpf(0.28, 0.70, s)
-					tgt_arm_r_rx = lerpf(-2.68, -0.22, s)
-					tgt_arm_l_rx = lerpf(-2.20, 0.45, s)
-					tgt_hand_rx = lerpf(0.45, 1.38, s)
-					tgt_cape_rx = 0.92
+					tgt_knee_l_rx = 0.56 * s; tgt_knee_r_rx = 0.32 * s
+					tgt_arm_r_rx = lerpf(-2.55, -0.22, s); tgt_arm_l_rx = lerpf(-2.10, 0.45, s)
+					tgt_elbow_r_rx = lerpf(-0.75, -0.10, s); tgt_elbow_l_rx = lerpf(-0.72, -0.25, s)
+					tgt_hand_rx = lerpf(0.45, 1.38, s); tgt_cape_rx = 0.92
 				else:
 					var r := _ease_out_cubic((au - 0.60) / 0.40)
-					tgt_pelvis_y -= lerpf(0.18, 0.0, r)
-					tgt_pelvis_z = lerpf(0.28, 0.0, r)
-					tgt_torso_rx = lerpf(0.46, 0.0, r)
-					tgt_head_rx = lerpf(-0.32, 0.0, r)
+					tgt_pelvis_y -= lerpf(0.18, 0.0, r); tgt_pelvis_z = lerpf(0.28, 0.0, r)
+					tgt_torso_rx = lerpf(0.46, 0.0, r); tgt_head_rx = lerpf(-0.32, 0.0, r)
 					tgt_leg_l_rx = lerpf(-0.64, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.70, tgt_leg_r_rx, r)
-					tgt_arm_r_rx = lerpf(-0.22, -0.44, r)
-					tgt_arm_l_rx = lerpf(0.45, 0.24, r)
+					tgt_arm_r_rx = lerpf(-0.22, -0.34, r); tgt_arm_l_rx = lerpf(0.45, 0.16, r)
+					tgt_elbow_r_rx = lerpf(-0.10, -0.54, r); tgt_elbow_l_rx = lerpf(-0.25, -0.32, r)
 					tgt_hand_rx = lerpf(1.38, 0.0, r)
-			4: # Charged Signature Lunge Thrust!
+			4: # Charged Signature Lunge Thrust
 				if au < 0.42:
 					var w := _ease_in_back(au / 0.42)
-					tgt_pelvis_y -= 0.14 * w
-					tgt_pelvis_z = -0.14 * w
-					tgt_pelvis_ry = -0.52 * w
-					tgt_torso_ry = -0.48 * w
-					tgt_head_ry = 0.85 * w
+					tgt_pelvis_y -= 0.14 * w; tgt_pelvis_z = -0.14 * w
+					tgt_pelvis_ry = -0.52 * w; tgt_torso_ry = -0.48 * w; tgt_head_ry = 0.85 * w
 					tgt_leg_l_rx = -0.42 * w; tgt_leg_r_rx = 0.48 * w
-					tgt_arm_r_rx = lerpf(-0.44, -0.18, w)
-					tgt_arm_r_ry = -0.42 * w
+					tgt_knee_l_rx = 0.45 * w; tgt_knee_r_rx = 0.25 * w
+					tgt_arm_r_rx = lerpf(-0.34, -0.18, w); tgt_arm_r_ry = -0.42 * w; tgt_elbow_r_rx = -1.10 * w
 					tgt_hand_rx = 0.85 * w
 				elif au < 0.66:
 					var s := _ease_out_expo((au - 0.42) / 0.24)
-					tgt_pelvis_y -= 0.14
-					tgt_pelvis_z = lerpf(-0.14, 0.36, s)
-					tgt_pelvis_ry = lerpf(-0.52, 0.38, s)
-					tgt_torso_rx = 0.34 * s
-					tgt_torso_ry = lerpf(-0.48, 0.42, s)
+					tgt_pelvis_y -= 0.14; tgt_pelvis_z = lerpf(-0.14, 0.36, s)
+					tgt_pelvis_ry = lerpf(-0.52, 0.38, s); tgt_torso_rx = 0.34 * s; tgt_torso_ry = lerpf(-0.48, 0.42, s)
 					tgt_head_ry = lerpf(0.85, -0.68, s)
 					tgt_leg_l_rx = lerpf(-0.42, -0.72, s); tgt_leg_r_rx = lerpf(0.48, 0.76, s)
-					tgt_arm_r_rx = lerpf(-0.18, -1.52, s)
-					tgt_arm_r_ry = lerpf(-0.42, 0.12, s)
-					tgt_hand_rx = lerpf(0.85, 1.48, s)
-					tgt_arm_l_rx = 0.82 * s
-					tgt_cape_rx = 0.96
+					tgt_arm_r_rx = lerpf(-0.18, -1.48, s); tgt_arm_r_ry = lerpf(-0.42, 0.12, s); tgt_elbow_r_rx = lerpf(-1.10, -0.05, s)
+					tgt_hand_rx = lerpf(0.85, 1.48, s); tgt_arm_l_rx = 0.82 * s; tgt_cape_rx = 0.96
 				else:
 					var r := _ease_out_cubic((au - 0.66) / 0.34)
-					tgt_pelvis_y -= lerpf(0.14, 0.0, r)
-					tgt_pelvis_z = lerpf(0.36, 0.0, r)
-					tgt_pelvis_ry = lerpf(0.38, 0.0, r)
-					tgt_torso_rx = lerpf(0.34, 0.0, r)
-					tgt_torso_ry = lerpf(0.42, 0.0, r)
+					tgt_pelvis_y -= lerpf(0.14, 0.0, r); tgt_pelvis_z = lerpf(0.36, 0.0, r)
+					tgt_pelvis_ry = lerpf(0.38, 0.0, r); tgt_torso_rx = lerpf(0.34, 0.0, r); tgt_torso_ry = lerpf(0.42, 0.0, r)
 					tgt_head_ry = lerpf(-0.68, 0.0, r)
 					tgt_leg_l_rx = lerpf(-0.72, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.76, tgt_leg_r_rx, r)
-					tgt_arm_r_rx = lerpf(-1.52, -0.44, r)
-					tgt_hand_rx = lerpf(1.48, 0.0, r)
-					tgt_arm_l_rx = lerpf(0.82, 0.24, r)
-			_: # Full-body Pickaxe / Axe / Shovel Mining & Chopping Swing!
+					tgt_arm_r_rx = lerpf(-1.48, -0.34, r); tgt_elbow_r_rx = lerpf(-0.05, -0.54, r)
+					tgt_hand_rx = lerpf(1.48, 0.0, r); tgt_arm_l_rx = lerpf(0.82, 0.16, r)
+			_: # Crisp Pickaxe / Axe / Shovel Mining Strike with real elbow arc!
 				if au < 0.34:
 					var w := _ease_in_back(au / 0.34)
-					tgt_pelvis_y += 0.04 * w
-					tgt_pelvis_z = -0.06 * w
-					tgt_pelvis_ry = -0.24 * w
-					tgt_torso_rx = -0.24 * w
-					tgt_torso_ry = -0.26 * w
-					tgt_head_ry = 0.42 * w
-					tgt_leg_l_rx = -0.20 * w; tgt_leg_r_rx = 0.24 * w
-					tgt_arm_r_rx = lerpf(-0.44, -2.65, w)
-					tgt_arm_l_rx = lerpf(0.10, -0.95, w)
+					tgt_pelvis_y += 0.04 * w; tgt_pelvis_z = -0.06 * w
+					tgt_pelvis_ry = -0.22 * w; tgt_torso_rx = -0.22 * w; tgt_torso_ry = -0.24 * w
+					tgt_head_ry = 0.38 * w
+					tgt_arm_r_rx = lerpf(-0.34, -2.42, w); tgt_elbow_r_rx = lerpf(-0.54, -0.92, w)
+					tgt_arm_l_rx = lerpf(0.10, -0.92, w); tgt_elbow_l_rx = -0.52 * w
 					tgt_hand_rx = -0.15 * w
 				elif au < 0.62:
 					var s := _ease_out_expo((au - 0.34) / 0.28)
-					tgt_pelvis_y -= lerpf(-0.04, 0.12, s)
-					tgt_pelvis_z = lerpf(-0.06, 0.16, s)
-					tgt_pelvis_ry = lerpf(-0.24, 0.26, s)
-					tgt_torso_rx = lerpf(-0.24, 0.34, s)
-					tgt_torso_ry = lerpf(-0.26, 0.26, s)
-					tgt_head_ry = lerpf(0.42, -0.42, s)
-					tgt_leg_l_rx = lerpf(-0.20, -0.42, s); tgt_leg_r_rx = lerpf(0.24, 0.46, s)
-					tgt_arm_r_rx = lerpf(-2.65, -1.05, s)
-					tgt_arm_l_rx = lerpf(-0.95, 0.48, s)
+					tgt_pelvis_y -= lerpf(-0.04, 0.12, s); tgt_pelvis_z = lerpf(-0.06, 0.16, s)
+					tgt_pelvis_ry = lerpf(-0.22, 0.24, s); tgt_torso_rx = lerpf(-0.22, 0.32, s); tgt_torso_ry = lerpf(-0.24, 0.24, s)
+					tgt_head_ry = lerpf(0.38, -0.38, s)
+					tgt_arm_r_rx = lerpf(-2.42, -0.96, s); tgt_elbow_r_rx = lerpf(-0.92, -0.14, s)
+					tgt_arm_l_rx = lerpf(-0.92, 0.44, s); tgt_elbow_l_rx = -0.30
 					tgt_hand_rx = lerpf(-0.15, 0.22, s)
 				else:
 					var r := _ease_out_cubic((au - 0.62) / 0.38)
-					tgt_pelvis_y -= lerpf(0.12, 0.0, r)
-					tgt_pelvis_z = lerpf(0.16, 0.0, r)
-					tgt_pelvis_ry = lerpf(0.26, 0.0, r)
-					tgt_torso_rx = lerpf(0.34, 0.0, r)
-					tgt_torso_ry = lerpf(0.26, 0.0, r)
-					tgt_head_ry = lerpf(-0.42, 0.0, r)
-					tgt_leg_l_rx = lerpf(-0.42, tgt_leg_l_rx, r); tgt_leg_r_rx = lerpf(0.46, tgt_leg_r_rx, r)
-					tgt_arm_r_rx = lerpf(-1.05, -0.44, r)
-					tgt_arm_l_rx = lerpf(0.48, 0.24, r)
+					tgt_pelvis_y -= lerpf(0.12, 0.0, r); tgt_pelvis_z = lerpf(0.16, 0.0, r)
+					tgt_pelvis_ry = lerpf(0.24, 0.0, r); tgt_torso_rx = lerpf(0.32, 0.0, r); tgt_torso_ry = lerpf(0.24, 0.0, r)
+					tgt_head_ry = lerpf(-0.38, 0.0, r)
+					tgt_arm_r_rx = lerpf(-0.96, -0.34, r); tgt_elbow_r_rx = lerpf(-0.14, -0.54, r)
+					tgt_arm_l_rx = lerpf(0.44, 0.16, r); tgt_elbow_l_rx = lerpf(-0.30, -0.32, r)
 					tgt_hand_rx = lerpf(0.22, 0.0, r)
 
-	var k := clampf(delta * (26.0 if _attack_t > 0.0 else 15.0), 0.0, 1.0)
+	# Frame-rate-independent exponential damping (consistent silky motion at 30/60/120 FPS!)
+	var rate := 28.0 if _attack_t > 0.0 else 16.0
+	var k := 1.0 - exp(-rate * delta)
 	pelvis.position.y = lerpf(pelvis.position.y, tgt_pelvis_y, k)
 	pelvis.position.z = lerpf(pelvis.position.z, tgt_pelvis_z, k)
 	pelvis.rotation.x = tgt_pelvis_rx if state == "roll" else lerpf(pelvis.rotation.x, tgt_pelvis_rx, k)
@@ -1186,10 +1202,18 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 	arm_r.rotation.x = lerpf(arm_r.rotation.x, tgt_arm_r_rx, k)
 	arm_r.rotation.y = lerpf(arm_r.rotation.y, tgt_arm_r_ry, k)
 	arm_r.rotation.z = lerpf(arm_r.rotation.z, tgt_arm_r_rz, k)
+	if forearm_l != null:
+		forearm_l.rotation.x = lerpf(forearm_l.rotation.x, tgt_elbow_l_rx, k)
+	if forearm_r != null:
+		forearm_r.rotation.x = lerpf(forearm_r.rotation.x, tgt_elbow_r_rx, k)
 	if hand_socket != null:
 		hand_socket.rotation.x = lerpf(hand_socket.rotation.x, tgt_hand_rx, k)
 		hand_socket.rotation.y = lerpf(hand_socket.rotation.y, tgt_hand_ry, k)
 		hand_socket.rotation.z = lerpf(hand_socket.rotation.z, tgt_hand_rz, k)
 	leg_l.rotation.x = lerpf(leg_l.rotation.x, tgt_leg_l_rx, k)
 	leg_r.rotation.x = lerpf(leg_r.rotation.x, tgt_leg_r_rx, k)
+	if shin_l != null:
+		shin_l.rotation.x = lerpf(shin_l.rotation.x, tgt_knee_l_rx, k)
+	if shin_r != null:
+		shin_r.rotation.x = lerpf(shin_r.rotation.x, tgt_knee_r_rx, k)
 	cape_pivot.rotation.x = lerpf(cape_pivot.rotation.x, tgt_cape_rx, k)

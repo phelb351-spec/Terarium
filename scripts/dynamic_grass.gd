@@ -21,7 +21,21 @@ var _tiles: Dictionary = {}
 var _pool: Array[Dictionary] = []
 var _build_queue: Array[Vector2i] = []
 var _last_center_tile := Vector2i(999999, 999999)
+var _clearings: Array[Dictionary] = [] # [{pos: Vector2, r2: float}]
 var tiles_visible_count := 0
+
+func add_clearing(world_pos: Vector3, radius := 1.45) -> void:
+	var p2 := Vector2(world_pos.x, world_pos.z)
+	_clearings.append({"pos": p2, "r2": radius * radius})
+	# Rebuild any loaded tiles overlapping the clearing immediately!
+	var r_i := int(ceil(radius)) + 1
+	var seen: Dictionary = {}
+	for dx in [-r_i, 0, r_i]:
+		for dz in [-r_i, 0, r_i]:
+			var tc := Vector2i(floori((world_pos.x + float(dx)) / TILE_SIZE), floori((world_pos.z + float(dz)) / TILE_SIZE))
+			if _tiles.has(tc) and not seen.has(tc):
+				seen[tc] = true
+				_rebuild_tile_existing(tc)
 
 func initialize(start_pos: Vector3, world_ref: Node) -> void:
 	name = "HytaleFloraCarpet"
@@ -35,8 +49,8 @@ func initialize(start_pos: Vector3, world_ref: Node) -> void:
 	_flora_mat.set_shader_parameter("sun_dir", WorldMath.SUN_DIR)
 	_flora_mat.set_shader_parameter("wind_strength", 0.08)
 	_flora_mat.set_shader_parameter("hero_push", 0.90)
-	_flora_mat.set_shader_parameter("fade_start", 44.0)
-	_flora_mat.set_shader_parameter("fade_end", 68.0)
+	_flora_mat.set_shader_parameter("fade_start", 36.0)
+	_flora_mat.set_shader_parameter("fade_end", 56.0)
 	_flora_mat.set_shader_parameter("fog_color", Color(0.56, 0.82, 0.96))
 	_flora_mat.set_shader_parameter("fog_start", 74.0)
 	_flora_mat.set_shader_parameter("fog_end", 158.0)
@@ -189,7 +203,108 @@ func _fill_mmi(mmi: MultiMeshInstance3D, xforms: Array[Transform3D]) -> void:
 		mm.set_instance_transform(i, xforms[i])
 	mmi.visible = not xforms.is_empty()
 
+func on_voxel_changed(wx: int, _wy: int, wz: int, _old_id := 0, _new_id := 0) -> void:
+	var tc := Vector2i(floori(float(wx) / TILE_SIZE), floori(float(wz) / TILE_SIZE))
+	if _tiles.has(tc):
+		_rebuild_tile_existing(tc)
+
+func _rebuild_tile_existing(tc: Vector2i) -> void:
+	var old_rec: Dictionary = _tiles[tc]
+	_tiles.erase(tc)
+	_pool.append(old_rec)
+	_build_tile_now(tc)
+
 func _build_tile_now(tc: Vector2i) -> void:
+	var ox := tc.x * int(TILE_SIZE)
+	var oz := tc.y * int(TILE_SIZE)
+	var grass_x: Array[Transform3D] = []
+	var bush_x: Array[Transform3D] = []
+	var daisy_x: Array[Transform3D] = []
+	var lav_x: Array[Transform3D] = []
+
+	var has_cm := (_world != null and _world.has_method("get_top_surface_info"))
+	var wg_ctx: WorldGenContext = _world.get("ctx") as WorldGenContext if _world != null else null
+	var col_cache: ColumnCache = wg_ctx.get_or_build_column(tc.x, tc.y) if wg_ctx != null else null
+	var loaded_samples := 0
+	var biome_eligible := 0
+	var avg_y := 0.0
+	var avg_cnt := 0
+
+	for lz in range(int(TILE_SIZE)):
+		var wz := oz + lz
+		for lx in range(int(TILE_SIZE)):
+			var wx := ox + lx
+			if col_cache != null:
+				var bid := col_cache.get_biome(lx, lz)
+				if bid != BiomeDef.ZONE1_EMERALD and bid != BiomeDef.ZONE1_AUTUMN:
+					continue
+			biome_eligible += 1
+
+			var h := 0.0
+			var top_vid := VoxelIds.EMERALD_GRASS
+			if has_cm:
+				var info: Dictionary = _world.call("get_top_surface_info", wx, wz)
+				if not bool(info["loaded"]):
+					continue
+				loaded_samples += 1
+				top_vid = int(info["vid"])
+				if not VoxelIds.is_grass_top(top_vid):
+					continue
+				h = float(info["y"])
+			else:
+				h = WorldMath.get_height(float(wx) + 0.5, float(wz) + 0.5)
+				if h <= float(WorldGenContext.SEA_LEVEL) + 1.0:
+					continue
+
+			avg_y += h
+			avg_cnt += 1
+			var fx := float(wx) + 0.5
+			var fz := float(wz) + 0.5
+
+			# Keep immediate spawn center and campfire clearings free of clipping flora!
+			if Vector2(fx - WorldMath.PLAYER_SPAWN_XZ.x, fz - WorldMath.PLAYER_SPAWN_XZ.y).length() < 2.2:
+				continue
+			if not _clearings.is_empty():
+				var in_clear := false
+				for cl in _clearings:
+					var cp: Vector2 = cl["pos"]
+					var ddx := fx - cp.x
+					var ddz := fz - cp.y
+					if ddx * ddx + ddz * ddz <= float(cl["r2"]):
+						in_clear = true
+						break
+				if in_clear:
+					continue
+
+			# Lush, organic Hytale meadow distribution (dense rolling tufts + wildflower patches + berry bushes!)
+			var clump := sin(fx * 0.16 + cos(fz * 0.14) * 1.4) * cos(fz * 0.17 - sin(fx * 0.13) * 1.2)
+			var r := _hash_cell(wx, wz, 17)
+			var yaw := _hash_cell(wx, wz, 29) * TAU
+			var jx := (_hash_cell(wx, wz, 41) - 0.5) * 0.42
+			var jz := (_hash_cell(wx, wz, 53) - 0.5) * 0.42
+			var pos := Vector3(fx + jx, h - 0.02, fz + jz)
+
+			if r < (0.58 + clump * 0.24):
+				var sx := 0.85 + _hash_cell(wx, wz, 61) * 0.42
+				var sy := 0.65 + _hash_cell(wx, wz, 71) * 0.62
+				grass_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, sx)), pos))
+			elif clump > 0.18 and r > 0.905:
+				var bs := 0.78 + _hash_cell(wx, wz, 83) * 0.40
+				bush_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(bs, bs, bs)), pos))
+			elif r > 0.855 and r <= 0.885:
+				var ds := 0.82 + _hash_cell(wx, wz, 97) * 0.34
+				daisy_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(ds, ds, ds)), pos))
+			elif r > 0.825 and r <= 0.855:
+				var ls := 0.84 + _hash_cell(wx, wz, 109) * 0.34
+				lav_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(ls, ls, ls)), pos))
+
+	# If chunks for this grass tile haven't streamed in yet, re-queue to retry once chunks arrive!
+	# (Non-grass biomes like Desert/Tundra have biome_eligible == 0 and finish immediately.)
+	if has_cm and biome_eligible >= 32 and loaded_samples < 32:
+		if not _build_queue.has(tc) and _build_queue.size() < 32:
+			_build_queue.append(tc)
+		return
+
 	var rec: Dictionary
 	if not _pool.is_empty():
 		rec = _pool.pop_back()
@@ -206,60 +321,11 @@ func _build_tile_now(tc: Vector2i) -> void:
 			"center": Vector3.ZERO,
 		}
 
-	var ox := tc.x * int(TILE_SIZE)
-	var oz := tc.y * int(TILE_SIZE)
-	var grass_x: Array[Transform3D] = []
-	var bush_x: Array[Transform3D] = []
-	var daisy_x: Array[Transform3D] = []
-	var lav_x: Array[Transform3D] = []
-
-	var wg_ctx: WorldGenContext = _world.get("ctx") as WorldGenContext if _world != null else null
-	var col_cache: ColumnCache = wg_ctx.get_or_build_column(tc.x, tc.y) if wg_ctx != null else null
-
-	for lz in range(int(TILE_SIZE)):
-		var wz := oz + lz
-		for lx in range(int(TILE_SIZE)):
-			var wx := ox + lx
-			if col_cache != null:
-				var bid := col_cache.get_biome(lx, lz)
-				if bid != BiomeDef.ZONE1_EMERALD and bid != BiomeDef.ZONE1_AUTUMN:
-					continue
-			var fx := float(wx) + 0.5
-			var fz := float(wz) + 0.5
-			var h: float = float(_world.call("sample_height_fast", fx, fz)) if (_world != null and _world.has_method("sample_height_fast")) else WorldMath.get_height(fx, fz)
-			if h <= float(WorldGenContext.SEA_LEVEL) + 1.5 or h >= 54.0:
-				continue
-
-			# Natural Hytale clumping wave (lush meadow clusters + open velvet terraces!)
-			var clump := sin(fx * 0.22 + cos(fz * 0.19) * 1.6) * cos(fz * 0.21 - sin(fx * 0.17) * 1.4)
-			var r := _hash_cell(wx, wz, 17)
-			var yaw := _hash_cell(wx, wz, 29) * TAU
-			var jx := (_hash_cell(wx, wz, 41) - 0.5) * 0.34
-			var jz := (_hash_cell(wx, wz, 53) - 0.5) * 0.34
-			var pos := Vector3(fx + jx, h, fz + jz)
-
-			if Vector2(fx - WorldMath.PLAYER_SPAWN_XZ.x, fz - WorldMath.PLAYER_SPAWN_XZ.y).length() < 2.4:
-				continue
-
-			if clump > -0.15 and r < (0.42 + clump * 0.30):
-				var sx := 0.82 + _hash_cell(wx, wz, 61) * 0.38
-				var sy := 0.68 + _hash_cell(wx, wz, 71) * 0.58
-				grass_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, sx)), pos))
-			elif clump > 0.24 and r > 0.912:
-				var bs := 0.80 + _hash_cell(wx, wz, 83) * 0.44
-				bush_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(bs, bs, bs)), pos))
-			elif r > 0.875 and r <= 0.898:
-				var ds := 0.85 + _hash_cell(wx, wz, 97) * 0.32
-				daisy_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(ds, ds, ds)), pos))
-			elif r > 0.852 and r <= 0.875:
-				var ls := 0.88 + _hash_cell(wx, wz, 109) * 0.32
-				lav_x.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(ls, ls, ls)), pos))
-
 	_fill_mmi(rec["g_mmi"] as MultiMeshInstance3D, grass_x)
 	_fill_mmi(rec["b_mmi"] as MultiMeshInstance3D, bush_x)
 	_fill_mmi(rec["d_mmi"] as MultiMeshInstance3D, daisy_x)
 	_fill_mmi(rec["l_mmi"] as MultiMeshInstance3D, lav_x)
 
-	var mid_h: float = float(_world.call("sample_height_fast", float(ox) + 8.0, float(oz) + 8.0)) if (_world != null and _world.has_method("sample_height_fast")) else 36.0
+	var mid_h := (avg_y / float(avg_cnt)) if avg_cnt > 0 else 36.0
 	rec["center"] = Vector3(float(ox) + 8.0, mid_h, float(oz) + 8.0)
 	_tiles[tc] = rec

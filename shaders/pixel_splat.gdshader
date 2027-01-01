@@ -16,8 +16,10 @@ render_mode unshaded, fog_disabled, cull_disabled, depth_draw_always;
 // =========================================================================
 
 uniform vec3 sun_dir = vec3(0.68, 0.62, 0.38);
-uniform float dither_amount : hint_range(0.0, 1.0) = 0.88;
+uniform float dither_amount : hint_range(0.0, 1.0) = 0.92;
 uniform float flash_white : hint_range(0.0, 1.0) = 0.0;
+uniform float art_pixel_scale : hint_range(1.0, 4.0) = 2.0;
+uniform float palette_steps : hint_range(4.0, 16.0) = 6.0;
 
 varying vec3 v_base_col;
 varying vec3 v_world_normal;
@@ -35,6 +37,16 @@ float bayer4x4(vec2 p) {
 		15.0/16.0, 7.0/16.0, 13.0/16.0,  5.0/16.0
 	);
 	return m[idx];
+}
+
+// Quantizes arbitrary 24-bit splat colors into crisp cohesive retro palette clusters!
+vec3 quantize_palette(vec3 c, float steps) {
+	float lum = dot(c, vec3(0.299, 0.587, 0.114));
+	float q_lum = floor(lum * steps + 0.5) / steps;
+	vec3 ratio = c / max(lum, 0.001);
+	vec3 snapped = clamp(ratio * q_lum, vec3(0.0), vec3(1.0));
+	// Also snap RGB channels mildly so hue drift collapses into tight swatches
+	return floor(snapped * (steps + 1.0) + 0.5) / (steps + 1.0);
 }
 
 void vertex() {
@@ -76,26 +88,39 @@ void vertex() {
 }
 
 void fragment() {
-	// Hard-pixel circular Gaussian Splat footprint (ZERO blur, solid crisp pixel clusters!)
+	// 1) HARD PIXELS: Crisp tight rounded-disc Gaussian Splat footprint (ZERO blur, ZERO soft fade!)
 	vec2 p = UV * 2.0 - 1.0;
 	float r2 = dot(p, p);
-	float bayer = bayer4x4(FRAGCOORD.xy);
-
-	// Clean hard-pixel circular Gaussian Splat disc (ZERO rim stipple holes!)
-	if (r2 > 1.0) {
+	if (r2 > 0.94) {
 		discard;
 	}
 
+	// Lock Bayer 4x4 strictly to the downsampled art-pixel grid so 2x2 supersampling NEVER scrambles dithering!
+	vec2 art_coord = floor(FRAGCOORD.xy / max(art_pixel_scale, 1.0));
+	float bayer = bayer4x4(art_coord);
+
+	// Soften extreme chroma noise from raw photogrammetry/AI splats while keeping cohesive hues
+	float luma = dot(v_base_col, vec3(0.299, 0.587, 0.114));
+	vec3 pal_col = mix(vec3(luma), v_base_col, 0.90);
+	pal_col = quantize_palette(pal_col, max(palette_steps, 7.0));
+
 	if (v_is_emissive > 0.5) {
-		// Smooth luminous pixel-art core / eyes / lantern / wisp preserving baked 3D gradient
-		vec3 glow = v_base_col * (0.98 + (bayer - 0.5) * 0.05);
+		// 3) DITHERED GLOW (lantern / core / eyes): crisp quantized luminance steps with Bayer stipple!
+		float g_lvl = clamp(1.02 - r2 * 0.22, 0.0, 1.0) * 2.0;
+		int gi = int(floor(g_lvl));
+		float gf = fract(g_lvl);
+		int gband = (gf > mix(0.5, bayer, 0.80)) ? min(gi + 1, 2) : gi;
+		vec3 glow = pal_col * (gband == 0 ? 0.88 : (gband == 1 ? 1.02 : 1.15));
+		if (gband == 2) {
+			glow = mix(glow, vec3(1.0, 0.98, 0.88), 0.18);
+		}
 		ALBEDO = clamp(glow, vec3(0.0), vec3(1.0));
 	} else {
-		// Clean 3D normal shading preserving authentic hand-painted turnaround palette without random speckle!
+		// 3) ORDERED BAYER 4x4 SHADOW DITHERING ("pontilhado") across a crisp cohesive 4-tone ramp!
 		vec3 wn = normalize(v_world_normal);
 		float ndl = dot(wn, normalize(sun_dir));
-		float hemi = wn.y * 0.14 + 0.08;
-		float shade = clamp(ndl * 0.44 + 0.54 + hemi, 0.0, 1.0);
+		float hemi = wn.y * 0.15 + 0.08;
+		float shade = clamp(ndl * 0.46 + 0.54 + hemi, 0.0, 1.0);
 
 		float scaled = shade * 3.0;
 		int low_i = int(floor(scaled));
@@ -103,20 +128,23 @@ void fragment() {
 		float frac = fract(scaled);
 		int band = (frac > mix(0.5, bayer, dither_amount)) ? high_i : low_i;
 
-		// Subtle hue-shifted retro pixel-art tone ladder centered around 1.0 (true artwork color!)
-		vec3 col = v_base_col;
+		vec3 col = pal_col;
 		if (band == 0) {
-			col = v_base_col * vec3(0.70, 0.72, 0.84);
+			// Cool indigo-violet pixel-art shadow (readable without crushing into mud)
+			col = pal_col * vec3(0.58, 0.60, 0.78);
 		} else if (band == 1) {
-			col = v_base_col * vec3(0.88, 0.89, 0.94);
+			// Cool mid shadow
+			col = pal_col * vec3(0.80, 0.82, 0.92);
 		} else if (band == 2) {
-			col = v_base_col * vec3(1.01, 1.01, 1.00);
+			// True palette midtone
+			col = pal_col * vec3(1.00, 1.00, 0.99);
 		} else {
-			col = mix(v_base_col * vec3(1.12, 1.10, 1.04), vec3(1.0, 0.99, 0.93), 0.14);
+			// Warm sunlit cream highlight
+			col = mix(pal_col * vec3(1.12, 1.09, 1.02), vec3(1.0, 0.97, 0.89), 0.12);
 		}
 
 		if (flash_white > 0.05) {
-			col = mix(col, vec3(1.0, 1.0, 1.0), flash_white);
+			col = mix(col, vec3(1.0, 0.96, 0.90), flash_white);
 		}
 		ALBEDO = clamp(col, vec3(0.0), vec3(1.0));
 	}

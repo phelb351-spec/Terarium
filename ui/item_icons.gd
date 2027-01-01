@@ -87,6 +87,8 @@ static func get_icon(item_id: String) -> Texture2D:
 				var inside := (y >= 16 and y <= 28 and x >= 10 and x <= 54) or (y > 28 and y <= 40 and x >= 22 and x <= 42) or (y > 40 and y <= 50 and x >= 14 and x <= 50)
 				if not inside:
 					out.set_pixel(x, y, Color(0, 0, 0, 0))
+	elif kind in ["helmet", "chestplate", "leggings", "boots"]:
+		out = _draw_armor_icon(kind, col)
 	elif kind in ["wood", "stone", "stick", "coal", "torch", "furnace", "fiber", "mushroom", "apple", "bread", "chest"]:
 		out = _load_base(kind).duplicate() as Image
 	elif kind == "block":
@@ -102,6 +104,44 @@ static func get_icon(item_id: String) -> Texture2D:
 	var tex := ImageTexture.create_from_image(out)
 	_cache[item_id] = tex
 	return tex
+
+static func _draw_armor_icon(kind: String, base_col: Color) -> Image:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var hi := base_col.lightened(0.28)
+	var sh := base_col.darkened(0.32)
+	var ink := Color(0.08, 0.07, 0.12, 1.0)
+	var inside := func(x: int, y: int) -> bool:
+		if kind == "helmet":
+			var dome := (y >= 12 and y <= 46 and x >= 14 and x <= 50 and (float((x - 32) * (x - 32)) / 324.0 + float((y - 30) * (y - 30)) / 324.0) <= 1.05)
+			var visor := (y >= 28 and y <= 36 and x >= 20 and x <= 44)
+			var notch := (y >= 36 and y <= 46 and x >= 26 and x <= 38)
+			return dome and not visor and not notch
+		elif kind == "chestplate":
+			var body := (y >= 16 and y <= 50 and x >= 18 and x <= 46)
+			var shoulders := (y >= 12 and y <= 30 and ((x >= 8 and x <= 20) or (x >= 44 and x <= 56)))
+			var neck := (y >= 12 and y <= 20 and x >= 26 and x <= 38)
+			return (body or shoulders) and not neck
+		elif kind == "leggings":
+			var belt := (y >= 12 and y <= 22 and x >= 16 and x <= 48)
+			var leg_l := (y > 22 and y <= 52 and x >= 16 and x <= 29)
+			var leg_r := (y > 22 and y <= 52 and x >= 35 and x <= 48)
+			return belt or leg_l or leg_r
+		else: # boots
+			var boot_l := (y >= 18 and y <= 48 and x >= 14 and x <= 26) or (y >= 38 and y <= 50 and x >= 10 and x <= 27)
+			var boot_r := (y >= 18 and y <= 48 and x >= 38 and x <= 50) or (y >= 38 and y <= 50 and x >= 37 and x <= 54)
+			return boot_l or boot_r
+	# Pixelated 32x32 grid upscaled 2x for crisp retro icon silhouette!
+	for gy in range(0, 64, 2):
+		for gx in range(0, 64, 2):
+			if not bool(inside.call(gx, gy)):
+				continue
+			var edge: bool = (not bool(inside.call(gx - 2, gy))) or (not bool(inside.call(gx + 2, gy))) or (not bool(inside.call(gx, gy - 2))) or (not bool(inside.call(gx, gy + 2)))
+			var col_out: Color = ink if edge else (hi if (gx + gy < 62 and (gx % 4 == 0 or gy < 28)) else (sh if (gy > 38 or gx > 40) else base_col))
+			for dy in range(2):
+				for dx in range(2):
+					img.set_pixel(gx + dx, gy + dy, col_out)
+	return img
 
 static func _tint_image_preserve_wood(img: Image, target: Color, preserve_wood: bool) -> void:
 	var th := target.h

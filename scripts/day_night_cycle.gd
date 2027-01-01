@@ -25,7 +25,7 @@ var paused := false
 
 var _sun_light: DirectionalLight3D
 var _world_env: WorldEnvironment
-var _sky_mat: ProceduralSkyMaterial
+var _sky_mat: Material
 var _follow_target: Node3D
 var _hero_ref: Node3D
 var _chunk_manager_ref: Node
@@ -53,11 +53,13 @@ func setup(sun_light: DirectionalLight3D, world_env: WorldEnvironment, follow_ta
 		var env := _world_env.environment
 		if env.sky == null:
 			env.sky = Sky.new()
-		if env.sky.sky_material is ProceduralSkyMaterial:
-			_sky_mat = env.sky.sky_material as ProceduralSkyMaterial
+		if env.sky.sky_material is ShaderMaterial or env.sky.sky_material is ProceduralSkyMaterial:
+			_sky_mat = env.sky.sky_material
 		else:
-			_sky_mat = ProceduralSkyMaterial.new()
-			env.sky.sky_material = _sky_mat
+			var sm := ShaderMaterial.new()
+			sm.shader = load("res://shaders/stylized_sky.gdshader")
+			env.sky.sky_material = sm
+			_sky_mat = sm
 		env.background_mode = Environment.BG_SKY
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 
@@ -161,10 +163,10 @@ func _process(delta: float) -> void:
 	elif prev < 6.0 and current_hour >= 6.0:
 		pass
 
-	_apply_lighting()
 	_hud_emit_timer += delta
-	if _hud_emit_timer >= 0.45:
+	if _hud_emit_timer >= 0.25:
 		_hud_emit_timer = 0.0
+		_apply_lighting()
 		_emit_clock()
 
 func _emit_clock() -> void:
@@ -278,11 +280,21 @@ func _apply_lighting() -> void:
 	var day_factor := clampf(smoothstep(-0.08, 0.22, sun_dir.y), 0.0, 1.0)
 	var night_factor := 1.0 - day_factor
 
-	if _sky_mat != null:
-		_sky_mat.sky_top_color = sky_top
-		_sky_mat.sky_horizon_color = sky_hor
-		_sky_mat.ground_horizon_color = sky_hor.darkened(0.32)
-		_sky_mat.ground_bottom_color = sky_top.darkened(0.70)
+	if _sky_mat is ShaderMaterial:
+		var ssm := _sky_mat as ShaderMaterial
+		ssm.set_shader_parameter("zenith_color", sky_top)
+		ssm.set_shader_parameter("mid_sky_color", sky_top.lerp(sky_hor, 0.42))
+		ssm.set_shader_parameter("horizon_color", sky_hor)
+		ssm.set_shader_parameter("sun_color", light_col.lerp(Color(1.0, 0.98, 0.88), 0.4))
+		ssm.set_shader_parameter("sun_halo_color", sky_hor.lerp(light_col, 0.55))
+		ssm.set_shader_parameter("cloud_color", Color(0.18, 0.24, 0.38).lerp(Color(1.0, 0.98, 0.94), day_factor))
+		ssm.set_shader_parameter("day_factor", day_factor)
+	elif _sky_mat is ProceduralSkyMaterial:
+		var psm := _sky_mat as ProceduralSkyMaterial
+		psm.sky_top_color = sky_top
+		psm.sky_horizon_color = sky_hor
+		psm.ground_horizon_color = sky_hor.darkened(0.32)
+		psm.ground_bottom_color = sky_top.darkened(0.70)
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
 		env.ambient_light_color = amb_col

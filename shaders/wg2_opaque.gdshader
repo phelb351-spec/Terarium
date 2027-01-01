@@ -63,8 +63,7 @@ void light() {
 		if (LIGHT_IS_DIRECTIONAL) {
 			float ndl = dot(NORMAL, LIGHT);
 			float sun_face = smoothstep(-0.08, 0.30, ndl);
-			float cloud_s = texture(macro_wash, v_world_pos.xz * 0.0065 + vec2(TIME * 0.004, TIME * 0.002)).g;
-			float cloud_mod = mix(0.88, 1.04, smoothstep(0.28, 0.72, cloud_s));
+			float cloud_mod = 0.96 + 0.04 * sin(v_world_pos.x * 0.045 + v_world_pos.z * 0.032 + TIME * 0.14);
 			float lit_mask = sun_face * ATTENUATION;
 			vec3 sh_c = mix(tod_shadow * 0.65, tod_shadow, v_cave_dim);
 			vec3 sn_c = mix(tod_light * 0.55, tod_light * cloud_mod, v_cave_dim);
