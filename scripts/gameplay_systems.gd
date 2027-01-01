@@ -13,6 +13,7 @@ extends Node3D
 var hero: RockHero
 var chunk_manager: ChunkManager
 var pixel_enemies: PixelEnemies
+var dynamic_grass_ref: DynamicGrass
 var game_data: GameData
 var hud: GameHUD
 var inventory_ui: InventoryUI
@@ -21,10 +22,11 @@ var _sel_box: MeshInstance3D
 var _crack_box: MeshInstance3D
 var _crack_mats: Array[StandardMaterial3D] = []
 var _mine_target: Vector3i = Vector3i(999999, 999999, 999999)
-var _mine_target_kind := "" # "voxel" | "tree" | "prop"
+var _mine_target_kind := "" # "voxel" | "tree" | "prop" | "flora"
 var _mine_tree_key := Vector2i(999999, 999999)
 var _mine_tree_idx := -1
 var _mine_prop_idx := -1
+var _mine_flora_cell := Vector2i(999999, 999999)
 var _mine_progress := 0.0
 var _mine_chip_timer := 0.0
 var _mine_swing_timer := 0.0
@@ -37,9 +39,11 @@ var _float_pool: Array[Label3D] = []
 var _debris_bursts: Array[Dictionary] = [] # active particle nodes
 var _debris_pool: Array[CPUParticles3D] = []
 var _debris_mesh: BoxMesh
-var _loot_orbs: Array[Dictionary] = [] # active magnetic pickup cubes
-var _loot_pool: Array[MeshInstance3D] = []
+var _ground_drops: Array[Dictionary] = [] # real physical 3D items resting on voxel ground!
+var _drop_pool: Array[Node3D] = []
 var _loot_mesh: BoxMesh
+var _drop_shadow_mesh: PlaneMesh
+var _drop_shadow_mat: StandardMaterial3D
 var _ambient_motes: CPUParticles3D
 var _ambient_mat: StandardMaterial3D
 var _workbench_props: Array[Node3D] = []
@@ -94,10 +98,11 @@ const HOSTILE_TYPES := {
 	"mech_golem": 22,
 }
 
-func setup(p_hero: RockHero, p_cm: ChunkManager, p_enemies: PixelEnemies, p_data: GameData, p_hud: GameHUD, p_inv: InventoryUI) -> void:
+func setup(p_hero: RockHero, p_cm: ChunkManager, p_enemies: PixelEnemies, p_data: GameData, p_hud: GameHUD, p_inv: InventoryUI, p_grass: DynamicGrass = null) -> void:
 	hero = p_hero
 	chunk_manager = p_cm
 	pixel_enemies = p_enemies
+	dynamic_grass_ref = p_grass
 	game_data = p_data
 	hud = p_hud
 	inventory_ui = p_inv
@@ -122,6 +127,11 @@ func setup(p_hero: RockHero, p_cm: ChunkManager, p_enemies: PixelEnemies, p_data
 			spawn_damage_number(hero.position + Vector3(0.0, 2.05, 0.0), "-%d" % amt, Color("#FF5A5A"))
 	)
 
+func _get_dynamic_grass() -> DynamicGrass:
+	if dynamic_grass_ref == null and get_parent() != null:
+		dynamic_grass_ref = get_parent().get_node_or_null("HytaleFloraCarpet") as DynamicGrass
+	return dynamic_grass_ref
+
 func _init_ambient_motes() -> void:
 	# Soft glowing Hytale meadow pollen by day, warm golden fireflies at night (billboard circles, zero square boxes!)
 	_ambient_motes = CPUParticles3D.new()
@@ -136,7 +146,7 @@ func _init_ambient_motes() -> void:
 	_ambient_mat.albedo_color = Color(1.0, 0.94, 0.62, 0.68)
 	_ambient_motes.mesh = q
 	_ambient_motes.material_override = _ambient_mat
-	_ambient_motes.amount = 24
+	_ambient_motes.amount = 18
 	_ambient_motes.lifetime = 5.5
 	_ambient_motes.preprocess = 2.0
 	_ambient_motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
@@ -149,21 +159,43 @@ func _init_ambient_motes() -> void:
 	_ambient_motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_ambient_motes)
 
+func _create_drop_node() -> Node3D:
+	var root := Node3D.new()
+	root.visible = false
+	var cube := MeshInstance3D.new()
+	cube.name = "Cube"
+	var lmat := StandardMaterial3D.new()
+	lmat.roughness = 0.55
+	lmat.emission_enabled = true
+	lmat.emission_energy_multiplier = 0.32
+	cube.mesh = _loot_mesh
+	cube.material_override = lmat
+	cube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(cube)
+	var sh := MeshInstance3D.new()
+	sh.name = "Shadow"
+	sh.mesh = _drop_shadow_mesh
+	sh.material_override = _drop_shadow_mat
+	sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(sh)
+	add_child(root)
+	return root
+
 func _init_pools() -> void:
 	_debris_mesh = BoxMesh.new()
 	_debris_mesh.size = Vector3(0.09, 0.09, 0.09)
 	_loot_mesh = BoxMesh.new()
-	_loot_mesh.size = Vector3(0.22, 0.22, 0.22)
-	for _k in range(10):
-		var lm := MeshInstance3D.new()
-		var lmat := StandardMaterial3D.new()
-		lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		lm.mesh = _loot_mesh
-		lm.material_override = lmat
-		lm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		lm.visible = false
-		add_child(lm)
-		_loot_pool.append(lm)
+	_loot_mesh.size = Vector3(0.26, 0.26, 0.26)
+	_drop_shadow_mesh = PlaneMesh.new()
+	_drop_shadow_mesh.size = Vector2(0.38, 0.38)
+	_drop_shadow_mat = StandardMaterial3D.new()
+	_drop_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_drop_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_drop_shadow_mat.albedo_texture = _get_soft_circle_tex()
+	_drop_shadow_mat.albedo_color = Color(0.04, 0.08, 0.12, 0.42)
+
+	for _k in range(28):
+		_drop_pool.append(_create_drop_node())
 	for _i in range(6):
 		var p := CPUParticles3D.new()
 		var mat := StandardMaterial3D.new()
@@ -263,24 +295,59 @@ func _spawn_debris_burst(world_pos: Vector3, col: Color, amount := 12, speed := 
 	p.emitting = true
 	_debris_bursts.append({"node": p, "t": 0.62})
 
-func _spawn_loot_orb(world_pos: Vector3, col: Color, count := 1) -> void:
-	for k in range(count):
-		var lm: MeshInstance3D
-		if not _loot_pool.is_empty():
-			lm = _loot_pool.pop_back()
-		else:
-			return
-		var lmat := lm.material_override as StandardMaterial3D
+func spawn_ground_drop(world_pos: Vector3, item_id: String, qty := 1, col := Color(-1.0, 0.0, 0.0, 0.0), scatter_dir := Vector3.ZERO) -> void:
+	if item_id.is_empty() or qty <= 0:
+		return
+	var info: Dictionary = GameData.ITEMS.get(item_id, {})
+	var drop_col := col if col.r >= 0.0 else Color(String(info.get("col", "#C8C8C8")))
+	# Cap simultaneous physical drops gracefully (auto-collect oldest so items are never lost)
+	if _ground_drops.size() >= 36:
+		var oldest: Dictionary = _ground_drops[0]
+		_collect_ground_drop(0, oldest)
+	var node: Node3D = _drop_pool.pop_back() if not _drop_pool.is_empty() else _create_drop_node()
+	var cube := node.get_node_or_null("Cube") as MeshInstance3D
+	if cube != null:
+		var lmat := cube.material_override as StandardMaterial3D
 		if lmat != null:
-			lmat.albedo_color = col
-		var ang := float(k) * 2.1 + fposmod(float(Time.get_ticks_msec()) * 0.01, TAU)
-		lm.position = world_pos + Vector3(0.0, 0.15, 0.0)
-		lm.visible = true
-		_loot_orbs.append({
-			"node": lm,
-			"vel": Vector3(cos(ang) * 2.2, 4.4 + float(k) * 0.4, sin(ang) * 2.2),
-			"t": 0.0,
-		})
+			lmat.albedo_color = drop_col
+			lmat.emission = drop_col
+		cube.position = Vector3.ZERO
+	var sh := node.get_node_or_null("Shadow") as MeshInstance3D
+	if sh != null:
+		sh.position = Vector3(0.0, -0.18, 0.0)
+	var seed_f := float(Time.get_ticks_usec() % 10000) * 0.001 + float(_ground_drops.size()) * 1.73
+	var ang := fposmod(seed_f * 3.7, TAU)
+	var horiz := Vector3(cos(ang), 0.0, sin(ang)) * randf_range(1.35, 2.55)
+	if scatter_dir.length_squared() > 0.01:
+		var sd := Vector3(scatter_dir.x, 0.0, scatter_dir.z).normalized()
+		horiz = sd * randf_range(1.6, 3.0) + Vector3(-sd.z, 0.0, sd.x) * randf_range(-1.1, 1.1)
+	node.position = world_pos + Vector3(0.0, 0.35, 0.0)
+	node.visible = true
+	_ground_drops.append({
+		"node": node,
+		"item_id": item_id,
+		"qty": qty,
+		"vel": Vector3(horiz.x, randf_range(4.0, 5.2), horiz.z),
+		"age": 0.0,
+		"grounded": false,
+		"ground_y": world_pos.y,
+		"phase": ang,
+	})
+
+func _collect_ground_drop(idx: int, gd: Dictionary) -> void:
+	var item_id: String = String(gd["item_id"])
+	var qty: int = int(gd["qty"])
+	var node: Node3D = gd["node"] as Node3D
+	if is_instance_valid(node):
+		node.visible = false
+		_drop_pool.append(node)
+	_ground_drops.remove_at(idx)
+	if game_data != null:
+		game_data.add_item(item_id, qty)
+	if hud != null:
+		hud.refresh_hotbar()
+		var dname := String((GameData.ITEMS.get(item_id, {}) as Dictionary).get("name", item_id))
+		hud.show_toast("+%d %s" % [qty, dname], Color("#9EE8A4"))
 
 func _build_selection_box() -> void:
 	var im := ImmediateMesh.new()
@@ -448,10 +515,22 @@ func _reset_mining() -> void:
 	_mine_target = Vector3i(999999, 999999, 999999)
 	_mine_tree_idx = -1
 	_mine_prop_idx = -1
+	_mine_flora_cell = Vector2i(999999, 999999)
 	if _crack_box != null:
 		_crack_box.visible = false
 	if hud != null:
 		hud.update_mining_progress(0.0)
+
+func _spawn_flora_drop(kind: String, fpos: Vector3) -> void:
+	var burst_col := Color("#5EA844") if kind == "grass" else (Color("#D64B4B") if kind == "bush" else (Color("#F2F0DC") if kind == "daisy" else Color("#B484E8")))
+	_spawn_debris_burst(fpos + Vector3(0.0, 0.35, 0.0), burst_col, 8, 2.8)
+	if kind == "bush":
+		spawn_ground_drop(fpos, "apple", 1, Color("#D84838"))
+		spawn_ground_drop(fpos, "leaves", 1, Color("#4A8C38"))
+	elif kind == "daisy" or kind == "lavender":
+		spawn_ground_drop(fpos, "fiber", 1, burst_col)
+	else:
+		spawn_ground_drop(fpos, "fiber", 1, Color("#6AB44E"))
 
 func _process(delta: float) -> void:
 	if hero == null or chunk_manager == null:
@@ -460,11 +539,12 @@ func _process(delta: float) -> void:
 	if _hitstop_t > 0.0:
 		_hitstop_t = maxf(0.0, _hitstop_t - delta)
 
-	# 1. Unified Raycast: Voxels + Solid Breakable Tree Trunks + Interactive Placed Props!
+	# 1. Unified Raycast: Voxels + Solid Breakable Tree Trunks + Interactive Props + Breakable Flora!
 	var target_state := "idle" # "idle" | "block" | "mob"
 	var hit_vox: Dictionary = {"hit": false}
 	var hit_tree: Dictionary = {"hit": false}
 	var hit_prop: Dictionary = {"hit": false}
+	var hit_flora: Dictionary = {"hit": false}
 	var closest_kind := ""
 	var closest_dist := 99.0
 
@@ -475,6 +555,9 @@ func _process(delta: float) -> void:
 		hit_vox = chunk_manager.raycast_voxel(orig, fwd, 5.6)
 		hit_tree = chunk_manager.raycast_tree_trunk(orig, fwd, 5.2)
 		hit_prop = _raycast_placed_prop(orig, fwd, 5.2)
+		var dg := _get_dynamic_grass()
+		if dg != null:
+			hit_flora = dg.raycast_flora(orig, fwd, 4.6)
 
 		if bool(hit_vox.get("hit", false)):
 			var d := float(hit_vox["dist"])
@@ -488,6 +571,11 @@ func _process(delta: float) -> void:
 			var d := float(hit_prop["dist"])
 			if d < closest_dist:
 				closest_dist = d; closest_kind = "prop"
+		if bool(hit_flora.get("hit", false)):
+			var d := float(hit_flora["dist"])
+			# Prefer tall grass / flowers / bushes sitting right on top of the aimed ground voxel!
+			if d <= closest_dist + 0.28:
+				closest_dist = d; closest_kind = "flora"
 
 		if hero.is_sitting:
 			_sel_box.visible = false
@@ -512,6 +600,14 @@ func _process(delta: float) -> void:
 			_sel_box.position = Vector3(pp.x, pp.y + ph * 0.5, pp.z)
 			_sel_box.visible = true
 			target_state = "block"
+		elif closest_kind == "flora":
+			var fp: Vector3 = hit_flora["pos"]
+			var fkind: String = String(hit_flora["kind"])
+			var fsc := 0.85 if fkind == "bush" else 0.58
+			_sel_box.scale = Vector3(fsc, fsc, fsc)
+			_sel_box.position = fp + Vector3(0.0, fsc * 0.5, 0.0)
+			_sel_box.visible = true
+			target_state = "block"
 		else:
 			_sel_box.visible = false
 
@@ -532,7 +628,29 @@ func _process(delta: float) -> void:
 
 		# 1b. TRUE TIME-BASED CONTINUOUS BREAKING (holding Attack/Mine or Left Mouse Button!)
 		var sel_id := game_data.get_selected_item_id()
-		if attack_held and closest_kind != "" and target_state != "mob":
+		var holding_sword := sel_id.begins_with("sword_")
+		if attack_held and closest_kind == "flora" and target_state != "mob":
+			# Grass, flowers & bushes break swiftly in one crisp swing!
+			if holding_sword:
+				hero.request_attack(false)
+			else:
+				_mine_swing_timer -= delta
+				if _mine_swing_timer <= 0.0:
+					_mine_swing_timer = 0.24
+					hero.trigger_fp_swing(4, 0.24)
+					if hero.avatar != null:
+						hero.avatar.trigger_mine_swing()
+			if dg != null:
+				var brk := dg.break_flora_at(hit_flora["cell"] as Vector2i)
+				if bool(brk.get("broken", false)):
+					_spawn_flora_drop(String(brk["kind"]), brk["pos"] as Vector3)
+					hero.add_camera_punch(0.04)
+			_reset_mining()
+		elif attack_held and holding_sword:
+			# Swords ALWAYS perform real Hytale 3-hit directional slash combos (NEVER mining piston bob!)
+			_reset_mining()
+			hero.request_attack(false)
+		elif attack_held and closest_kind != "" and target_state != "mob":
 			var same_target := false
 			var base_time := 1.0
 			var pref_tool := ""
@@ -585,8 +703,8 @@ func _process(delta: float) -> void:
 				_mine_progress += (delta * eff_spd) / maxf(base_time, 0.16)
 				_mine_swing_timer -= delta
 				if _mine_swing_timer <= 0.0:
-					_mine_swing_timer = 0.25
-					hero.trigger_fp_swing(4, 0.25)
+					_mine_swing_timer = 0.26
+					hero.trigger_fp_swing(4, 0.26)
 					if hero.avatar != null:
 						hero.avatar.trigger_mine_swing()
 				_mine_chip_timer -= delta
@@ -646,30 +764,68 @@ func _process(delta: float) -> void:
 				_debris_pool.append(pn)
 			_debris_bursts.remove_at(i)
 
-	# 2c. Magnetic Loot Drop Orbs (arc out -> pull smoothly into hero!)
-	var hero_chest := hero.global_position + Vector3(0.0, 1.05, 0.0)
-	for i in range(_loot_orbs.size() - 1, -1, -1):
-		var lo := _loot_orbs[i]
-		var lm: MeshInstance3D = lo["node"] as MeshInstance3D
-		lo["t"] = float(lo["t"]) + delta
-		var t_age := float(lo["t"])
-		var vel: Vector3 = lo["vel"]
-		if t_age < 0.24:
-			vel.y -= 14.0 * delta
-			lm.position += vel * delta
-			lo["vel"] = vel
-		else:
-			var to_h := hero_chest - lm.position
-			var dist_h := to_h.length()
-			if dist_h < 0.55 or t_age > 1.8:
-				lm.visible = false
-				_loot_pool.append(lm)
-				_loot_orbs.remove_at(i)
+	# 2c. Physical 3D Ground Item Drops (arc -> bounce on ground -> bob & spin -> pickup when hero walks within 2.15m!)
+	var hero_chest := hero.global_position + Vector3(0.0, 0.95, 0.0)
+	for i in range(_ground_drops.size() - 1, -1, -1):
+		var gd: Dictionary = _ground_drops[i]
+		var node: Node3D = gd["node"] as Node3D
+		if not is_instance_valid(node):
+			_ground_drops.remove_at(i)
+			continue
+		gd["age"] = float(gd["age"]) + delta
+		var age := float(gd["age"])
+		var vel: Vector3 = gd["vel"]
+		var grounded: bool = bool(gd["grounded"])
+		var cube := node.get_node_or_null("Cube") as Node3D
+		var sh := node.get_node_or_null("Shadow") as Node3D
+
+		if age > 180.0:
+			node.visible = false
+			_drop_pool.append(node)
+			_ground_drops.remove_at(i)
+			continue
+
+		var to_h := hero_chest - node.position
+		var dist_h := to_h.length()
+		var can_pickup := age >= 0.55 and not hero.controls_locked
+
+		if can_pickup and dist_h < 2.15:
+			# Brisk magnetic pull into hero once player walks close!
+			if dist_h < 0.62:
+				_collect_ground_drop(i, gd)
 				continue
-			var pull_spd := 7.5 + t_age * 10.0
-			lm.position += (to_h / maxf(dist_h, 0.001)) * pull_spd * delta
-		lm.rotate_y(delta * 4.5)
-		lm.rotate_x(delta * 2.2)
+			var pull_spd := 7.8 + (2.15 - dist_h) * 3.5
+			node.position += (to_h / maxf(dist_h, 0.001)) * pull_spd * delta
+			if sh != null:
+				sh.visible = false
+		elif not grounded:
+			vel.y -= 16.5 * delta
+			node.position += vel * delta
+			var gy := chunk_manager.sample_height_fast(node.position.x, node.position.z)
+			gd["ground_y"] = gy
+			if node.position.y <= gy + 0.22:
+				node.position.y = gy + 0.22
+				if absf(vel.y) > 1.65:
+					vel.y = -vel.y * 0.34
+					vel.x *= 0.48
+					vel.z *= 0.48
+				else:
+					vel = Vector3.ZERO
+					gd["grounded"] = true
+			gd["vel"] = vel
+			if sh != null:
+				sh.visible = true
+				sh.position.y = gy - node.position.y + 0.04
+		else:
+			# Resting visibly on ground with gentle Hytale/Minecraft bob & spin!
+			var gy: float = float(gd["ground_y"])
+			var bob := sin(age * 3.4 + float(gd["phase"])) * 0.075
+			node.position.y = gy + 0.24 + bob
+			if sh != null:
+				sh.visible = true
+				sh.position.y = gy - node.position.y + 0.04
+		if cube != null:
+			cube.rotate_y(delta * 2.8)
 
 	# 2d. Ambient Hytale meadow pollen (day) / glowing golden fireflies (night)
 	if _ambient_motes != null:
@@ -793,13 +949,21 @@ func _update_mob_hp_bar(root: Node3D, hp: int, max_hp: int) -> void:
 			fm.albedo_color = Color("#7CE896") if ratio > 0.55 else (Color("#FFD858") if ratio > 0.25 else Color("#FF5A5A"))
 
 func _on_melee_attack(origin: Vector3, forward: Vector3, dmg_mult: float, reach: float, combo_step: int, knockback: float) -> void:
+	var flat_fwd := Vector3(forward.x, 0.0, forward.z).normalized()
+	if flat_fwd.length_squared() < 0.01:
+		flat_fwd = Vector3.FORWARD
+
+	# Sword swings slice tall grass/flowers/bushes right in front of the player (Zelda / Hytale feel!)
+	var dg := _get_dynamic_grass()
+	if dg != null and game_data != null and game_data.get_selected_item_id().begins_with("sword_"):
+		var cut_list := dg.break_flora_in_arc(hero.global_position, Vector2(flat_fwd.x, flat_fwd.z), 2.75)
+		for cf in cut_list:
+			_spawn_flora_drop(String(cf["kind"]), cf["pos"] as Vector3)
+
 	if pixel_enemies == null:
 		return
 	var base_atk := game_data.get_total_attack()
 	var dmg := maxi(4, int(round(float(base_atk) * dmg_mult)))
-	var flat_fwd := Vector3(forward.x, 0.0, forward.z).normalized()
-	if flat_fwd.length_squared() < 0.01:
-		flat_fwd = Vector3.FORWARD
 
 	for e in pixel_enemies.enemies:
 		var root: Node3D = e.get("root") as Node3D
@@ -813,7 +977,7 @@ func _on_melee_attack(origin: Vector3, forward: Vector3, dmg_mult: float, reach:
 		if dist > 0.75 and dir_xz.dot(flat_fwd) < 0.28:
 			continue
 
-		# HIT! White flash reaction, knockback impulse, spark burst, HP bar & loot on defeat!
+		# HIT! White flash reaction, hitstop bite, knockback impulse, spark burst, HP bar & physical drops!
 		var eid := root.get_instance_id()
 		var st: Dictionary = _mob_hp.get(eid, {"hp": 60, "max_hp": 60, "cd": 0.4})
 		st["hp"] = maxi(0, int(st["hp"]) - dmg)
@@ -824,24 +988,22 @@ func _on_melee_attack(origin: Vector3, forward: Vector3, dmg_mult: float, reach:
 		root.position += dir_xz * (knockback * 0.20)
 		root.position.y = chunk_manager.sample_height_fast(root.position.x, root.position.z)
 		_update_mob_hp_bar(root, int(st["hp"]), int(st["max_hp"]))
-		_hitstop_t = 0.035
+		_hitstop_t = 0.045
+		hero.trigger_hitstop(0.055 if combo_step >= 3 else 0.042)
 		hero.add_camera_punch(0.28 if combo_step >= 3 else 0.16)
 		_spawn_debris_burst(root.global_position + Vector3(0.0, 1.0, 0.0), Color("#FFE27A") if combo_step >= 3 else Color.WHITE, 10, 4.4)
 		var num_col := Color("#FFD858") if combo_step >= 3 else Color.WHITE
 		spawn_damage_number(root.global_position + Vector3(0.0, 1.65, 0.0), "%d%s" % [dmg, "!" if combo_step >= 3 else ""], num_col)
 
 		if int(st["hp"]) <= 0:
-			_spawn_debris_burst(root.global_position + Vector3(0.0, 0.9, 0.0), Color("#A8F0FF"), 18, 5.2)
-			root.visible = false
+			var drop_pos := root.global_position
+			_spawn_debris_burst(drop_pos + Vector3(0.0, 0.9, 0.0), Color("#A8F0FF"), 18, 5.2)
+			pixel_enemies.mark_defeated(root)
 			var etype: String = String(e.get("type", ""))
 			var drop_pool: Array[String] = ["coal", "fiber", "ore_copper", "ore_tin", "ore_iron", "mushroom"]
 			var drop_id: String = "gel" if etype == "zelda_slime" else drop_pool[eid % drop_pool.size()]
 			var drop_qty: int = 3 if drop_id == "gel" else 2
-			game_data.add_item(drop_id, drop_qty)
-			if hud != null:
-				hud.refresh_hotbar()
-				var dname := String((GameData.ITEMS.get(drop_id, {}) as Dictionary).get("name", drop_id))
-				hud.show_toast("+%d %s" % [drop_qty, dname], Color("#7CE896"))
+			spawn_ground_drop(drop_pos, drop_id, drop_qty, Color(-1.0, 0.0, 0.0, 0.0), dir_xz)
 
 func spawn_torch_prop(pos: Vector3) -> Node3D:
 	var root := Node3D.new()
@@ -1120,12 +1282,7 @@ func _complete_mining(kind: String, hit_vox: Dictionary, hit_tree: Dictionary, h
 		var drop_id := VoxelIds.get_drop_item_id(vid)
 		if drop_id != "":
 			var d_col := Color(String((GameData.ITEMS.get(drop_id, {}) as Dictionary).get("col", "#C8C8C8")))
-			_spawn_loot_orb(center_w, d_col, 1)
-			game_data.add_item(drop_id, 1)
-			if hud != null:
-				hud.refresh_hotbar()
-				var dname := String((GameData.ITEMS.get(drop_id, {}) as Dictionary).get("name", drop_id))
-				hud.show_toast("+1 %s" % dname, Color("#9EE8A4"))
+			spawn_ground_drop(center_w, drop_id, 1, d_col)
 	elif kind == "tree":
 		var tp_raw: Vector3 = hit_tree["pos"]
 		var fall_dir := (tp_raw - hero.global_position)
@@ -1133,20 +1290,16 @@ func _complete_mining(kind: String, hit_vox: Dictionary, hit_tree: Dictionary, h
 		var info := chunk_manager.break_tree_trunk(hit_tree["col"] as Vector2i, int(hit_tree["rec_idx"]), fall_dir)
 		if not info.is_empty():
 			var tp: Vector3 = info["pos"]
+			var fdir: Vector3 = info.get("fall_dir", Vector3.RIGHT)
 			_spawn_debris_burst(tp + Vector3(0.0, 2.2, 0.0), Color("#4A8C38"), 22, 5.0)
-			_spawn_loot_orb(tp + Vector3(0.0, 1.4, 0.0), Color("#9E6E3B"), 2)
-			_spawn_loot_orb(tp + Vector3(0.0, 2.0, 0.0), Color("#4A8C38"), 1)
-			game_data.add_item("wood", 4)
-			game_data.add_item("stick", 2)
-			game_data.add_item("leaves", 2)
-			var got_apple := (int(Time.get_ticks_msec()) % 3 == 0)
-			if got_apple:
-				game_data.add_item("apple", 1)
-				_spawn_loot_orb(tp + Vector3(0.0, 2.6, 0.0), Color("#D84838"), 1)
-			if hud != null:
-				hud.refresh_hotbar()
-				var msg := "+4 Madeira, +2 Graveto, +2 Folhagem" + (", +1 Maca!" if got_apple else "")
-				hud.show_toast(msg, Color("#9EE8A4"))
+			# Scatter real physical logs, sticks, leaves & occasional apples along the fallen trunk!
+			for wi in range(4):
+				var lp := tp + fdir * (0.9 + float(wi) * 0.72) + Vector3(0.0, 0.45, 0.0)
+				spawn_ground_drop(lp, "wood", 1, Color("#9E6E3B"), fdir)
+			spawn_ground_drop(tp + fdir * 1.9 + Vector3(0.0, 0.55, 0.0), "stick", 2, Color("#B4844C"), fdir)
+			spawn_ground_drop(tp + fdir * 3.1 + Vector3(0.0, 0.65, 0.0), "leaves", 2, Color("#4E923C"), fdir)
+			if int(Time.get_ticks_msec()) % 3 == 0:
+				spawn_ground_drop(tp + fdir * 3.4 + Vector3(0.0, 0.85, 0.0), "apple", 1, Color("#D84838"), fdir)
 	elif kind == "prop":
 		var pi: int = int(hit_prop["idx"])
 		if pi >= 0 and pi < _placed_props.size():
@@ -1157,19 +1310,16 @@ func _complete_mining(kind: String, hit_vox: Dictionary, hit_tree: Dictionary, h
 				pnode.queue_free()
 			_placed_props.remove_at(pi)
 			var p_col := Color(String((GameData.ITEMS.get(pkind, {}) as Dictionary).get("col", "#FFD87A")))
-			_spawn_loot_orb(center_w, p_col, 1)
-			game_data.add_item(pkind, 1)
-			if hud != null:
-				hud.refresh_hotbar()
-				var dname := String((GameData.ITEMS.get(pkind, {}) as Dictionary).get("name", pkind))
-				hud.show_toast("+1 %s" % dname, Color("#FFD87A"))
+			spawn_ground_drop(center_w, pkind, 1, p_col)
 
 func _on_mine_block(origin: Vector3, forward: Vector3) -> void:
-	# Single tap gives a tactile chip pulse (~0.18s worth) — never instant-breaks Dirt/Stone!
+	# Single tap breaks grass/flowers/bushes immediately OR gives a tactile chip pulse on solid blocks/trees!
 	var sel_id := game_data.get_selected_item_id()
 	var hit_vox := chunk_manager.raycast_voxel(origin, forward, 5.6)
 	var hit_tree := chunk_manager.raycast_tree_trunk(origin, forward, 5.2)
 	var hit_prop := _raycast_placed_prop(origin, forward, 5.2)
+	var dg := _get_dynamic_grass()
+	var hit_flora: Dictionary = dg.raycast_flora(origin, forward, 4.6) if dg != null else {"hit": false}
 
 	var kind := ""
 	var best_d := 99.0
@@ -1179,7 +1329,16 @@ func _on_mine_block(origin: Vector3, forward: Vector3) -> void:
 		best_d = float(hit_tree["dist"]); kind = "tree"
 	if bool(hit_prop.get("hit", false)) and float(hit_prop["dist"]) < best_d:
 		best_d = float(hit_prop["dist"]); kind = "prop"
+	if bool(hit_flora.get("hit", false)) and float(hit_flora["dist"]) <= best_d + 0.28:
+		best_d = float(hit_flora["dist"]); kind = "flora"
 	if kind == "":
+		return
+
+	if kind == "flora" and dg != null:
+		var brk := dg.break_flora_at(hit_flora["cell"] as Vector2i)
+		if bool(brk.get("broken", false)):
+			_spawn_flora_drop(String(brk["kind"]), brk["pos"] as Vector3)
+			hero.add_camera_punch(0.04)
 		return
 
 	var base_time := 1.0

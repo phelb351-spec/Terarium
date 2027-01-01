@@ -199,80 +199,79 @@ func _apply_lighting() -> void:
 		_moon_mesh.visible = moon_dir.y > -0.14
 
 	var sky_top := _sample_curve(h, [
-		[0.0,  Color("#02050C")],
-		[5.0,  Color("#060D1E")],
-		[6.5,  Color("#3B69A8")],
-		[9.0,  Color("#2F85DE")],
-		[15.5, Color("#2E84DC")],
-		[17.8, Color("#3B558E")],
-		[19.2, Color("#0A1224")],
-		[21.0, Color("#03060E")],
-		[24.0, Color("#02050C")],
+		[0.0,  Color("#030710")],
+		[5.0,  Color("#0A1326")],
+		[6.5,  Color("#4870A3")],
+		[9.0,  Color("#4A84C2")],
+		[15.5, Color("#4C82BE")],
+		[17.8, Color("#485D8E")],
+		[19.2, Color("#0E172A")],
+		[21.0, Color("#040812")],
+		[24.0, Color("#030710")],
 	])
 	var sky_hor := _sample_curve(h, [
-		[0.0,  Color("#060C18")],
-		[5.2,  Color("#201D36")],
-		[6.3,  Color("#F29B63")],
-		[8.0,  Color("#98D4F6")],
-		[15.8, Color("#9BD6F6")],
-		[17.8, Color("#F48A4E")],
-		[18.8, Color("#A83C48")],
-		[20.2, Color("#0B1324")],
-		[24.0, Color("#060C18")],
+		[0.0,  Color("#070E1C")],
+		[5.2,  Color("#25223C")],
+		[6.3,  Color("#E8A476")],
+		[8.0,  Color("#B4DBEC")],
+		[15.8, Color("#B8DCEB")],
+		[17.8, Color("#E59362")],
+		[18.8, Color("#964754")],
+		[20.2, Color("#0D1628")],
+		[24.0, Color("#070E1C")],
 	])
 	var light_col := _sample_curve(h, [
-		[0.0,  Color("#38588A")],
-		[5.5,  Color("#566C96")],
-		[6.6,  Color("#FFB876")],
-		[8.5,  Color("#FFF6E4")],
-		[15.8, Color("#FFF4DE")],
-		[18.0, Color("#FF9452")],
-		[19.2, Color("#405A88")],
-		[24.0, Color("#38588A")],
+		[0.0,  Color("#3E5D8E")],
+		[5.5,  Color("#5A7098")],
+		[6.6,  Color("#F4B882")],
+		[8.5,  Color("#F6EFE0")],
+		[15.8, Color("#F5ECDA")],
+		[18.0, Color("#F29A64")],
+		[19.2, Color("#46608C")],
+		[24.0, Color("#3E5D8E")],
 	])
 	var amb_col := _sample_curve(h, [
-		[0.0,  Color("#080E1A")],
-		[5.5,  Color("#182034")],
-		[7.0,  Color("#7D8CA8")],
-		[10.0, Color("#7FA6C8")],
-		[16.0, Color("#82A4C4")],
-		[18.2, Color("#563B4E")],
-		[20.0, Color("#0A1120")],
-		[24.0, Color("#080E1A")],
+		[0.0,  Color("#09101E")],
+		[5.5,  Color("#1B2338")],
+		[7.0,  Color("#7886A4")],
+		[10.0, Color("#7A92B4")],
+		[16.0, Color("#7C92B2")],
+		[18.2, Color("#564056")],
+		[20.0, Color("#0B1222")],
+		[24.0, Color("#09101E")],
 	])
 
-	# Authentic Hytale Torch-Required Night Curve (sRGB source_color uniforms!):
-	# Unlit ground at midnight drops to moody deep indigo-black so torches & campfires REALLY matter!
+	# Authentic Hytale painterly curve: warm calm daylight, cool violet-tinted shadows, cozy dark indigo nights!
 	var tod_light := _sample_curve(h, [
 		[0.0,  Color(0.11, 0.16, 0.28)],
 		[5.0,  Color(0.14, 0.19, 0.30)],
-		[6.4,  Color(1.04, 0.72, 0.48)],
-		[8.5,  Color(1.02, 0.98, 0.88)],
-		[15.8, Color(1.02, 0.97, 0.86)],
-		[17.8, Color(1.08, 0.68, 0.42)],
-		[19.0, Color(0.36, 0.28, 0.40)],
+		[6.4,  Color(0.98, 0.74, 0.54)],
+		[8.5,  Color(0.95, 0.92, 0.84)],
+		[15.8, Color(0.95, 0.91, 0.82)],
+		[17.8, Color(0.98, 0.69, 0.48)],
+		[19.0, Color(0.36, 0.29, 0.42)],
 		[20.4, Color(0.12, 0.17, 0.29)],
 		[24.0, Color(0.11, 0.16, 0.28)],
 	])
 	var tod_shadow := _sample_curve(h, [
 		[0.0,  Color(0.03, 0.05, 0.10)],
 		[5.0,  Color(0.04, 0.07, 0.13)],
-		[6.4,  Color(0.24, 0.22, 0.34)],
-		[8.5,  Color(0.40, 0.50, 0.62)],
-		[15.8, Color(0.40, 0.50, 0.62)],
-		[17.8, Color(0.28, 0.22, 0.36)],
-		[19.0, Color(0.08, 0.10, 0.18)],
+		[6.4,  Color(0.28, 0.25, 0.38)],
+		[8.5,  Color(0.37, 0.42, 0.56)],
+		[15.8, Color(0.37, 0.42, 0.56)],
+		[17.8, Color(0.30, 0.24, 0.38)],
+		[19.0, Color(0.09, 0.11, 0.20)],
 		[20.4, Color(0.035, 0.055, 0.11)],
 		[24.0, Color(0.03, 0.05, 0.10)],
 	])
 	var fog_col := _sample_curve(h, [
 		[0.0,  Color(0.04, 0.065, 0.12)],
 		[5.0,  Color(0.07, 0.10, 0.18)],
-		[6.4,  Color(0.84, 0.62, 0.48)],
-		[8.5,  Color(0.56, 0.82, 0.96)],
-		[15.8, Color(0.56, 0.82, 0.96)],
-		[17.8, Color(0.84, 0.52, 0.38)],
-		[19.0, Color(0.20, 0.16, 0.28)],
+		[6.4,  Color(0.84, 0.66, 0.54)],
+		[8.5,  Color(0.68, 0.84, 0.93)],
+		[15.8, Color(0.69, 0.84, 0.92)],
+		[17.8, Color(0.82, 0.58, 0.46)],
+		[19.0, Color(0.21, 0.18, 0.30)],
 		[20.4, Color(0.045, 0.07, 0.13)],
 		[24.0, Color(0.04, 0.065, 0.12)],
 	])
@@ -283,11 +282,11 @@ func _apply_lighting() -> void:
 	if _sky_mat is ShaderMaterial:
 		var ssm := _sky_mat as ShaderMaterial
 		ssm.set_shader_parameter("zenith_color", sky_top)
-		ssm.set_shader_parameter("mid_sky_color", sky_top.lerp(sky_hor, 0.42))
+		ssm.set_shader_parameter("mid_sky_color", sky_top.lerp(sky_hor, 0.46))
 		ssm.set_shader_parameter("horizon_color", sky_hor)
-		ssm.set_shader_parameter("sun_color", light_col.lerp(Color(1.0, 0.98, 0.88), 0.4))
-		ssm.set_shader_parameter("sun_halo_color", sky_hor.lerp(light_col, 0.55))
-		ssm.set_shader_parameter("cloud_color", Color(0.18, 0.24, 0.38).lerp(Color(1.0, 0.98, 0.94), day_factor))
+		ssm.set_shader_parameter("sun_color", light_col.lerp(Color(0.98, 0.94, 0.84), 0.4))
+		ssm.set_shader_parameter("sun_halo_color", sky_hor.lerp(light_col, 0.50))
+		ssm.set_shader_parameter("cloud_color", Color(0.18, 0.24, 0.38).lerp(Color(0.97, 0.96, 0.93), day_factor))
 		ssm.set_shader_parameter("day_factor", day_factor)
 	elif _sky_mat is ProceduralSkyMaterial:
 		var psm := _sky_mat as ProceduralSkyMaterial
@@ -298,7 +297,7 @@ func _apply_lighting() -> void:
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
 		env.ambient_light_color = amb_col
-		env.ambient_light_energy = lerpf(0.52, 0.09, night_factor)
+		env.ambient_light_energy = lerpf(0.46, 0.09, night_factor)
 		env.fog_light_color = fog_col
 		env.fog_density = lerpf(0.0022, 0.0068, night_factor)
 
@@ -314,7 +313,7 @@ func _apply_lighting() -> void:
 		var base_pos := _follow_target.global_position if _follow_target != null else Vector3.ZERO
 		_sun_light.look_at_from_position(base_pos + aim_dir * 40.0, base_pos, Vector3.UP)
 		_sun_light.light_color = light_col
-		_sun_light.light_energy = lerpf(0.16, 1.48, day_factor)
+		_sun_light.light_energy = lerpf(0.18, 1.18, day_factor)
 
 	if _chunk_manager_ref != null and _chunk_manager_ref.has_method("set_time_of_day_colors"):
 		_chunk_manager_ref.set_time_of_day_colors(tod_light, tod_shadow, fog_col)

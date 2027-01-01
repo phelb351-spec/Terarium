@@ -6,10 +6,10 @@ render_mode unshaded, fog_disabled, blend_mix, depth_draw_opaque, cull_disabled;
 // =========================================================================
 
 uniform sampler2DArray tex_array : source_color, filter_nearest, repeat_enable;
-uniform vec3 fog_color : source_color = vec3(0.62, 0.85, 0.96);
-uniform vec3 tod_light : source_color = vec3(1.0, 1.0, 1.0);
-uniform float fog_start = 68.0;
-uniform float fog_end = 152.0;
+uniform vec3 fog_color : source_color = vec3(0.68, 0.84, 0.93);
+uniform vec3 tod_light : source_color = vec3(0.95, 0.92, 0.84);
+uniform float fog_start = 36.0;
+uniform float fog_end = 82.0;
 
 varying vec3 v_world_pos;
 varying float v_layer;

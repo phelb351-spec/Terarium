@@ -19,6 +19,7 @@ extends Node3D
 
 const ENABLE_FOX_WITCH_SPAWN := false
 const MAX_DYNAMIC_CREATURES := 12
+const NOCTURNAL_TYPES := ["retro_zombie", "skeleton_crossbow", "floating_scarecrow"]
 
 const MOB_SCALES := {
 	"cute_bird": 0.48,
@@ -39,12 +40,78 @@ const MOB_SCALES := {
 var enemies: Array[Dictionary] = []
 var hero_ref: Node3D
 var world_ref: Node
+var day_night_ref: Node
 var _splat_shader: Shader
 var _mesh_shader: Shader
 var _shadow_mat: ShaderMaterial
 var _shadow_quad: PlaneMesh
 var _spawned_chunks: Dictionary = {}
+var _cached_campfires: Array[Vector3] = []
+var _campfire_cache_t := 99.0
+var _was_night := false
 var showcase_freeze := false
+
+func _is_night_now() -> bool:
+	var dn: Node = day_night_ref
+	if dn == null and get_parent() != null:
+		dn = get_parent().get_node_or_null("DayNightCycle")
+		day_night_ref = dn
+	if dn != null and dn.has_method("is_night"):
+		return bool(dn.call("is_night"))
+	return false
+
+func is_nocturnal_type(etype: String) -> bool:
+	return etype in NOCTURNAL_TYPES
+
+func mark_defeated(target_root: Node3D) -> void:
+	for e in enemies:
+		if e.get("root") == target_root:
+			e["dead"] = true
+			if is_instance_valid(target_root):
+				target_root.visible = false
+			return
+
+func count_visible_nocturnal() -> int:
+	var cnt := 0
+	for e in enemies:
+		if is_nocturnal_type(String(e.get("type", ""))):
+			var r: Node3D = e.get("root") as Node3D
+			if r != null and is_instance_valid(r) and r.visible:
+				cnt += 1
+	return cnt
+
+func has_visible_nearby(cam: Camera3D, max_dist := 52.0) -> bool:
+	if cam == null:
+		return not enemies.is_empty()
+	var cpos := cam.global_position
+	var cfwd := -cam.global_basis.z
+	cfwd.y = 0.0
+	if cfwd.length_squared() > 0.001:
+		cfwd = cfwd.normalized()
+	var max_d2 := max_dist * max_dist
+	for e in enemies:
+		var r: Node3D = e.get("root") as Node3D
+		if r == null or not is_instance_valid(r) or not r.visible:
+			continue
+		var diff := r.global_position - cpos
+		var flat := Vector3(diff.x, 0.0, diff.z)
+		var d2 := flat.length_squared()
+		if d2 > max_d2:
+			continue
+		if d2 < 81.0: # Always render within 9m regardless of angle
+			return true
+		if (flat / sqrt(d2)).dot(cfwd) > 0.08:
+			return true
+	return false
+
+func _is_near_campfire(pos_xz: Vector2, min_dist := 9.5) -> bool:
+	var md2 := min_dist * min_dist
+	for cp in _cached_campfires:
+		var dx := pos_xz.x - cp.x
+		var dz := pos_xz.y - cp.z
+		if dx * dx + dz * dz < md2:
+			return true
+	return false
 
 func _sea_level() -> float:
 	return float(WorldGenContext.SEA_LEVEL)
@@ -115,11 +182,19 @@ func build_all(hero: Node3D, world: Node = null) -> void:
 	if ENABLE_FOX_WITCH_SPAWN:
 		_spawn_fox_witch(_find_clear_ground_pos(Vector2(-23.5, 49.0), false), 0.4)
 
-	# Deep woodland ruins & distant night/dungeon guardians (Golem does NOT wander the starter meadow!)
+	# Nocturnal undead (HIDDEN in broad sunlight — emerge naturally at nightfall away from campfires!)
 	_spawn_floating_scarecrow(_find_clear_ground_pos(Vector2(-48.0, 28.0), false), 0.8)
 	_spawn_retro_zombie(_find_clear_ground_pos(Vector2(-58.0, 24.0), false), 0.5)
 	_spawn_skeleton_crossbow(_find_clear_ground_pos(Vector2(-64.0, 38.0), false), 1.6)
-	_spawn_mech_golem(_find_clear_ground_pos(Vector2(-74.0, 18.0), false), 0.0) # Ancient Ruins Guardian!
+	# Ancient Ruins Guardian (distant, dormant until approached!)
+	_spawn_mech_golem(_find_clear_ground_pos(Vector2(-74.0, 18.0), false), 0.0)
+
+	# Immediately enforce daytime visibility rules on boot (zero undead in daylight!)
+	var night_now := _is_night_now()
+	_was_night = night_now
+	for e in enemies:
+		if is_nocturnal_type(String(e.get("type", ""))):
+			(e["root"] as Node3D).visible = night_now
 
 func _make_splat_mat() -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -182,12 +257,14 @@ func _reparent_under_zero_group(node: Node3D, group_node: Node3D) -> void:
 	node.position = local_p
 
 func _keep_clear_of_hero(root: Node3D, hpos: Vector3, min_dist: float) -> void:
+	# Tight physical body-contact separation ONLY (never a 2-3m invisible forcefield!)
+	var eff_dist := clampf(min_dist, 0.72, 1.18)
 	var dx := root.position.x - hpos.x
 	var dz := root.position.z - hpos.z
 	var d2 := dx * dx + dz * dz
-	if d2 < min_dist * min_dist and d2 > 0.0001:
+	if d2 < eff_dist * eff_dist and d2 > 0.0001:
 		var d := sqrt(d2)
-		var push := (min_dist - d)
+		var push := (eff_dist - d) * 0.42
 		root.position.x += (dx / d) * push
 		root.position.z += (dz / d) * push
 
@@ -730,19 +807,21 @@ func update_biome_spawns(hero_pos: Vector3) -> void:
 			var ph := float(h_val % 6)
 			var pick: int = h_val % 4
 
+			var is_night_sp := _is_night_now()
 			if bname.contains("Vulc") or bname.contains("Deserto"):
 				if pick == 0: _spawn_mech_golem(p, ph, true)
-				elif pick == 1: _spawn_skeleton_crossbow(p, ph, true)
-				elif pick == 2: _spawn_crystal_crab(p, ph, true)
+				elif pick == 1 and is_night_sp: _spawn_skeleton_crossbow(p, ph, true)
+				elif pick == 2 or not is_night_sp: _spawn_crystal_crab(p, ph, true)
 				else: _spawn_retro_zombie(p, ph, true)
 			elif bname.contains("Tundra") or bname.contains("Gelo"):
 				if pick == 0: _spawn_retro_owl(p, ph, true)
 				elif pick == 1: _spawn_retro_fox(p, ph, true)
-				elif pick == 2: _spawn_skeleton_crossbow(p, ph, true)
-				else: _spawn_floating_scarecrow(p, ph, true)
+				elif pick == 2 and is_night_sp: _spawn_skeleton_crossbow(p, ph, true)
+				elif is_night_sp: _spawn_floating_scarecrow(p, ph, true)
+				else: _spawn_retro_owl(p, ph, true)
 			elif bname.contains("Outono"):
 				if pick == 0: _spawn_retro_fox(p, ph, true)
-				elif pick == 1: _spawn_floating_scarecrow(p, ph, true)
+				elif pick == 1 and is_night_sp: _spawn_floating_scarecrow(p, ph, true)
 				elif pick == 2: _spawn_mushroom_sprite(p, ph, true)
 				else: _spawn_cute_bird(p, ph, true, true)
 			else:
@@ -770,9 +849,61 @@ func _process(delta: float) -> void:
 	var t := float(Time.get_ticks_msec()) * 0.001
 	var hpos := hero_ref.global_position if hero_ref != null else Vector3.ZERO
 
+	# Cache lit campfire positions every 0.5s (avoids get_nodes_in_group per mob per frame!)
+	_campfire_cache_t += delta
+	if _campfire_cache_t >= 0.5:
+		_campfire_cache_t = 0.0
+		_cached_campfires.clear()
+		if is_inside_tree():
+			for cf in get_tree().get_nodes_in_group("campfires"):
+				if cf is Node3D and is_instance_valid(cf):
+					_cached_campfires.append((cf as Node3D).global_position)
+
+	# Enforce Hytale Day/Night Undead lifecycle: ZERO zombies/skeletons/scarecrows in sunlight!
+	var is_night := _is_night_now()
+	var night_started := is_night and not _was_night
+	_was_night = is_night
+	var noc_idx := 0
+	for e in enemies:
+		var etype_n: String = String(e["type"])
+		if not is_nocturnal_type(etype_n):
+			continue
+		var r_n: Node3D = e["root"]
+		if bool(e.get("dead", false)):
+			r_n.visible = false
+			continue
+		if not is_night:
+			if r_n.visible:
+				r_n.visible = false
+		else:
+			if not r_n.visible or night_started:
+				# Emerge cleanly 22-34m away from hero, strictly outside campfire safe zones!
+				var base_a := float(noc_idx) * 2.15 + fmod(t * 0.3, TAU)
+				var placed_ok := false
+				for attempt in range(6):
+					var ang := base_a + float(attempt) * 1.05
+					var dist_s := 24.0 + float(noc_idx % 3) * 4.5
+					var cand := _find_clear_ground_pos(Vector2(hpos.x + cos(ang) * dist_s, hpos.z + sin(ang) * dist_s), true)
+					if not _is_near_campfire(cand, 10.5):
+						r_n.position = Vector3(cand.x, _sample_ground_y(cand), cand.y)
+						e["home"] = cand
+						e["target"] = cand
+						placed_ok = true
+						break
+				if not placed_ok:
+					var fallback_xz := e["home"] as Vector2
+					r_n.position = Vector3(fallback_xz.x, _sample_ground_y(fallback_xz), fallback_xz.y)
+				r_n.visible = true
+			noc_idx += 1
+
 	for e in enemies:
 		var root: Node3D = e["root"]
 		if not root.visible:
+			continue
+
+		var d_hero := root.global_position.distance_to(hpos)
+		# CPU LOD: skip bone animation & ground sampling for distant creatures (> 52m)
+		if d_hero > 52.0:
 			continue
 
 		var etype: String = e["type"]
@@ -783,7 +914,14 @@ func _process(delta: float) -> void:
 		var mat: ShaderMaterial = e["mat"]
 		mat.set_shader_parameter("flash_white", clampf((rt - 1.30) * 1.8, 0.0, 0.52))
 
-		var d_hero := root.global_position.distance_to(hpos)
+		# Nocturnal undead stay clear of lit campfires (cozy campfire safe-haven!)
+		if is_nocturnal_type(etype) and not _cached_campfires.is_empty():
+			for cp in _cached_campfires:
+				var away := Vector2(root.position.x - cp.x, root.position.z - cp.z)
+				var d_cf := away.length()
+				if d_cf < 9.5 and d_cf > 0.05:
+					_try_step_ground(root, (away / d_cf) * 2.6 * delta)
+					break
 
 		match etype:
 			"mech_golem": _anim_mech_golem(e, root, home, phase, t, delta, hpos, d_hero, rt)
@@ -1041,18 +1179,15 @@ func _anim_seelie_spirit(e: Dictionary, root: Node3D, home: Vector2, phase: floa
 	var fin_l: Node3D = e["fin_l"]; var fin_r: Node3D = e["fin_r"]; var tail: Node3D = e["tail"]
 	# Cozy Seelie AI: attracted gently to nearby lit campfires for magical night ambiance!
 	var orbit_c := home
-	if is_inside_tree():
-		for cf in get_tree().get_nodes_in_group("campfires"):
-			if cf is Node3D:
-				var cp := (cf as Node3D).global_position
-				if Vector2(cp.x - root.position.x, cp.z - root.position.z).length() < 18.0:
-					orbit_c = Vector2(cp.x, cp.z)
-					break
+	for cp in _cached_campfires:
+		if Vector2(cp.x - root.position.x, cp.z - root.position.z).length() < 18.0:
+			orbit_c = Vector2(cp.x, cp.z)
+			break
 	var tx := orbit_c.x + cos(t * 0.42 + phase) * 2.6
 	var tz := orbit_c.y + sin(t * 0.48 + phase) * 2.6
 	root.position.x = lerpf(root.position.x, tx, delta * 0.85)
 	root.position.z = lerpf(root.position.z, tz, delta * 0.85)
-	_keep_clear_of_hero(root, hpos, 2.2)
+	_keep_clear_of_hero(root, hpos, 0.85)
 	root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
 	# Gently face the hero when nearby, otherwise face drift direction smoothly — NEVER spin!
 	var face_dx := (hpos.x - root.position.x) if d_hero < 12.0 else (tx - root.position.x)
@@ -1128,8 +1263,8 @@ func _anim_zelda_cow(e: Dictionary, root: Node3D, home: Vector2, phase: float, t
 				e["state"] = "graze"; e["state_t"] = 4.0
 		else:
 			e["state"] = "graze"; e["state_t"] = 4.5
-		if d_hero < 2.6:
-			_keep_clear_of_hero(root, hpos, 2.6)
+		if d_hero < 1.15:
+			_keep_clear_of_hero(root, hpos, 1.10)
 		root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
 		var st := sin(t * 4.0 + phase)
 		lfl.rotation.x = st * 0.42; lbr.rotation.x = st * 0.42
@@ -1144,7 +1279,7 @@ func _anim_retro_zombie(e: Dictionary, root: Node3D, home: Vector2, phase: float
 	var upper: Node3D = e["upper"]; var head: Node3D = e["head"]
 	var arm_l: Node3D = e["arm_l"]; var arm_r: Node3D = e["arm_r"]
 	var leg_l: Node3D = e["leg_l"]; var leg_r: Node3D = e["leg_r"]
-	var chase := d_hero < 13.0 and d_hero > 2.4 and rt <= 0.0
+	var chase := d_hero < 15.0 and d_hero > 1.15 and rt <= 0.0
 	if not chase:
 		e["state_t"] = float(e["state_t"]) - delta
 		if float(e["state_t"]) <= 0.0:
@@ -1157,7 +1292,7 @@ func _anim_retro_zombie(e: Dictionary, root: Node3D, home: Vector2, phase: float
 		var spd := (2.4 if chase else 1.25) * (0.25 if rt > 0.0 else 1.0)
 		if not _try_step_ground(root, dir.normalized() * spd * delta) and not chase:
 			e["target"] = _pick_wander_target(home, 6.5, t + phase + 1.7)
-	_keep_clear_of_hero(root, hpos, 2.2)
+	_keep_clear_of_hero(root, hpos, 0.92)
 	root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
 	var shamble := sin(t * (5.2 if chase else 3.4) + phase)
 	leg_l.rotation.x = shamble * 0.52
@@ -1173,8 +1308,8 @@ func _anim_retro_fox(e: Dictionary, root: Node3D, home: Vector2, phase: float, t
 	var lfl: Node3D = e["leg_fl"]; var lfr: Node3D = e["leg_fr"]; var lbl: Node3D = e["leg_bl"]; var lbr: Node3D = e["leg_br"]
 	var sh: MeshInstance3D = e["shadow"]
 
-	# If hero dashes close, dart gracefully away through the meadow!
-	if rt > 0.0 or d_hero < 3.6:
+	# If hero rushes very close, dart gracefully away through the meadow!
+	if rt > 0.0 or d_hero < 2.1:
 		var away := Vector2(root.position.x - hpos.x, root.position.z - hpos.z)
 		if away.length() < 0.05:
 			away = Vector2(1.0, 0.0)
@@ -1268,7 +1403,7 @@ func _anim_skeleton_crossbow(e: Dictionary, root: Node3D, home: Vector2, phase: 
 	if aiming:
 		var to_h := Vector2(hpos.x - root.position.x, hpos.z - root.position.z)
 		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 5.0)
-		_keep_clear_of_hero(root, hpos, 2.8)
+		_keep_clear_of_hero(root, hpos, 0.92)
 		root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
 		leg_l.rotation.x = lerpf(leg_l.rotation.x, -0.22, delta * 5.0)
 		leg_r.rotation.x = lerpf(leg_r.rotation.x,  0.22, delta * 5.0)
@@ -1288,7 +1423,7 @@ func _anim_skeleton_crossbow(e: Dictionary, root: Node3D, home: Vector2, phase: 
 			root.rotation.y = lerp_angle(root.rotation.y, atan2(dir.x, dir.y), delta * 3.8)
 			if not _try_step_ground(root, dir.normalized() * 2.1 * delta):
 				e["target"] = _pick_wander_target(home, 6.5, t + phase + 2.1)
-		_keep_clear_of_hero(root, hpos, 2.6)
+		_keep_clear_of_hero(root, hpos, 0.92)
 		root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
 		var st := sin(t * 5.0 + phase)
 		leg_l.rotation.x = st * 0.50; leg_r.rotation.x = -st * 0.50
@@ -1336,8 +1471,8 @@ func _anim_cute_bird(e: Dictionary, root: Node3D, home: Vector2, phase: float, t
 	var sh: MeshInstance3D = e["shadow"]
 	var state: String = e["state"]
 
-	# Startle into flight toward a real tree branch if hero rushes close!
-	if (state == "peck" or state == "hop_walk") and (rt > 0.0 or d_hero < 3.4):
+	# Startle into flight toward a real tree branch if hero steps right up to it!
+	if (state == "peck" or state == "hop_walk") and (rt > 0.0 or d_hero < 2.1):
 		_launch_bird_flight(e, root, home, t, phase, true)
 		state = "fly"
 

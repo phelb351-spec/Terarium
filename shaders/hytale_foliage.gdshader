@@ -10,13 +10,13 @@ render_mode ambient_light_disabled, fog_disabled, cull_disabled;
 
 uniform sampler2D atlas_tex : source_color, filter_nearest, repeat_disable;
 uniform vec3 hero_pos = vec3(0.0, -999.0, 0.0);
-uniform float wind_strength = 0.065;
+uniform float wind_strength = 0.055;
 uniform float hero_push = 0.0;
-uniform float fade_start = 48.0;
-uniform float fade_end = 74.0;
-uniform vec3 fog_color : source_color = vec3(0.56, 0.82, 0.96);
-uniform float fog_start = 74.0;
-uniform float fog_end = 158.0;
+uniform float fade_start = 24.0;
+uniform float fade_end = 36.0;
+uniform vec3 fog_color : source_color = vec3(0.68, 0.84, 0.93);
+uniform float fog_start = 36.0;
+uniform float fog_end = 82.0;
 uniform float emissive_boost = 0.0;
 
 varying vec3 v_world_pos;
@@ -28,7 +28,7 @@ void vertex() {
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float sway_w = COLOR.a;
 
-	float phase = TIME * 2.0 + wp.x * 0.42 + wp.z * 0.35 + wp.y * 0.25;
+	float phase = TIME * 1.85 + wp.x * 0.42 + wp.z * 0.35 + wp.y * 0.25;
 	vec3 w_disp = vec3(
 		sin(phase) * wind_strength * sway_w,
 		0.0,
@@ -39,12 +39,12 @@ void vertex() {
 		vec2 d = wp.xz - hero_pos.xz;
 		float dist = length(d);
 		float dy = abs(wp.y - hero_pos.y);
-		if (dist < 1.35 && dy < 1.4 && dist > 0.001) {
-			float push = (1.0 - dist / 1.35) * hero_push * sway_w;
+		if (dist < 0.78 && dy < 1.25 && dist > 0.001) {
+			float push = (1.0 - dist / 0.78) * hero_push * sway_w;
 			vec2 dir = d / dist;
-			w_disp.x += dir.x * push * 0.55;
-			w_disp.z += dir.y * push * 0.55;
-			w_disp.y -= push * 0.22;
+			w_disp.x += dir.x * push * 0.36;
+			w_disp.z += dir.y * push * 0.36;
+			w_disp.y -= push * 0.14;
 		}
 	}
 
@@ -71,22 +71,30 @@ void fragment() {
 	ALPHA = tex.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.44;
 
-	v_fog_t = clamp(smoothstep(fog_start, fog_end, dist) * 0.86, 0.0, 0.86);
-	vec3 base = clamp(tex.rgb * v_tint, vec3(0.01), vec3(1.0));
+	v_fog_t = clamp(smoothstep(fog_start, fog_end, dist) * 0.92, 0.0, 0.92);
+	vec3 base = tex.rgb * v_tint;
+	float g_excess = max(0.0, base.g - max(base.r, base.b));
+	float luma = dot(base, vec3(0.299, 0.587, 0.114));
+	base = mix(base, vec3(luma * 0.88, luma * 1.03, luma * 0.95), clamp(g_excess * 0.92, 0.0, 0.36));
+	float yg = max(0.0, min(base.r, base.g) - base.b * 1.15);
+	base.r -= yg * 0.11;
+	base.g -= yg * 0.05;
+	base.b += yg * 0.07;
+	base = clamp(base, vec3(0.01), vec3(0.96));
 	ALBEDO = base;
 	EMISSION = fog_color * v_fog_t + base * emissive_boost * (1.0 - v_fog_t);
 	ROUGHNESS = 0.96;
 	SPECULAR = 0.0;
 }
 
-uniform vec3 tod_light : source_color = vec3(1.0, 0.96, 0.85);
-uniform vec3 tod_shadow : source_color = vec3(0.28, 0.40, 0.52);
+uniform vec3 tod_light : source_color = vec3(0.95, 0.92, 0.84);
+uniform vec3 tod_shadow : source_color = vec3(0.37, 0.42, 0.56);
 
 void light() {
 	if (LIGHT_IS_DIRECTIONAL) {
 		float ndl = abs(dot(NORMAL, LIGHT));
-		float wrap = smoothstep(-0.18, 0.72, ndl * 0.62 + 0.24 + v_tip * 0.12);
-		float sh = mix(0.06, 1.0, ATTENUATION);
+		float wrap = smoothstep(-0.18, 0.72, ndl * 0.58 + 0.28 + v_tip * 0.12);
+		float sh = mix(0.24, 1.0, ATTENUATION);
 		float lit_mask = wrap * sh;
 		DIFFUSE_LIGHT += mix(tod_shadow, tod_light, lit_mask) * (1.0 - v_fog_t);
 	} else {

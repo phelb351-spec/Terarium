@@ -7,11 +7,11 @@ render_mode ambient_light_disabled, fog_disabled;
 
 uniform sampler2D atlas_tex : source_color, filter_nearest, repeat_disable;
 uniform sampler2D macro_wash : source_color, filter_linear, repeat_enable;
-uniform vec3 fog_color : source_color = vec3(0.56, 0.82, 0.96);
-uniform vec3 tod_light : source_color = vec3(1.02, 0.97, 0.87);
-uniform vec3 tod_shadow : source_color = vec3(0.36, 0.47, 0.59);
-uniform float fog_start = 74.0;
-uniform float fog_end = 158.0;
+uniform vec3 fog_color : source_color = vec3(0.68, 0.84, 0.93);
+uniform vec3 tod_light : source_color = vec3(0.95, 0.92, 0.84);
+uniform vec3 tod_shadow : source_color = vec3(0.37, 0.42, 0.56);
+uniform float fog_start = 36.0;
+uniform float fog_end = 82.0;
 uniform float macro_strength : hint_range(0.0, 1.0) = 0.45;
 
 varying vec3 v_world_pos;
@@ -29,13 +29,13 @@ void fragment() {
 	vec3 tex = texture(atlas_tex, UV).rgb;
 	float mw = texture(macro_wash, v_world_pos.xz * 0.014).r;
 	float macro_mod = mix(1.0, 0.93 + mw * 0.14, macro_strength);
-	float ao = mix(0.48, 1.0, clamp(v_ao, 0.0, 1.0));
-	vec3 ao_tint = mix(vec3(0.82, 0.88, 0.94), vec3(1.0), ao);
+	float ao = mix(0.50, 1.0, clamp(v_ao, 0.0, 1.0));
+	vec3 ao_tint = mix(vec3(0.80, 0.85, 0.96), vec3(1.0), ao);
 
 	float dist = length(v_world_pos - CAMERA_POSITION_WORLD);
-	v_fog_t = clamp(smoothstep(fog_start, fog_end, dist) * 0.86, 0.0, 0.86);
+	v_fog_t = clamp(smoothstep(fog_start, fog_end, dist) * 0.92, 0.0, 0.92);
 
-	ALBEDO = clamp(tex * v_tint * macro_mod * ao * ao_tint, vec3(0.01), vec3(1.0));
+	ALBEDO = clamp(tex * v_tint * macro_mod * ao * ao_tint, vec3(0.01), vec3(0.96));
 	EMISSION = fog_color * v_fog_t;
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.0;

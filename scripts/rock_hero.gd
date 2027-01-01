@@ -26,12 +26,12 @@ signal use_action_requested(origin: Vector3, forward: Vector3)
 
 const HALF_SIZE := 0.0 # Feet sit flush at local Y = 0.0!
 const RADIUS := 0.36
-const WALK_SPEED := 5.8
-const SPRINT_SPEED := 9.6
-const CROUCH_SPEED := 3.1
+const WALK_SPEED := 4.9
+const SPRINT_SPEED := 7.8
+const CROUCH_SPEED := 2.6
 const CLIMB_SPEED := 3.8
-const ROLL_SPEED := 13.5
-const JUMP_VELOCITY := 9.8
+const ROLL_SPEED := 12.2
+const JUMP_VELOCITY := 9.6
 const GRAVITY := 25.0
 const FLY_SPEED := 36.0
 
@@ -44,10 +44,16 @@ var camera: Camera3D
 var fp_root: Node3D
 var fp_arm: Node3D
 var fp_tool_holder: Node3D
+var _fp_slash_arc: MeshInstance3D
+var _fp_slash_mat: StandardMaterial3D
 var fp_swing_t := 0.0
-var fp_swing_dur := 0.28
-var fp_swing_kind := 0 # 0=idle, 1=slash_r, 2=slash_l, 3=slam, 4=mine, 5=place
+var fp_swing_dur := 0.30
+var fp_swing_kind := 0 # 0=idle, 1=slash_r, 2=slash_l, 3=slam, 4=tool_chop, 5=place, 6=heavy_lunge
+var _fp_hitstop_t := 0.0
 var fp_bob_phase := 0.0
+var _step_phase := 0.0
+var _land_dip := 0.0
+var _land_dip_vel := 0.0
 var _fp_sway_target := Vector2.ZERO
 var _fp_sway_curr := Vector2.ZERO
 var _equipped_mesh_id := ""
@@ -98,11 +104,11 @@ var _roll_dir := Vector3.FORWARD
 # Ledge Mantle State
 var _mantling := false
 var _mantle_t := 0.0
-var _mantle_dur := 0.34
+var _mantle_dur := 0.32
 var _mantle_from := Vector3.ZERO
 var _mantle_to := Vector3.ZERO
 
-# Wall / Cliff Climb State
+# Wall / Cliff Climb State (kept inert unless explicitly triggered)
 var _climbing := false
 var _climb_normal := Vector3.BACK
 var _climb_top_y := 0.0
@@ -181,8 +187,10 @@ func _apply_camera_visibility() -> void:
 		shadow_disc.visible = (not first_person) and not _climbing
 	if fp_root != null:
 		fp_root.visible = first_person and not controls_locked
+	if _fp_slash_arc != null and (not first_person or controls_locked):
+		_fp_slash_arc.visible = false
 	if camera != null:
-		camera.near = 0.05 if first_person else 0.14
+		camera.near = 0.08 if first_person else 0.14
 
 func _build_contact_shadow() -> void:
 	var quad := PlaneMesh.new()
@@ -216,8 +224,8 @@ func _build_camera_rig() -> void:
 	camera = Camera3D.new()
 	camera.name = "PlayerCamera"
 	camera.fov = 66.0
-	camera.near = 0.05
-	camera.far = 340.0
+	camera.near = 0.08
+	camera.far = 260.0
 	camera.cull_mask = 1
 	camera_rig.add_child(camera)
 
@@ -236,6 +244,9 @@ func _build_camera_rig() -> void:
 	fp_tool_holder.position = Vector3(-0.07, 0.055, -0.145)
 	fp_arm.add_child(fp_tool_holder)
 
+	# First-Person 3D Hytale Crescent Slash Arc (visible glowing blade ribbon sweeping across crosshair!)
+	_build_fp_slash_arc()
+
 	_fp_tools_mat = ShaderMaterial.new()
 	_fp_tools_mat.shader = load("res://shaders/hytale_avatar.gdshader")
 	_fp_tools_mat.set_shader_parameter("avatar_tex", load("res://assets/textures/tools_3d_sheet.png"))
@@ -252,6 +263,54 @@ func _build_camera_rig() -> void:
 	_rebuild_fp_tool()
 	_apply_camera_visibility()
 	_update_camera_transform()
+
+func _build_fp_slash_arc() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 18
+	for i in range(segs):
+		var u0 := float(i) / float(segs)
+		var u1 := float(i + 1) / float(segs)
+		var a0 := lerpf(-1.05, 1.05, u0)
+		var a1 := lerpf(-1.05, 1.05, u1)
+		var s0 := sin(u0 * PI)
+		var s1 := sin(u1 * PI)
+		var w0 := s0 * 0.24
+		var w1 := s1 * 0.24
+		var r_out := 0.68
+		var r_in0 := r_out - w0
+		var r_in1 := r_out - w1
+		# Cupped camera-facing bevel (inner edge dips down, leading outer edge tilts up) -> crisp bold read in 1P!
+		var p0 := Vector3(sin(a0) * r_in0, -0.055 * s0, -cos(a0) * r_in0)
+		var p1 := Vector3(sin(a0) * r_out,  0.065 * s0, -cos(a0) * r_out)
+		var p2 := Vector3(sin(a1) * r_out,  0.065 * s1, -cos(a1) * r_out)
+		var p3 := Vector3(sin(a1) * r_in1, -0.055 * s1, -cos(a1) * r_in1)
+		var c_in0 := Color(0.85, 0.90, 1.0, s0 * 0.35)
+		var c_out0 := Color(1.0, 1.0, 1.0, s0)
+		var c_in1 := Color(0.85, 0.90, 1.0, s1 * 0.35)
+		var c_out1 := Color(1.0, 1.0, 1.0, s1)
+		st.set_normal(Vector3.UP)
+		st.set_color(c_in0);  st.add_vertex(p0)
+		st.set_color(c_out0); st.add_vertex(p1)
+		st.set_color(c_out1); st.add_vertex(p2)
+		st.set_color(c_in0);  st.add_vertex(p0)
+		st.set_color(c_out1); st.add_vertex(p2)
+		st.set_color(c_in1);  st.add_vertex(p3)
+	_fp_slash_mat = StandardMaterial3D.new()
+	_fp_slash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_fp_slash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_fp_slash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fp_slash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_fp_slash_mat.vertex_color_use_as_albedo = true
+	_fp_slash_mat.albedo_color = Color(0.95, 0.96, 1.0, 0.0)
+	_fp_slash_arc = MeshInstance3D.new()
+	_fp_slash_arc.name = "SlashArc1P"
+	_fp_slash_arc.mesh = st.commit()
+	_fp_slash_arc.material_override = _fp_slash_mat
+	_fp_slash_arc.position = Vector3(0.0, -0.07, -0.22)
+	_fp_slash_arc.visible = false
+	_fp_slash_arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	camera.add_child(_fp_slash_arc)
 
 func _add_fp_occluder(parent: Node3D, mesh: ArrayMesh, xform_rot := Vector3.ZERO, sc := Vector3.ONE) -> void:
 	var occ := MeshInstance3D.new()
@@ -484,10 +543,27 @@ func request_dash() -> void:
 	dust_particles.emitting = true
 	dashed.emit(global_position)
 
-func trigger_fp_swing(kind: int, dur := 0.28) -> void:
+func _get_sword_arc_color(kind: int) -> Color:
+	if kind == 3 or kind == 6:
+		return Color(1.0, 0.85, 0.36, 0.90)
+	if _equipped_mesh_id.contains("demonite"):
+		return Color(0.76, 0.46, 1.0, 0.86)
+	if _equipped_mesh_id.contains("crimtane"):
+		return Color(1.0, 0.38, 0.42, 0.86)
+	if _equipped_mesh_id.contains("gold") or _equipped_mesh_id.contains("copper"):
+		return Color(1.0, 0.88, 0.58, 0.84)
+	return Color(0.88, 0.96, 1.0, 0.84)
+
+func trigger_fp_swing(kind: int, dur := 0.30, arc_col := Color(-1.0, 0.0, 0.0, 0.0)) -> void:
 	fp_swing_kind = kind
-	fp_swing_dur = maxf(dur, 0.08)
+	fp_swing_dur = maxf(dur, 0.10)
 	fp_swing_t = fp_swing_dur
+	if _fp_slash_mat != null:
+		var c := arc_col if arc_col.r >= 0.0 else _get_sword_arc_color(kind)
+		_fp_slash_mat.albedo_color = Color(c.r, c.g, c.b, 0.0)
+
+func trigger_hitstop(dur := 0.045) -> void:
+	_fp_hitstop_t = maxf(_fp_hitstop_t, dur)
 
 func add_camera_punch(strength: float) -> void:
 	_cam_shake = maxf(_cam_shake, clampf(strength, 0.0, 0.65))
@@ -497,15 +573,15 @@ func request_attack(continuous_mine := false) -> void:
 		return
 	var is_sword := _equipped_mesh_id.begins_with("sword_")
 	if continuous_mine and not is_sword:
-		_attack_cd = 0.24
+		_attack_cd = 0.25
 		var aim_m := get_aim_origin_and_dir()
-		trigger_fp_swing(4, 0.24)
+		trigger_fp_swing(4, 0.26)
 		avatar.trigger_mine_swing()
 		mine_action_requested.emit(aim_m[0] as Vector3, aim_m[1] as Vector3)
 		return
 	_combo_step = (_combo_step % 3) + 1
-	_combo_reset_t = 0.92
-	_attack_cd = 0.34 if _combo_step == 3 else 0.24
+	_combo_reset_t = 0.96
+	_attack_cd = 0.36 if _combo_step == 3 else 0.25
 	var aim := get_aim_origin_and_dir()
 	var orig: Vector3 = aim[0]
 	var fwd: Vector3 = aim[1]
@@ -513,12 +589,13 @@ func request_attack(continuous_mine := false) -> void:
 		_facing_yaw = atan2(fwd.x, fwd.z)
 	var step_dir := Vector3(fwd.x, 0.0, fwd.z)
 	if step_dir.length_squared() > 0.001 and is_sword:
-		_knock_vel += step_dir.normalized() * (3.6 if _combo_step == 3 else 1.8)
+		_knock_vel += step_dir.normalized() * (3.2 if _combo_step == 3 else 1.5)
 	_cam_shake = maxf(_cam_shake, 0.22 if _combo_step == 3 else 0.10)
 	var mult := 1.8 if _combo_step == 3 else 1.0
 	var kb := 8.5 if _combo_step == 3 else 4.2
-	var trail_c := Color(1.0, 0.86, 0.42, 0.86) if _combo_step == 3 else Color(0.92, 0.96, 1.0, 0.72)
-	trigger_fp_swing(_combo_step if is_sword else 4, 0.30 if _combo_step == 3 else 0.24)
+	var trail_c := _get_sword_arc_color(_combo_step)
+	var sw_dur := 0.38 if _combo_step == 3 else (0.32 if _combo_step == 2 else 0.30)
+	trigger_fp_swing(_combo_step if is_sword else 4, sw_dur if is_sword else 0.26, trail_c)
 	if is_sword:
 		avatar.trigger_attack(_combo_step, trail_c)
 	else:
@@ -583,6 +660,11 @@ func _physics_process(delta: float) -> void:
 	_jump_buf_t = maxf(0.0, _jump_buf_t - delta)
 	_stamina_regen_delay = maxf(0.0, _stamina_regen_delay - delta)
 
+	# Damped landing dip spring (gives grounded physical touchdown without motion sickness!)
+	var spring_f := -180.0 * _land_dip - 22.0 * _land_dip_vel
+	_land_dip_vel += spring_f * delta
+	_land_dip = clampf(_land_dip + _land_dip_vel * delta, -0.22, 0.06)
+
 	if controls_locked:
 		velocity = Vector3.ZERO
 		if avatar != null:
@@ -591,7 +673,7 @@ func _physics_process(delta: float) -> void:
 
 	var kb := _read_keyboard_input()
 	var inp := move_input if move_input.length() > 0.05 else kb
-	var want_sprint := (sprint_held or Input.is_key_pressed(KEY_SHIFT) or move_input.length() > 0.84) and not crouch_held and stamina > 4.0
+	var want_sprint := (sprint_held or Input.is_key_pressed(KEY_SHIFT) or move_input.length() > 0.86) and not crouch_held and stamina > 4.0
 	var want_crouch := crouch_held or Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL)
 	var sea := float(WorldGenContext.SEA_LEVEL)
 
@@ -606,7 +688,7 @@ func _physics_process(delta: float) -> void:
 	var roll_u := 0.0
 	var mantle_u := 0.0
 
-	# --- 1. ACTIVE LEDGE MANTLE (smooth 2-hand climb-up onto 1.1..2.35m ledge!) ---
+	# --- 1. ACTIVE LEDGE MANTLE (only triggered intentionally by Jump + Forward!) ---
 	if _mantling:
 		_mantle_t += delta / _mantle_dur
 		mantle_u = clampf(_mantle_t, 0.0, 1.0)
@@ -622,31 +704,7 @@ func _physics_process(delta: float) -> void:
 		if mantle_u >= 1.0:
 			_mantling = false
 			position = _mantle_to
-	# --- 2. ACTIVE WALL / CLIFF CLIMBING (hand-over-hand climbing!) ---
-	elif _climbing:
-		var climb_up := -inp.y
-		var climb_side := inp.x
-		climb_vec = Vector2(climb_side, climb_up)
-		if climb_vec.length() > 0.1:
-			stamina = maxf(0.0, stamina - 12.0 * delta)
-			_stamina_regen_delay = 0.5
-		var side_dir := Vector3.UP.cross(_climb_normal).normalized()
-		var next_p := position + Vector3(0.0, climb_up * CLIMB_SPEED * delta, 0.0) + side_dir * (climb_side * CLIMB_SPEED * 0.75 * delta)
-		if not _collides_voxel_aabb(next_p):
-			position = next_p
-		_facing_yaw = lerp_angle(_facing_yaw, atan2(-_climb_normal.x, -_climb_normal.z), 1.0 - exp(-10.0 * delta))
-		anim_state = "climb"
-
-		if position.y >= _climb_top_y - 0.95:
-			_climbing = false
-			var rim_pos := position - _climb_normal * 0.92
-			rim_pos.y = _climb_top_y
-			_start_mantle(rim_pos)
-		elif _collides_voxel_aabb(position + Vector3(0.0, -0.08, 0.0)) and climb_up < -0.1:
-			_climbing = false
-		elif stamina <= 0.5:
-			_climbing = false
-	# --- 3. FLY MODE (Creative / Explorer flight) ---
+	# --- 2. FLY MODE (Creative / Explorer flight) ---
 	elif fly_mode:
 		var v_up := 0.0
 		if Input.is_key_pressed(KEY_SPACE): v_up += 1.0
@@ -656,8 +714,9 @@ func _physics_process(delta: float) -> void:
 		if wish_dir.length() > 0.1:
 			_facing_yaw = lerp_angle(_facing_yaw, atan2(wish_dir.x, wish_dir.z), 1.0 - exp(-8.0 * delta))
 		anim_state = "fall"
-	# --- 4. TRUE 3D VOXEL GROUND / AIR / CAVE / SWIM / ROLL MOVEMENT ---
+	# --- 3. TRUE 3D VOXEL GROUND / AIR / CAVE / SWIM / ROLL MOVEMENT ---
 	else:
+		_climbing = false
 		var in_water := _is_voxel_fluid_at(floori(position.x), floori(position.y + 0.55), floori(position.z))
 		var on_ground := (not in_water) and is_on_floor_voxel()
 
@@ -676,18 +735,23 @@ func _physics_process(delta: float) -> void:
 			var tgt_spd := CROUCH_SPEED if want_crouch else (SPRINT_SPEED if want_sprint else WALK_SPEED)
 			if in_water:
 				tgt_spd = WALK_SPEED * 0.78
-			var accel := 14.0 if on_ground else 6.0
+			var has_wish := wish_dir.length() > 0.08
+			# Crisp grounded acceleration (24) & high stop friction (38) -> ZERO icy sliding!
+			var accel := (24.0 if has_wish else 38.0) if on_ground else 6.5
 			var ak := 1.0 - exp(-accel * delta)
 			velocity.x = lerpf(velocity.x, wish_dir.x * tgt_spd, ak)
 			velocity.z = lerpf(velocity.z, wish_dir.z * tgt_spd, ak)
+			if on_ground and not has_wish and Vector2(velocity.x, velocity.z).length() < 0.16:
+				velocity.x = 0.0
+				velocity.z = 0.0
 
-			if wish_dir.length() > 0.08:
-				_facing_yaw = lerp_angle(_facing_yaw, atan2(wish_dir.x, wish_dir.z), 1.0 - exp(-12.0 * delta))
+			if has_wish:
+				_facing_yaw = lerp_angle(_facing_yaw, atan2(wish_dir.x, wish_dir.z), 1.0 - exp(-14.0 * delta))
 				if want_sprint and on_ground:
 					stamina = maxf(0.0, stamina - 11.0 * delta)
 					_stamina_regen_delay = 0.55
 
-		# Apply horizontal movement with separate-axis 3D Voxel AABB collision + Ledge Mantle!
+		# Apply horizontal movement with separate-axis 3D Voxel AABB collision!
 		var dx := (velocity.x + _knock_vel.x) * delta
 		var dz := (velocity.z + _knock_vel.z) * delta
 		var blocked_xz := false
@@ -714,15 +778,16 @@ func _physics_process(delta: float) -> void:
 			position.x = pushed.x
 			position.z = pushed.z
 
-		# Automatic Hytale Ledge Mantle / Cliff Climb when pressing straight into a solid wall!
-		if blocked_xz and not in_water and auto_climb_enabled and wish_dir.length() > 0.35 and _roll_t <= 0.0:
+		# Intentional Jump-Mantle ONLY: requires Jump pressed + forward push + NOT looking steeply down!
+		# Never hijacks mining/digging holes straight down!
+		var want_mantle := (_jump_buf_t > 0.0 or Input.is_key_pressed(KEY_SPACE)) and cam_pitch > -0.58
+		if blocked_xz and not in_water and auto_climb_enabled and want_mantle and wish_dir.length() > 0.35 and _roll_t <= 0.0:
 			var probe_n := wish_dir.normalized()
-			var px_i := floori(position.x + probe_n.x * 0.65)
-			var pz_i := floori(position.z + probe_n.z * 0.65)
+			var px_i := floori(position.x + probe_n.x * 0.68)
+			var pz_i := floori(position.z + probe_n.z * 0.68)
 			var cur_y := floori(position.y)
-			# Scan upward up to 10 blocks to find open ledge rim with 2 blocks of headroom!
 			var ledge_y := -1
-			for dy_l in range(1, 10):
+			for dy_l in range(1, 3):
 				var ty := cur_y + dy_l
 				if not _is_voxel_solid_at(px_i, ty, pz_i) and not _is_voxel_solid_at(px_i, ty + 1, pz_i):
 					if _is_voxel_solid_at(px_i, ty - 1, pz_i):
@@ -730,16 +795,12 @@ func _physics_process(delta: float) -> void:
 						break
 			if ledge_y > 0:
 				var rise := float(ledge_y) - position.y
-				if rise > 0.05 and rise <= 2.25:
+				if rise > 0.45 and rise <= 2.15:
+					_jump_buf_t = 0.0
 					_start_mantle(Vector3(float(px_i) + 0.5, float(ledge_y), float(pz_i) + 0.5))
-				elif rise > 2.25 and stamina > 12.0:
-					_climbing = true
-					_climb_normal = -probe_n
-					_climb_top_y = float(ledge_y)
-					velocity = Vector3.ZERO
 
 		# Vertical physics with true voxel floor & ceiling collision!
-		if not _mantling and not _climbing:
+		if not _mantling:
 			if in_water:
 				velocity.y = lerpf(velocity.y, 0.0, 1.0 - exp(-8.0 * delta))
 				if Input.is_key_pressed(KEY_SPACE) or _jump_buf_t > 0.0:
@@ -776,6 +837,8 @@ func _physics_process(delta: float) -> void:
 						var landed_y := float(floori(position.y + 0.02 + dy) + 1)
 						if _was_airborne:
 							var drop := _fall_peak_y - landed_y
+							if drop > 0.45:
+								_land_dip_vel = minf(_land_dip_vel, -clampf(drop * 0.95, 0.9, 2.4))
 							if avatar != null and drop > 0.55:
 								avatar.trigger_land_squash(clampf(drop / 4.2, 0.35, 1.0))
 							if drop > 1.3 and dust_particles != null:
@@ -807,6 +870,8 @@ func _physics_process(delta: float) -> void:
 					velocity.y = 0.0
 
 				var hspd := Vector2(velocity.x, velocity.z).length()
+				if on_ground and hspd > 0.35:
+					_step_phase += hspd * delta * 1.65
 				if is_sitting and inp.length() > 0.25:
 					is_sitting = false
 				if is_sitting and on_ground:
@@ -817,9 +882,9 @@ func _physics_process(delta: float) -> void:
 					anim_state = "jump" if velocity.y > 0.0 else "fall"
 				elif want_crouch:
 					anim_state = "crouch"
-				elif hspd > 6.6:
+				elif hspd > 5.8:
 					anim_state = "sprint"
-				elif hspd > 0.45:
+				elif hspd > 0.30:
 					anim_state = "walk"
 				else:
 					anim_state = "idle"
@@ -869,48 +934,143 @@ func _physics_process(delta: float) -> void:
 func is_on_floor_voxel() -> bool:
 	return _collides_voxel_aabb(Vector3(position.x, position.y - 0.10, position.z), 0.30, 0.15)
 
+static func _ease_out_expo(t: float) -> float:
+	var c := clampf(t, 0.0, 1.0)
+	return 1.0 if c >= 1.0 else (1.0 - pow(2.0, -10.0 * c))
+
+static func _ease_out_cubic(t: float) -> float:
+	var u := 1.0 - clampf(t, 0.0, 1.0)
+	return 1.0 - u * u * u
+
 func _update_fp_viewmodel(delta: float, hspd: float, anim_state: String) -> void:
 	if fp_root == null or fp_arm == null or not first_person:
 		return
-	var moving := hspd > 0.35 and (anim_state == "walk" or anim_state == "sprint")
+
+	# Smooth camera-turn inertial sway on 1P arm & weapon
+	_fp_sway_curr = _fp_sway_curr.lerp(_fp_sway_target, 1.0 - exp(-14.0 * delta))
+	_fp_sway_target = _fp_sway_target.lerp(Vector2.ZERO, 1.0 - exp(-10.0 * delta))
+
+	var moving := hspd > 0.30 and (anim_state == "walk" or anim_state == "sprint")
 	if moving:
-		fp_bob_phase += delta * (12.0 if anim_state == "sprint" else 8.2)
+		fp_bob_phase += delta * clampf(hspd * 1.65, 5.2, 12.8)
 	else:
-		fp_bob_phase += delta * 1.8
-	var bob_amp := 0.026 if anim_state == "sprint" else (0.016 if moving else 0.006)
+		fp_bob_phase += delta * 1.7
+	var bob_amp := 0.022 if anim_state == "sprint" else (0.013 if moving else 0.005)
 	var bob_x := cos(fp_bob_phase * 0.5) * bob_amp
-	var bob_y := absf(sin(fp_bob_phase * 0.5)) * bob_amp * (1.2 if moving else 0.5)
+	var bob_y := absf(sin(fp_bob_phase * 0.5)) * bob_amp * (1.15 if moving else 0.45)
 
 	var sw_pos := Vector3.ZERO
 	var sw_rot := Vector3.ZERO
+	var show_arc := false
+
 	if fp_swing_t > 0.0:
-		fp_swing_t = maxf(0.0, fp_swing_t - delta)
-		var u := 1.0 - (fp_swing_t / maxf(fp_swing_dur, 0.01))
+		if _fp_hitstop_t > 0.0:
+			_fp_hitstop_t = maxf(0.0, _fp_hitstop_t - delta)
+		else:
+			fp_swing_t = maxf(0.0, fp_swing_t - delta)
+		var u := clampf(1.0 - (fp_swing_t / maxf(fp_swing_dur, 0.01)), 0.0, 1.0)
+
 		match fp_swing_kind:
-			1: # Hytale Horizontal Right -> Left Sword Slash!
-				var p := sin(u * PI)
-				var s := smoothstep(0.0, 0.45, u) - smoothstep(0.55, 1.0, u)
-				sw_pos = Vector3(lerpf(0.10, -0.46, p), lerpf(0.06, -0.10, p), -0.18 * s)
-				sw_rot = Vector3(-0.35 * s, lerpf(-0.25, 1.15, p), lerpf(0.35, -1.05, p))
-			2: # Reverse Left -> Right Upward Cleave!
-				var p := sin(u * PI)
-				var s := smoothstep(0.0, 0.45, u) - smoothstep(0.55, 1.0, u)
-				sw_pos = Vector3(lerpf(-0.36, 0.16, p), lerpf(-0.14, 0.18, p), -0.16 * s)
-				sw_rot = Vector3(-0.42 * s, lerpf(0.95, -0.35, p), lerpf(-0.90, 0.45, p))
-			3: # Heavy Overhead Finisher Slam!
-				var w := sin(minf(u, 0.35) / 0.35 * PI * 0.5)
-				var sl := smoothstep(0.30, 0.62, u)
-				var rec := smoothstep(0.65, 1.0, u)
-				sw_pos = Vector3(-0.18 * sl * (1.0 - rec), 0.24 * w * (1.0 - sl) - 0.26 * sl * (1.0 - rec), -0.26 * sl * (1.0 - rec))
-				sw_rot = Vector3(0.45 * w * (1.0 - sl) - 1.35 * sl * (1.0 - rec), 0.18 * sl * (1.0 - rec), 0.12 * sl * (1.0 - rec))
-			4: # Crisp Pickaxe / Axe / Shovel Mining Strike!
-				var snap := sin(u * PI)
-				sw_pos = Vector3(-0.08 * snap, -0.16 * snap, -0.22 * snap)
-				sw_rot = Vector3(-1.18 * snap, 0.18 * snap, 0.16 * snap)
+			1: # Hytale Hit 1: Right-High Windup -> Explosive Horizontal R->L Cleave -> Follow-Through!
+				var wp := Vector3(0.16, 0.08, 0.04);  var wr := Vector3(-0.10, -0.52, -0.42)
+				var sp := Vector3(-0.62, -0.09, -0.24); var sr := Vector3(-0.48, 1.38, -1.28)
+				if u < 0.20:
+					var k := _ease_out_cubic(u / 0.20)
+					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k)
+				elif u < 0.56:
+					var k := _ease_out_expo((u - 0.20) / 0.36)
+					sw_pos = wp.lerp(sp, k); sw_rot = wr.lerp(sr, k)
+				else:
+					var k := _ease_out_cubic((u - 0.56) / 0.44)
+					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k)
+				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.18 and u <= 0.78:
+					show_arc = true
+					var su := clampf((u - 0.18) / 0.60, 0.0, 1.0)
+					_fp_slash_arc.position = Vector3(0.0, -0.05, -0.24)
+					_fp_slash_arc.scale = Vector3(1.18, 1.0, 1.10)
+					_fp_slash_arc.rotation = Vector3(0.50, lerpf(-0.55, 0.55, _ease_out_expo(su)), -0.18)
+					_fp_slash_mat.albedo_color.a = sin(su * PI) * 0.95
+			2: # Hytale Hit 2: Low-Left Draw -> Explosive Reverse L->R Upward Diagonal Slash!
+				var wp := Vector3(-0.48, -0.18, -0.04); var wr := Vector3(-0.32, 1.04, -1.04)
+				var sp := Vector3(0.26, 0.20, -0.22);   var sr := Vector3(-0.26, -0.60, 0.78)
+				if u < 0.20:
+					var k := _ease_out_cubic(u / 0.20)
+					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k)
+				elif u < 0.56:
+					var k := _ease_out_expo((u - 0.20) / 0.36)
+					sw_pos = wp.lerp(sp, k); sw_rot = wr.lerp(sr, k)
+				else:
+					var k := _ease_out_cubic((u - 0.56) / 0.44)
+					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k)
+				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.18 and u <= 0.78:
+					show_arc = true
+					var su := clampf((u - 0.18) / 0.60, 0.0, 1.0)
+					_fp_slash_arc.position = Vector3(0.0, -0.03, -0.24)
+					_fp_slash_arc.scale = Vector3(1.18, 1.0, 1.10)
+					_fp_slash_arc.rotation = Vector3(0.50, lerpf(0.55, -0.55, _ease_out_expo(su)), 0.34)
+					_fp_slash_mat.albedo_color.a = sin(su * PI) * 0.95
+			3: # Hytale Hit 3: High Overhead Windup -> Heavy Vertical Finisher Slam!
+				var wp := Vector3(-0.06, 0.28, 0.08);   var wr := Vector3(0.76, 0.14, -0.12)
+				var sp := Vector3(-0.20, -0.34, -0.30); var sr := Vector3(-1.62, 0.26, 0.20)
+				if u < 0.28:
+					var k := _ease_out_cubic(u / 0.28)
+					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k)
+				elif u < 0.58:
+					var k := _ease_out_expo((u - 0.28) / 0.30)
+					sw_pos = wp.lerp(sp, k); sw_rot = wr.lerp(sr, k)
+				else:
+					var k := _ease_out_cubic((u - 0.58) / 0.42)
+					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k)
+				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.25 and u <= 0.80:
+					show_arc = true
+					var su := clampf((u - 0.25) / 0.55, 0.0, 1.0)
+					_fp_slash_arc.position = Vector3(-0.02, -0.02, -0.22)
+					_fp_slash_arc.scale = Vector3(1.24, 1.0, 1.18)
+					_fp_slash_arc.rotation = Vector3(lerpf(-0.48, 0.56, _ease_out_expo(su)), 0.0, PI * 0.5)
+					_fp_slash_mat.albedo_color.a = sin(su * PI) * 0.96
+			6: # Hytale Heavy Charged Dash-Lunge Pierce!
+				var wp := Vector3(0.10, -0.04, 0.18);   var wr := Vector3(0.24, -0.35, -0.28)
+				var sp := Vector3(-0.24, 0.02, -0.46);  var sr := Vector3(-1.02, 0.34, -0.18)
+				if u < 0.24:
+					var k := _ease_out_cubic(u / 0.24)
+					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k)
+				elif u < 0.58:
+					var k := _ease_out_expo((u - 0.24) / 0.34)
+					sw_pos = wp.lerp(sp, k); sw_rot = wr.lerp(sr, k)
+				else:
+					var k := _ease_out_cubic((u - 0.58) / 0.42)
+					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k)
+				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.22 and u <= 0.80:
+					show_arc = true
+					var su := clampf((u - 0.22) / 0.58, 0.0, 1.0)
+					_fp_slash_arc.position = Vector3(0.0, -0.04, lerpf(-0.18, -0.42, _ease_out_expo(su)))
+					_fp_slash_arc.scale = Vector3(1.28, 1.0, 1.25)
+					_fp_slash_arc.rotation = Vector3(0.44, 0.0, -0.10)
+					_fp_slash_mat.albedo_color.a = sin(su * PI) * 0.95
+			4: # Crisp Diagonal Over-Shoulder Tool Chop w/ Tactile Impact Rebound (Pickaxe/Axe/Shovel)
+				var wp := Vector3(0.12, 0.16, 0.06);    var wr := Vector3(0.52, -0.26, -0.34)
+				var sp := Vector3(-0.18, -0.18, -0.24); var sr := Vector3(-1.22, 0.34, 0.32)
+				var bp := Vector3(-0.11, -0.08, -0.14); var br := Vector3(-0.82, 0.20, 0.18)
+				if u < 0.22:
+					var k := _ease_out_cubic(u / 0.22)
+					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k)
+				elif u < 0.54:
+					var k := _ease_out_expo((u - 0.22) / 0.32)
+					sw_pos = wp.lerp(sp, k); sw_rot = wr.lerp(sr, k)
+				elif u < 0.72:
+					var k := _ease_out_cubic((u - 0.54) / 0.18)
+					sw_pos = sp.lerp(bp, k); sw_rot = sr.lerp(br, k)
+				else:
+					var k := _ease_out_cubic((u - 0.72) / 0.28)
+					sw_pos = bp.lerp(Vector3.ZERO, k); sw_rot = br.lerp(Vector3.ZERO, k)
 			5: # Crisp Block-Place / Item Use Recoil!
 				var p := sin(u * PI)
 				sw_pos = Vector3(-0.06 * p, 0.08 * p, -0.14 * p)
 				sw_rot = Vector3(0.36 * p, 0.12 * p, 0.0)
+
+	if _fp_slash_arc != null:
+		_fp_slash_arc.visible = show_arc and first_person and not controls_locked
+
 	var base_pos := Vector3(0.32 if _equipped_mesh_id == "torch" else 0.35, -0.22, -0.52)
 	if anim_state == "sit":
 		base_pos.y -= 0.05
@@ -918,7 +1078,8 @@ func _update_fp_viewmodel(delta: float, hspd: float, anim_state: String) -> void
 	if block_held:
 		base_pos = Vector3(0.18, -0.18, -0.48)
 		sw_rot = Vector3(0.25, 0.65, -0.82)
-	fp_root.position = base_pos + Vector3(bob_x, bob_y, 0.0) + sw_pos
+	var sway_off := Vector3(_fp_sway_curr.x * 0.45, _fp_sway_curr.y * 0.38, 0.0)
+	fp_root.position = base_pos + Vector3(bob_x, bob_y + _land_dip * 0.35, 0.0) + sway_off + sw_pos
 	fp_arm.rotation = sw_rot
 
 func set_day_night_lighting(sun_t: Color, amb_t: Color) -> void:
@@ -954,8 +1115,8 @@ func request_heavy_attack() -> void:
 	var fwd: Vector3 = aim[1]
 	if not first_person:
 		_facing_yaw = atan2(fwd.x, fwd.z)
-	_knock_vel += Vector3(fwd.x, 0.0, fwd.z).normalized() * 6.5 # Forward lunge!
-	trigger_fp_swing(3, 0.44)
+	_knock_vel += Vector3(fwd.x, 0.0, fwd.z).normalized() * 6.2 # Forward lunge!
+	trigger_fp_swing(6, 0.44, Color(1.0, 0.85, 0.36, 0.90))
 	if avatar != null:
 		avatar.trigger_attack(4, Color(1.0, 0.84, 0.36, 0.86))
 	melee_attack_executed.emit(aim[0] as Vector3, fwd, 2.2, 3.8, 4, 10.5)
@@ -1003,7 +1164,11 @@ func _update_camera_transform() -> void:
 	if camera_rig == null or camera == null or not is_inside_tree():
 		return
 	var eye_h := (0.96 if is_sitting else (1.22 if crouch_held else 1.62)) if first_person else (0.92 if is_sitting else (1.18 if crouch_held else 1.48))
-	camera_rig.position.y = lerpf(camera_rig.position.y, eye_h, 0.25)
+	var step_y := 0.0
+	if first_person and (_last_state == "walk" or _last_state == "sprint"):
+		var step_amp := 0.032 if _last_state == "sprint" else 0.020
+		step_y = sin(_step_phase) * step_amp
+	camera_rig.position.y = lerpf(camera_rig.position.y, eye_h + step_y + (_land_dip if first_person else 0.0), 0.28)
 	var shake_off := Vector3(sin(Time.get_ticks_msec() * 0.09), cos(Time.get_ticks_msec() * 0.11), 0.0) * (_cam_shake * 0.08 if first_person else _cam_shake * 0.16)
 	var pitch_min := deg_to_rad(-88.0) if first_person else deg_to_rad(-74.0)
 	var pitch_max := deg_to_rad(88.0) if first_person else deg_to_rad(62.0)

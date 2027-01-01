@@ -140,6 +140,7 @@ func _build_game_world() -> void:
 	day_night.name = "DayNightCycle"
 	world_root.add_child(day_night)
 	day_night.setup(chunk_manager.get_sun_light(), chunk_manager.get_world_env(), hero, hero, chunk_manager, dynamic_grass)
+	enemies.day_night_ref = day_night
 
 	hero.dashed.connect(enemies.on_hero_dash)
 
@@ -207,7 +208,7 @@ func _setup_ui_stack() -> void:
 	gameplay_sys = GameplaySystems.new()
 	gameplay_sys.name = "GameplaySystems"
 	world_root.add_child(gameplay_sys)
-	gameplay_sys.setup(hero, chunk_manager, enemies, game_data, hud, inventory_ui)
+	gameplay_sys.setup(hero, chunk_manager, enemies, game_data, hud, inventory_ui, dynamic_grass)
 	hero.set_equipped_mesh(game_data.get_selected_item_id())
 
 	# 4. Full 5-Tab Hytale Menu Shell & Character Creator (Layer 30)
@@ -499,8 +500,9 @@ func _process(delta: float) -> void:
 		dynamic_grass.set_hero_position(hero.global_position)
 		dynamic_grass.update_center(hero.global_position, active_cam)
 
-	# Hide & pause pixel-art enemies SubViewport during Avatar Creator / Inventory to save mobile GPU!
-	var show_enemies := (not _avatar_stage_active) and (inventory_ui == null or not inventory_ui.visible)
+	# Dynamically gate EnemyPixelViewport: ZERO SubViewport render cost when no pixel-art mobs are in view!
+	var allow_enemies := (not _avatar_stage_active) and (inventory_ui == null or not inventory_ui.visible)
+	var show_enemies := allow_enemies and (enemies == null or enemies.has_visible_nearby(active_cam, 52.0))
 	if enemy_overlay_rect != null:
 		enemy_overlay_rect.visible = show_enemies
 	if enemy_pixel_viewport != null:
@@ -512,8 +514,8 @@ func _process(delta: float) -> void:
 
 		var vp_sz := get_viewport().get_visible_rect().size
 		if vp_sz.y > 0.0:
-			var target_h := 264
-			var target_w := maxi(280, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
+			var target_h := 200
+			var target_w := maxi(240, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
 			target_w = target_w - (target_w % 2)
 			if enemy_pixel_viewport.size != Vector2i(target_w, target_h):
 				enemy_pixel_viewport.size = Vector2i(target_w, target_h)
@@ -530,11 +532,12 @@ func _refresh_hud() -> void:
 	hud.update_navigation(hero.cam_yaw, biome, int(Engine.get_frames_per_second()), hero.global_position)
 
 # =========================================================================
-# AUTOMATED v23 VISUAL QA SUITE — CAPTURES ALL NEW SYSTEMS LIVE IN GODOT 4.3!
+# AUTOMATED v21 VISUAL & SYSTEMS QA SUITE — VERIFIES ALL FIXES LIVE IN GODOT 4.3!
 # =========================================================================
 func _run_v20_ui_avatar_qa() -> void:
 	DirAccess.make_dir_recursive_absolute(_capture_dir)
 	chunk_manager.flush_all_pending_sync(hero.global_position, ChunkManager.HORIZ_RADIUS)
+	dynamic_grass.update_center(hero.global_position, hero.camera, true)
 	day_night.paused = true
 	day_night.set_hour(11.3)
 
@@ -542,7 +545,33 @@ func _run_v20_ui_avatar_qa() -> void:
 	enemies.showcase_freeze = false
 	for _s in range(28):
 		enemies._process(0.05)
+	var day_undead := enemies.count_visible_nocturnal()
 	enemies.showcase_freeze = true
+
+	# Automated survival checks: tree chop persistence + flora break + ground drop + daytime undead = 0!
+	var tree_qa_ok := false
+	var tsample := chunk_manager.get_loaded_tree_sample()
+	if not tsample.is_empty():
+		var tcol: Vector2i = tsample["col"]
+		var tidx: int = int(tsample["rec_idx"])
+		var trec: Dictionary = tsample["rec"]
+		chunk_manager.shake_tree_trunk(tcol, tidx, Vector3.FORWARD)
+		chunk_manager.update_streaming(hero.global_position, hero.camera, 0.08)
+		var bres := chunk_manager.break_tree_trunk(tcol, tidx, Vector3.FORWARD)
+		for _tf in range(24):
+			chunk_manager.update_streaming(hero.global_position, hero.camera, 0.04)
+		var mm_w: MultiMesh = trec["mm_w"]
+		var xf_after := mm_w.get_instance_transform(int(trec["idx"]))
+		tree_qa_ok = (not bres.is_empty()) and (not bool(trec["alive"])) and (xf_after.basis.get_scale().length() < 0.05)
+
+	var flora_qa_ok := false
+	var fsample := dynamic_grass.get_loaded_flora_sample()
+	if not fsample.is_empty():
+		var fbrk := dynamic_grass.break_flora_at(fsample["cell"] as Vector2i)
+		if bool(fbrk.get("broken", false)):
+			gameplay_sys._spawn_flora_drop(String(fbrk["kind"]), fbrk["pos"] as Vector3)
+			flora_qa_ok = gameplay_sys._ground_drops.size() >= 1
+	print("SYSTEMS_QA_RESULT: day_undead=%d tree_chop_no_respawn=%s flora_break_drop=%s ground_drops=%d" % [day_undead, str(tree_qa_ok), str(flora_qa_ok), gameplay_sys._ground_drops.size()])
 
 	# Place a live Terraria 10-Ore geological outcrop right beside the valley path for visual QA!
 	var bx := int(floor(hero.position.x)) - 4
@@ -590,7 +619,7 @@ func _run_v20_ui_avatar_qa() -> void:
 	Input.parse_input_event(t_up_r)
 	hero.position = orig_hp; hero.velocity = Vector3.ZERO; hero.move_input = Vector2.ZERO
 
-	# 1. DEFAULT FIRST-PERSON VIEW — Copper Sword Viewmodel + Crosshair + Workbench + Faithful Mobs!
+	# 1. DEFAULT FIRST-PERSON VIEW — Copper Sword Viewmodel + Crosshair + Workbench + Calm Painterly Meadow!
 	hero.set_first_person(true)
 	game_data.selected_hotbar = 0
 	hero.set_equipped_mesh("sword_copper")
@@ -598,6 +627,7 @@ func _run_v20_ui_avatar_qa() -> void:
 	hero.cam_yaw = -0.35
 	hero.cam_pitch = -0.06
 	hero._update_camera_transform()
+	chunk_manager.force_cull_now(hero.camera)
 	hud.update_vitals(100.0, 100.0, 96.0, 100.0)
 	_refresh_hud()
 	await _snap_current("01_fp_sword_meadow")
@@ -615,18 +645,23 @@ func _run_v20_ui_avatar_qa() -> void:
 	hero.cam_yaw = atan2(-to_blk.x, -to_blk.z)
 	hero.cam_pitch = asin(clampf(to_blk.y, -0.95, 0.95))
 	hero._update_camera_transform()
-	hero.trigger_fp_swing(4, 0.24)
+	chunk_manager.force_cull_now(hero.camera)
+	hero.trigger_fp_swing(4, 0.44)
 	for _f in range(3):
-		hero._update_fp_viewmodel(0.025, 0.0, "idle")
+		hero._update_fp_viewmodel(0.032, 0.0, "idle")
+	gameplay_sys.attack_held = true
+	gameplay_sys._mine_target_kind = "voxel"
 	gameplay_sys._mine_target = target_cell
 	gameplay_sys._mine_progress = 0.68
 	gameplay_sys._spawn_debris_burst(tc_world, Color("#E28040"), 14, 3.6)
+	gameplay_sys.spawn_ground_drop(tc_world + Vector3(0.85, 0.0, 0.65), "ore_gold", 1, Color("#FFD84D"))
 	hud.update_mining_progress(0.68)
 	await _snap_current("02_fp_block_breaking_cracks")
+	gameplay_sys.attack_held = false
 	hud.update_mining_progress(0.0)
 	gameplay_sys._mine_progress = 0.0
 
-	# 3. FIRST-PERSON COMBAT SLASH — Demonite Sword mid-slash hitting Slime w/ White Hit-Flash + HP Bar + Damage!
+	# 3. FIRST-PERSON COMBAT SLASH — Demonite Sword mid-slash + 3D Crescent Slash Arc hitting Slime!
 	game_data.selected_hotbar = 0
 	hero.set_equipped_mesh("sword_demonite")
 	hud.refresh_hotbar()
@@ -651,9 +686,11 @@ func _run_v20_ui_avatar_qa() -> void:
 	hero.cam_yaw = atan2(-to_slime.x, -to_slime.z)
 	hero.cam_pitch = asin(clampf(to_slime.y, -0.95, 0.95))
 	hero._update_camera_transform()
-	hero.trigger_fp_swing(1, 0.28)
-	for _s in range(5):
-		hero._update_fp_viewmodel(0.028, 0.0, "idle")
+	chunk_manager.force_cull_now(hero.camera)
+	hero.trigger_fp_swing(1, 0.56, Color(0.76, 0.46, 1.0, 0.90))
+	for _s in range(4):
+		hero._update_fp_viewmodel(0.036, 0.0, "idle")
+	hero.trigger_hitstop(0.32)
 	if slime_root != null:
 		enemies.trigger_hit_react(slime_root)
 		gameplay_sys._update_mob_hp_bar(slime_root, 34, 60)
@@ -668,6 +705,7 @@ func _run_v20_ui_avatar_qa() -> void:
 	hero._facing_yaw = PI + 0.32
 	hero.visual_pivot.rotation.y = hero._facing_yaw
 	hero._update_camera_transform()
+	chunk_manager.force_cull_now(hero.camera)
 	hero.avatar.update_animation("idle", 0.0, 0.016)
 	await _snap_current("04_third_person_toggle")
 
@@ -675,7 +713,7 @@ func _run_v20_ui_avatar_qa() -> void:
 	hero.set_physics_process(false)
 	hero.visible = false
 	_tour_cam = Camera3D.new()
-	_tour_cam.fov = 46.0; _tour_cam.near = 0.12; _tour_cam.far = 320.0; _tour_cam.cull_mask = 1
+	_tour_cam.fov = 46.0; _tour_cam.near = 0.12; _tour_cam.far = 260.0; _tour_cam.cull_mask = 1
 	world_root.add_child(_tour_cam)
 	_tour_cam.make_current()
 	hud.visible = false
@@ -700,6 +738,7 @@ func _run_v20_ui_avatar_qa() -> void:
 				gameplay_sys._update_mob_hp_bar(r, 0, 1)
 	_tour_cam.position = mbase + Vector3(-0.1, 1.85, 5.2)
 	_tour_cam.look_at(mbase + Vector3(-0.2, 1.15, 0.2), Vector3.UP)
+	chunk_manager.force_cull_now(_tour_cam)
 	await _snap_current("05_mobs_faithful_cow_golem_seelie")
 
 	# 6. INVENTORY & TERRARIA ARMOR CRAFTING TAB (verify all 7 armor sets + pixel-art icons!)
@@ -716,9 +755,14 @@ func _run_v20_ui_avatar_qa() -> void:
 	if inventory_ui != null:
 		inventory_ui.close_inventory()
 
-	# 7. COZY NIGHT CAMPFIRE + STARS + LOG BENCH + FIREFLIES + SEATED 1P!
+	# 7. COZY NIGHT CAMPFIRE + STARS + LOG BENCH + FIREFLIES + SEATED 1P + NIGHT UNDEAD CHECK!
 	hud.visible = true
 	day_night.set_hour(0.75)
+	enemies.showcase_freeze = false
+	enemies._process(0.05)
+	var night_undead := enemies.count_visible_nocturnal()
+	enemies.showcase_freeze = true
+	print("NIGHT_UNDEAD_QA_RESULT: night_undead=%d" % night_undead)
 	# Park showcase golem back at its mountain perch so the starter meadow campfire feels serene & cozy!
 	for e in enemies.enemies:
 		if String(e.get("type", "")) == "mech_golem":
@@ -745,6 +789,7 @@ func _run_v20_ui_avatar_qa() -> void:
 	hero.cam_yaw = atan2(-to_cf.x, -to_cf.z)
 	hero.cam_pitch = asin(clampf(to_cf.y, -0.75, 0.75))
 	hero._update_camera_transform()
+	chunk_manager.force_cull_now(hero.camera)
 	for _nf in range(14):
 		hero.avatar.update_animation("sit", 0.0, 0.05)
 		gameplay_sys._process(0.08)
@@ -758,6 +803,7 @@ func _run_v20_ui_avatar_qa() -> void:
 	hero.cam_pitch = -0.06
 	hero.cam_distance = 3.6
 	hero._update_camera_transform()
+	chunk_manager.force_cull_now(hero.camera)
 	for _s3 in range(22):
 		hero.avatar.update_animation("sit", 0.0, 0.05)
 		gameplay_sys._process(0.05)

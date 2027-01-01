@@ -6,11 +6,11 @@ render_mode ambient_light_disabled, fog_disabled, cull_disabled;
 // =========================================================================
 
 uniform sampler2DArray tex_array : source_color, filter_nearest, repeat_enable;
-uniform vec3 fog_color : source_color = vec3(0.56, 0.82, 0.96);
-uniform vec3 tod_light : source_color = vec3(1.02, 0.98, 0.86);
-uniform vec3 tod_shadow : source_color = vec3(0.36, 0.48, 0.58);
-uniform float fog_start = 74.0;
-uniform float fog_end = 158.0;
+uniform vec3 fog_color : source_color = vec3(0.68, 0.84, 0.93);
+uniform vec3 tod_light : source_color = vec3(0.95, 0.92, 0.84);
+uniform vec3 tod_shadow : source_color = vec3(0.37, 0.42, 0.56);
+uniform float fog_start = 36.0;
+uniform float fog_end = 82.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_tint;
@@ -44,9 +44,9 @@ void fragment() {
 	ALPHA_SCISSOR_THRESHOLD = 0.42;
 
 	float dist = length(v_world_pos - CAMERA_POSITION_WORLD);
-	v_fog_t = clamp(smoothstep(fog_start, fog_end, dist) * 0.86, 0.0, 0.86);
+	v_fog_t = clamp(smoothstep(fog_start, fog_end, dist) * 0.92, 0.0, 0.92);
 	float ao = mix(0.54, 1.0, clamp(v_ao, 0.0, 1.0));
-	vec3 base = clamp(tex.rgb * v_tint * ao, vec3(0.01), vec3(1.0));
+	vec3 base = clamp(tex.rgb * v_tint * ao, vec3(0.01), vec3(0.96));
 
 	if (v_emissive > 0.5) {
 		ALBEDO = vec3(0.01);

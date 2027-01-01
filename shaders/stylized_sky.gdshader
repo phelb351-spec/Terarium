@@ -6,12 +6,12 @@ shader_type sky;
 // - Glowing golden afternoon sun disc + soft atmospheric sun-scatter halo!
 // =========================================================================
 
-uniform vec3 zenith_color : source_color = vec3(0.20, 0.54, 0.94);
-uniform vec3 mid_sky_color : source_color = vec3(0.40, 0.72, 0.98);
-uniform vec3 horizon_color : source_color = vec3(0.76, 0.91, 1.00);
-uniform vec3 sun_color : source_color = vec3(1.00, 0.96, 0.80);
-uniform vec3 sun_halo_color : source_color = vec3(1.00, 0.93, 0.74);
-uniform vec3 cloud_color : source_color = vec3(1.00, 0.99, 0.96);
+uniform vec3 zenith_color : source_color = vec3(0.29, 0.52, 0.76);
+uniform vec3 mid_sky_color : source_color = vec3(0.50, 0.71, 0.87);
+uniform vec3 horizon_color : source_color = vec3(0.71, 0.86, 0.93);
+uniform vec3 sun_color : source_color = vec3(0.98, 0.94, 0.82);
+uniform vec3 sun_halo_color : source_color = vec3(0.96, 0.90, 0.76);
+uniform vec3 cloud_color : source_color = vec3(0.97, 0.96, 0.93);
 uniform float day_factor : hint_range(0.0, 1.0) = 1.0;
 
 void sky() {

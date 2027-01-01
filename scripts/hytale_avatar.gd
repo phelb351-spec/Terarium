@@ -869,7 +869,7 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 			tgt_knee_l_rx = 0.05; tgt_knee_r_rx = 0.05
 			tgt_head_ry = sin(_anim_t * 0.72) * 0.09 + (0.12 if has_item else 0.0)
 		"walk":
-			_walk_phase += delta * clampf(horiz_speed * 1.65, 6.2, 10.2)
+			_walk_phase += delta * clampf(horiz_speed * 1.85, 3.2, 10.4)
 			var s := sin(_walk_phase)
 			var c := absf(cos(_walk_phase))
 			tgt_pelvis_y = base_pelvis_y + (c - 0.5) * 0.09
@@ -893,7 +893,7 @@ func update_animation(state: String, horiz_speed: float, delta: float, climb_v :
 				tgt_elbow_r_rx = -0.22 - maxf(0.0, -s * 0.48)
 			tgt_cape_rx = 0.28 + c * 0.16
 		"sprint":
-			_walk_phase += delta * 13.6
+			_walk_phase += delta * clampf(horiz_speed * 1.72, 10.5, 14.2)
 			var s := sin(_walk_phase)
 			var c := absf(cos(_walk_phase))
 			tgt_pelvis_y = base_pelvis_y - 0.05 + c * 0.12
