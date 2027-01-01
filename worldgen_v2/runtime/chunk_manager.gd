@@ -60,26 +60,24 @@ func initialize(start_pos: Vector3, seed_val: int = WorldSeed.DEFAULT_SEED) -> v
 	_setup_materials()
 	_build_clouds()
 
-	# Build immediate 5x5 radius synchronously first for snappy startup; stream outer ring asynchronously!
+	# Build ONLY the immediate spawn column (5 chunks) synchronously for instant boot (<300ms);
+	# stream all surrounding chunks in parallel on WorkerThreadPool while the menu is already live!
 	var ccol := _world_to_col(start_pos)
 	_last_center_col = ccol
-	var init_r: int = 2
-	for dz in range(-init_r, init_r + 1):
-		for dx in range(-init_r, init_r + 1):
-			for cy in range(MIN_CY, MAX_CY + 1):
-				var cpos := Vector3i(ccol.x + dx, cy, ccol.y + dz)
-				var res := scheduler.generate_chunk_sync(cpos)
-				_commit_chunk_mesh(res)
-			_build_column_hytale_trees(Vector2i(ccol.x + dx, ccol.y + dz))
-
-	# Re-mesh inner chunks with now-present neighbors for 100% seamless cross-chunk AO!
-	for dz in range(-init_r + 1, init_r):
-		for dx in range(-init_r + 1, init_r):
-			for cy in range(MIN_CY, MAX_CY + 1):
-				var cpos := Vector3i(ccol.x + dx, cy, ccol.y + dz)
-				_remesh_existing_sync(cpos)
+	for cy in range(MIN_CY, MAX_CY + 1):
+		var cpos := Vector3i(ccol.x, cy, ccol.y)
+		var res := scheduler.generate_chunk_sync(cpos)
+		_commit_chunk_mesh(res)
+	_build_column_hytale_trees(ccol)
 
 	_enqueue_missing_chunks(ccol, Vector3(0.0, 0.0, -1.0))
+	# Kick off first ring immediately on worker threads so terrain fills in smoothly behind the menu!
+	var pre_d := 0
+	while pre_d < 12 and not _pending_queue.is_empty():
+		var pcp: Vector3i = _pending_queue.pop_front()
+		if not scheduler.is_queued_or_loaded(pcp):
+			scheduler.submit_async(pcp)
+			pre_d += 1
 
 func flush_all_pending_sync(center_pos: Vector3, radius: int = HORIZ_RADIUS) -> void:
 	var ccol := _world_to_col(center_pos)
@@ -808,15 +806,18 @@ func update_streaming(player_pos: Vector3, active_cam: Camera3D, delta: float) -
 		_unload_distant_chunks(ccol)
 		_enqueue_missing_chunks(ccol, cam_fwd)
 
+	var fast_fill := _pending_queue.size() > 24
+	var disp_cap := 10 if fast_fill else MAX_DISPATCH_PER_FRAME
+	var upl_cap := 6 if fast_fill else MAX_UPLOADS_PER_FRAME
 	var dispatched: int = 0
-	while dispatched < MAX_DISPATCH_PER_FRAME and not _pending_queue.is_empty():
+	while dispatched < disp_cap and not _pending_queue.is_empty():
 		var cpos: Vector3i = _pending_queue.pop_front()
 		if absi(cpos.x - ccol.x) <= HORIZ_RADIUS and absi(cpos.z - ccol.y) <= HORIZ_RADIUS:
 			if not scheduler.is_queued_or_loaded(cpos):
 				scheduler.submit_async(cpos)
 				dispatched += 1
 
-	var ready := scheduler.pop_completed(MAX_UPLOADS_PER_FRAME)
+	var ready := scheduler.pop_completed(upl_cap)
 	for res in ready:
 		var cpos: Vector3i = res["cpos"]
 		if absi(cpos.x - ccol.x) <= HORIZ_RADIUS + 1 and absi(cpos.z - ccol.y) <= HORIZ_RADIUS + 1:
