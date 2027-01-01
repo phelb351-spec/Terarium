@@ -27,10 +27,12 @@ static func plan_region_anchors(ctx: WorldGenContext, rx: int, rz: int) -> Array
 			var wx: int = rox + gx + jx
 			var wz: int = roz + gz + jz
 
-			# Keep immediate hero spawn & main creature meadow clearing open for hero sightline!
+			# Keep immediate hero spawn, creature meadow & Surface Minehead portal clear!
 			if Vector2(float(wx) + 18.0, float(wz) - 56.0).length() < 12.0:
 				continue
 			if wx > -32 and wx < -8 and wz > 36 and wz < 58:
+				continue
+			if Vector2(float(wx) - float(LavaCitadelGenerator.SPAWN_CITADEL_CENTER.x), float(wz) - float(LavaCitadelGenerator.SPAWN_CITADEL_CENTER.z + LavaCitadelGenerator.MINEHEAD_DZ)).length() < 9.5:
 				continue
 
 			var roll: float = WorldSeed.hash_float01(ctx.world_seed, wx, 0, wz, 1003)
@@ -156,6 +158,10 @@ static func run(ctx: WorldGenContext, chunk: ChunkData) -> void:
 									continue
 							chunk.set_voxel(lx, ly, lz, vid)
 							modified = true
+
+	# 4) GUARANTEED LARGE DEEP LAVA DEMOGU CITADEL & SURFACE MINEHEAD TUNNEL!
+	if LavaCitadelGenerator.stamp_chunk(ctx, chunk):
+		modified = true
 
 	if modified:
 		chunk.compact()

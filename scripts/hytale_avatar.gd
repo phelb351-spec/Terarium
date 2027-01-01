@@ -553,11 +553,132 @@ static func _tier_color_for_item(item_id: String) -> Array:
 	if item_id.ends_with("_lead"):     return [Color("#6E829A"), Color("#435163"), 0.0]
 	if item_id.ends_with("_silver"):   return [Color("#E0EAF6"), Color("#9AA9BC"), 0.05]
 	if item_id.ends_with("_tungsten"): return [Color("#8EBA9B"), Color("#567D62"), 0.05]
-	if item_id.ends_with("_gold"):     return [Color("#F6CE4B"), Color("#B88B1E"), 0.12]
-	if item_id.ends_with("_platinum"): return [Color("#CBE2FA"), Color("#86A4C8"), 0.15]
+	if item_id.ends_with("_gold"):     return [Color("#F6CE4B"), Color("#B88B1E"), 0.14]
+	if item_id.ends_with("_platinum"): return [Color("#CBE2FA"), Color("#86A4C8"), 0.16]
 	if item_id.ends_with("_demonite"): return [Color("#8A54F2"), Color("#45218A"), 0.55]
 	if item_id.ends_with("_crimtane"): return [Color("#E83C4E"), Color("#8A1826"), 0.55]
+	if item_id.ends_with("_demogu"):   return [Color("#E838F4"), Color("#341E46"), 0.72]
+	if item_id.ends_with("_wood"):     return [Color("#B88952"), Color("#6C4928"), 0.0]
+	if item_id.ends_with("_stone"):    return [Color("#9CA4AE"), Color("#5C646E"), 0.0]
+	var info: Dictionary = GameData.ITEMS.get(item_id, {})
+	if info.has("col"):
+		var c := Color(String(info["col"]))
+		return [c, c.darkened(0.36), 0.15 if String(info.get("rarity", "")) == "epic" else 0.0]
 	return [Color("#C2CAD2"), Color("#78828E"), 0.0]
+
+static func _weapon_tier_rank(item_id: String) -> int:
+	if item_id.ends_with("_wood"): return 0
+	if item_id.ends_with("_stone"): return 1
+	if item_id.ends_with("_copper") or item_id.ends_with("_tin"): return 2
+	if item_id.ends_with("_iron") or item_id.ends_with("_lead"): return 3
+	if item_id.ends_with("_silver") or item_id.ends_with("_tungsten"): return 4
+	if item_id.ends_with("_gold") or item_id.ends_with("_platinum"): return 5
+	if item_id.ends_with("_demonite") or item_id.ends_with("_crimtane"): return 6
+	if item_id.ends_with("_demogu"): return 7
+	return 2
+
+static func build_distinct_sword_mesh(st: SurfaceTool, item_id: String, blade_c: Color, edge_c: Color, dark_c: Color, px: float) -> void:
+	var rank := _weapon_tier_rank(item_id)
+	var obs := Color("#2B2238")
+	# Base pommel & leather grip (all swords keep handle dead-center inside fist palm!)
+	_add_tool_box(st, Vector3(0.0, -9.5 * px, 0.0), Vector3(5.0 * px, 4.4 * px, 5.0 * px), Vector3.ZERO, 1, 1, dark_c, 0.85, 1.0)
+	_add_tool_box(st, Vector3(0.0, -0.5 * px, 0.0), Vector3(3.6 * px, 15.0 * px, 4.0 * px), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
+
+	if rank == 0: # Rustic Wooden Practice Sword (shorter notched plank blade, simple wooden guard)
+		_add_tool_box(st, Vector3(0.0, 8.0 * px, 0.0), Vector3(11.5 * px, 3.6 * px, 4.6 * px), Vector3.ZERO, 1, 0, dark_c, 0.84, 1.0)
+		_add_tool_box(st, Vector3(0.0, 21.5 * px, 0.0), Vector3(7.4 * px, 23.5 * px, 2.4 * px), Vector3.ZERO, 1, 0, blade_c, 0.86, 1.0)
+		_add_tool_box(st, Vector3(0.0, 35.5 * px, 0.0), Vector3(4.6 * px, 5.5 * px, 2.0 * px), Vector3.ZERO, 1, 0, edge_c, 0.90, 1.0)
+	elif rank == 1: # Chipped Stone Cleaver (chunky beveled flint blade!)
+		_add_tool_box(st, Vector3(0.0, 8.2 * px, 0.0), Vector3(12.2 * px, 4.0 * px, 5.0 * px), Vector3.ZERO, 1, 1, dark_c, 0.84, 1.0)
+		_add_tool_box(st, Vector3(0.0, 22.0 * px, 0.0), Vector3(10.0 * px, 24.5 * px, 3.0 * px), Vector3.ZERO, 1, 1, blade_c, 0.86, 1.0)
+		_add_tool_box(st, Vector3(0.0, 36.5 * px, 0.0), Vector3(7.0 * px, 5.8 * px, 2.4 * px), Vector3.ZERO, 1, 1, edge_c, 0.92, 1.0)
+	elif rank == 2: # Copper/Tin Forged Leaf-Blade (tapered bronze silhouette!)
+		_add_tool_box(st, Vector3(0.0, 8.4 * px, 0.0), Vector3(13.2 * px, 3.8 * px, 5.0 * px), Vector3.ZERO, 1, 1, dark_c, 0.86, 1.0)
+		_add_tool_box(st, Vector3(0.0, 18.0 * px, 0.0), Vector3(7.6 * px, 15.5 * px, 2.2 * px), Vector3.ZERO, 0, 0, blade_c, 0.88, 1.0)
+		_add_tool_box(st, Vector3(0.0, 31.0 * px, 0.0), Vector3(10.2 * px, 14.5 * px, 2.0 * px), Vector3.ZERO, 0, 0, blade_c.lightened(0.06), 0.90, 1.0)
+		_add_tool_box(st, Vector3(0.0, 41.5 * px, 0.0), Vector3(6.2 * px, 7.2 * px, 1.8 * px), Vector3.ZERO, 0, 0, edge_c, 0.94, 1.0)
+		_add_tool_box(st, Vector3(0.0, 46.8 * px, 0.0), Vector3(3.0 * px, 4.4 * px, 1.5 * px), Vector3.ZERO, 0, 0, edge_c, 0.98, 1.0)
+	elif rank == 3 or rank == 4: # Iron/Silver Knightly Broadsword (winged crossguard + raised steel fuller!)
+		var len_b := 34.0 if rank == 4 else 30.0
+		_add_tool_box(st, Vector3(0.0, 8.6 * px, 0.0), Vector3(14.8 * px, 4.0 * px, 5.2 * px), Vector3.ZERO, 1, 1, dark_c.lightened(0.14), 0.86, 1.0)
+		_add_tool_box(st, Vector3(-9.2 * px, 9.8 * px, 0.0), Vector3(6.8 * px, 3.2 * px, 4.4 * px), Vector3(0.0, 0.0,  0.34), 1, 1, dark_c.lightened(0.18), 0.88, 1.0)
+		_add_tool_box(st, Vector3( 9.2 * px, 9.8 * px, 0.0), Vector3(6.8 * px, 3.2 * px, 4.4 * px), Vector3(0.0, 0.0, -0.34), 1, 1, dark_c.lightened(0.18), 0.88, 1.0)
+		_add_tool_box(st, Vector3(0.0, (10.5 + len_b * 0.5) * px, 0.0), Vector3((8.6 if rank == 4 else 9.8) * px, len_b * px, 2.2 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
+		_add_tool_box(st, Vector3(0.0, (9.5 + len_b * 0.45) * px, 0.0), Vector3(3.2 * px, (len_b - 4.0) * px, 3.2 * px), Vector3.ZERO, 1, 1, dark_c.lightened(0.24), 0.92, 1.0)
+		_add_tool_box(st, Vector3(0.0, (13.0 + len_b) * px, 0.0), Vector3(6.0 * px, 7.6 * px, 1.8 * px), Vector3.ZERO, 0, 0, edge_c, 0.95, 1.0)
+		_add_tool_box(st, Vector3(0.0, (18.5 + len_b) * px, 0.0), Vector3(3.0 * px, 5.2 * px, 1.5 * px), Vector3.ZERO, 0, 0, edge_c.lightened(0.10), 0.98, 1.0)
+	elif rank == 5: # Gold/Platinum Royal Greatsword (ornate swept double-wings + ruby centerpiece!)
+		_add_tool_box(st, Vector3(0.0, 8.8 * px, 0.0), Vector3(17.5 * px, 4.6 * px, 5.8 * px), Vector3.ZERO, 1, 1, Color("#E8B838"), 0.90, 1.0)
+		_add_tool_box(st, Vector3(-11.0 * px, 11.2 * px, 0.0), Vector3(7.6 * px, 3.8 * px, 4.6 * px), Vector3(0.0, 0.0,  0.48), 0, 0, blade_c, 0.92, 1.0)
+		_add_tool_box(st, Vector3( 11.0 * px, 11.2 * px, 0.0), Vector3(7.6 * px, 3.8 * px, 4.6 * px), Vector3(0.0, 0.0, -0.48), 0, 0, blade_c, 0.92, 1.0)
+		_add_tool_box(st, Vector3(0.0, 9.0 * px, 0.0), Vector3(5.2 * px, 5.2 * px, 6.6 * px), Vector3(0.0, 0.0, PI * 0.25), 0, 0, Color("#F4385A"), 0.96, 1.0)
+		_add_tool_box(st, Vector3(0.0, 29.0 * px, 0.0), Vector3(10.8 * px, 36.0 * px, 2.4 * px), Vector3.ZERO, 0, 0, blade_c, 0.92, 1.0)
+		_add_tool_box(st, Vector3(0.0, 27.0 * px, 0.0), Vector3(4.0 * px, 31.0 * px, 3.4 * px), Vector3.ZERO, 1, 1, edge_c, 0.95, 1.0)
+		_add_tool_box(st, Vector3(0.0, 49.5 * px, 0.0), Vector3(7.2 * px, 8.2 * px, 2.0 * px), Vector3.ZERO, 0, 0, edge_c, 0.96, 1.0)
+		_add_tool_box(st, Vector3(0.0, 55.5 * px, 0.0), Vector3(3.4 * px, 5.4 * px, 1.6 * px), Vector3.ZERO, 0, 0, Color.WHITE, 0.98, 1.0)
+	elif rank == 6: # Demonite/Crimtane Serrated Cursed Blade (jagged saw-teeth + glowing spine!)
+		_add_tool_box(st, Vector3(0.0, 8.8 * px, 0.0), Vector3(18.0 * px, 4.4 * px, 5.6 * px), Vector3.ZERO, 1, 1, obs, 0.88, 1.0)
+		_add_tool_box(st, Vector3(-11.0 * px, 12.2 * px, 0.0), Vector3(6.0 * px, 8.0 * px, 4.2 * px), Vector3(0.0, 0.0, -0.45), 0, 0, blade_c, 0.94, 1.0)
+		_add_tool_box(st, Vector3( 11.0 * px, 12.2 * px, 0.0), Vector3(6.0 * px, 8.0 * px, 4.2 * px), Vector3(0.0, 0.0,  0.45), 0, 0, blade_c, 0.94, 1.0)
+		_add_tool_box(st, Vector3(0.0, 29.5 * px, 0.0), Vector3(10.6 * px, 38.0 * px, 2.4 * px), Vector3.ZERO, 1, 1, dark_c, 0.90, 1.0)
+		_add_tool_box(st, Vector3(0.0, 29.0 * px, 0.0), Vector3(4.2 * px, 35.0 * px, 3.6 * px), Vector3.ZERO, 0, 0, blade_c, 0.98, 1.0)
+		for ny in [18.0, 27.0, 36.0, 44.0]:
+			_add_tool_box(st, Vector3( 6.4 * px, ny * px, 0.0), Vector3(4.0 * px, 4.0 * px, 2.0 * px), Vector3(0.0, 0.0, 0.78), 0, 0, edge_c, 0.96, 1.0)
+			_add_tool_box(st, Vector3(-6.4 * px, (ny + 3.0) * px, 0.0), Vector3(4.0 * px, 4.0 * px, 2.0 * px), Vector3(0.0, 0.0, 0.78), 0, 0, edge_c, 0.96, 1.0)
+		_add_tool_box(st, Vector3(0.0, 52.0 * px, 0.0), Vector3(6.8 * px, 9.0 * px, 2.0 * px), Vector3.ZERO, 0, 0, edge_c, 0.98, 1.0)
+	else: # RANK 7: DEMOGU GREATSWORD (Photos 7 & 11 — massive dark-obsidian notched greatsword + neon-magenta core & horned guard!)
+		_add_tool_box(st, Vector3(0.0, -11.0 * px, 0.0), Vector3(7.0 * px, 6.2 * px, 6.2 * px), Vector3(0.0, 0.0, PI * 0.25), 0, 0, blade_c, 0.95, 1.0)
+		_add_tool_box(st, Vector3(0.0, 9.2 * px, 0.0), Vector3(21.0 * px, 5.4 * px, 6.4 * px), Vector3.ZERO, 1, 1, obs, 0.90, 1.0)
+		_add_tool_box(st, Vector3(-13.2 * px, 13.8 * px, 0.0), Vector3(6.0 * px, 10.5 * px, 4.8 * px), Vector3(0.0, 0.0,  0.42), 0, 0, blade_c, 0.98, 1.0)
+		_add_tool_box(st, Vector3( 13.2 * px, 13.8 * px, 0.0), Vector3(6.0 * px, 10.5 * px, 4.8 * px), Vector3(0.0, 0.0, -0.42), 0, 0, blade_c, 0.98, 1.0)
+		_add_tool_box(st, Vector3(0.0, 9.5 * px, 0.0), Vector3(6.8 * px, 6.8 * px, 7.6 * px), Vector3(0.0, 0.0, PI * 0.25), 0, 0, Color("#FF9EFF"), 1.0, 1.0)
+		# Heavy layered obsidian broad-greatsword body + blazing neon-magenta energy vein!
+		_add_tool_box(st, Vector3(0.0, 32.0 * px, 0.0), Vector3(13.8 * px, 42.0 * px, 2.8 * px), Vector3.ZERO, 1, 1, obs, 0.92, 1.0)
+		_add_tool_box(st, Vector3(0.0, 32.0 * px, 0.0), Vector3(15.2 * px, 14.0 * px, 2.2 * px), Vector3.ZERO, 1, 1, Color("#4C3466"), 0.92, 1.0)
+		_add_tool_box(st, Vector3(0.0, 31.5 * px, 0.0), Vector3(4.8 * px, 39.0 * px, 4.0 * px), Vector3.ZERO, 0, 0, blade_c, 1.0, 1.0)
+		_add_tool_box(st, Vector3(0.0, 31.5 * px, 0.0), Vector3(2.2 * px, 35.0 * px, 4.6 * px), Vector3.ZERO, 0, 0, Color("#FFD8FF"), 1.0, 1.0)
+		# Twin glowing magenta crystal bevel edges + jagged greatsword point!
+		_add_tool_box(st, Vector3( 7.6 * px, 43.0 * px, 0.0), Vector3(3.4 * px, 16.0 * px, 1.8 * px), Vector3(0.0, 0.0, 0.14), 0, 0, blade_c, 0.98, 1.0)
+		_add_tool_box(st, Vector3(-7.6 * px, 43.0 * px, 0.0), Vector3(3.4 * px, 16.0 * px, 1.8 * px), Vector3(0.0, 0.0, -0.14), 0, 0, blade_c, 0.98, 1.0)
+		_add_tool_box(st, Vector3(0.0, 56.0 * px, 0.0), Vector3(8.4 * px, 10.0 * px, 2.4 * px), Vector3.ZERO, 1, 1, obs, 0.95, 1.0)
+		_add_tool_box(st, Vector3(0.0, 62.5 * px, 0.0), Vector3(4.2 * px, 7.0 * px, 2.0 * px), Vector3.ZERO, 0, 0, Color("#FFA8FF"), 1.0, 1.0)
+
+static func build_distinct_pickaxe_mesh(st: SurfaceTool, item_id: String, blade_c: Color, edge_c: Color, dark_c: Color, px: float) -> void:
+	var rank := _weapon_tier_rank(item_id)
+	var obs := Color("#2B2238")
+	var shaft_c := obs if rank >= 6 else Color.WHITE
+	_add_tool_box(st, Vector3(0.0, 14.0 * px, 0.0), Vector3(3.8 * px, 46.0 * px, 4.2 * px), Vector3.ZERO, 1, 0 if rank < 6 else 1, shaft_c, 0.84, 1.0)
+	_add_tool_box(st, Vector3(0.0, -1.0 * px, 0.0), Vector3(4.5 * px, 11.0 * px, 4.8 * px), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
+	_add_tool_box(st, Vector3(0.0, 35.5 * px, 0.0), Vector3((9.2 if rank >= 6 else 7.6) * px, 8.8 * px, 8.2 * px), Vector3.ZERO, 1, 1, obs if rank == 7 else dark_c.lightened(0.10), 0.86, 1.0)
+	if rank == 7: # DEMOGU PICKAXE (Photo 11 — sweeping scythe-curved neon-magenta crystal blades + glowing core!)
+		_add_tool_box(st, Vector3(0.0, 35.5 * px, 0.0), Vector3(6.0 * px, 6.0 * px, 9.6 * px), Vector3(PI * 0.25, 0.0, 0.0), 0, 0, Color("#FF9EFF"), 1.0, 1.0)
+		_add_tool_box(st, Vector3(0.0, 35.5 * px,  12.5 * px), Vector3(4.8 * px, 7.6 * px, 15.5 * px), Vector3( 0.30, 0.0, 0.0), 0, 0, blade_c, 0.96, 1.0)
+		_add_tool_box(st, Vector3(0.0, 29.0 * px,  24.5 * px), Vector3(3.2 * px, 5.0 * px, 14.0 * px), Vector3( 0.72, 0.0, 0.0), 0, 0, Color("#FFA8FF"), 1.0, 1.0)
+		_add_tool_box(st, Vector3(0.0, 35.5 * px, -12.5 * px), Vector3(4.8 * px, 7.6 * px, 15.5 * px), Vector3(-0.30, 0.0, 0.0), 0, 0, blade_c, 0.96, 1.0)
+		_add_tool_box(st, Vector3(0.0, 29.0 * px, -24.5 * px), Vector3(3.2 * px, 5.0 * px, 14.0 * px), Vector3(-0.72, 0.0, 0.0), 0, 0, Color("#FFA8FF"), 1.0, 1.0)
+	elif rank <= 1: # Stubby wood/stone starter pick
+		_add_tool_box(st, Vector3(0.0, 35.5 * px,  9.5 * px), Vector3(4.6 * px, 5.8 * px, 11.5 * px), Vector3( 0.16, 0.0, 0.0), 1, 0 if rank == 0 else 1, blade_c, 0.86, 1.0)
+		_add_tool_box(st, Vector3(0.0, 35.5 * px, -9.5 * px), Vector3(4.6 * px, 5.8 * px, 11.5 * px), Vector3(-0.16, 0.0, 0.0), 1, 0 if rank == 0 else 1, blade_c, 0.86, 1.0)
+	else: # Progressively wider, sharper curved blades from Copper -> Gold -> Demonite!
+		var span := 11.5 + float(rank) * 0.65
+		var curve := 0.24 + float(rank) * 0.035
+		_add_tool_box(st, Vector3(0.0, 35.0 * px,  span * px), Vector3(4.6 * px, 6.2 * px, (13.0 + float(rank) * 0.5) * px), Vector3( curve, 0.0, 0.0), 0, 0, blade_c, 0.88, 1.0)
+		_add_tool_box(st, Vector3(0.0, 30.8 * px,  (span + 10.2) * px), Vector3(3.0 * px, 4.2 * px, 11.0 * px), Vector3( curve + 0.30, 0.0, 0.0), 0, 0, edge_c, 0.96, 1.0)
+		_add_tool_box(st, Vector3(0.0, 35.0 * px, -span * px), Vector3(4.6 * px, 6.2 * px, (13.0 + float(rank) * 0.5) * px), Vector3(-curve, 0.0, 0.0), 0, 0, blade_c, 0.88, 1.0)
+		_add_tool_box(st, Vector3(0.0, 30.8 * px, -(span + 10.2) * px), Vector3(3.0 * px, 4.2 * px, 11.0 * px), Vector3(-(curve + 0.30), 0.0, 0.0), 0, 0, edge_c, 0.96, 1.0)
+
+static func build_distinct_axe_mesh(st: SurfaceTool, item_id: String, blade_c: Color, edge_c: Color, dark_c: Color, px: float) -> void:
+	var rank := _weapon_tier_rank(item_id)
+	_add_tool_box(st, Vector3(0.0, 12.5 * px, 0.0), Vector3(3.8 * px, 44.0 * px, 4.4 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.84, 1.0)
+	_add_tool_box(st, Vector3(0.0, -1.0 * px, 0.0), Vector3(4.5 * px, 11.0 * px, 4.8 * px), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
+	_add_tool_box(st, Vector3(0.0, 31.5 * px, -1.0 * px), Vector3(7.2 * px, 10.8 * px, 8.8 * px), Vector3.ZERO, 1, 1, dark_c, 0.86, 1.0)
+	# Front bearded blade (scales & becomes double-bladed battleaxe at rank >= 5, matching Photo 6!)
+	var bh := 14.0 + float(rank) * 1.1
+	_add_tool_box(st, Vector3(0.0, 31.0 * px,  9.0 * px), Vector3(4.0 * px, bh * px, 12.0 * px), Vector3.ZERO, 0, 0, blade_c, 0.88, 1.0)
+	_add_tool_box(st, Vector3(0.0, 29.5 * px, 16.0 * px), Vector3(2.2 * px, (bh + 4.5) * px, 4.8 * px), Vector3.ZERO, 0, 0, edge_c, 0.95, 1.0)
+	if rank >= 5: # Twin-bladed heavy war-axe / Demogu great-axe!
+		_add_tool_box(st, Vector3(0.0, 31.0 * px, -10.0 * px), Vector3(4.0 * px, (bh - 1.5) * px, 11.0 * px), Vector3.ZERO, 0, 0, blade_c, 0.88, 1.0)
+		_add_tool_box(st, Vector3(0.0, 29.5 * px, -16.5 * px), Vector3(2.2 * px, (bh + 2.5) * px, 4.4 * px), Vector3.ZERO, 0, 0, edge_c, 0.95, 1.0)
 
 func set_equipped_mesh(mesh_id: String) -> void:
 	_equipped_mesh_id = "" if mesh_id == "none" else mesh_id
@@ -568,20 +689,28 @@ func set_equipped_mesh(mesh_id: String) -> void:
 	if _equipped_mesh_id.is_empty():
 		return
 
+	var info: Dictionary = GameData.ITEMS.get(mesh_id, {})
+	var kind := String(info.get("kind", ""))
 	var holder := Node3D.new()
 	holder.name = "EquippedTool"
-	# Dead-center inside the chunky right fist palm (hand spans y:-4.75..+6.75*PX, z:-7.6..+6.2*PX relative to hand_socket)
 	holder.position = Vector3(0.0, 0.2 * PX, 1.6 * PX)
 	if mesh_id.begins_with("sword_"):
-		# Angle broadside mostly forward (~12 deg) so the wide beveled blade & winged crossguard read clearly in BOTH inventory and 3P!
 		holder.basis = Basis(Vector3.FORWARD, -0.26) * Basis(Vector3.RIGHT, PI * 0.34) * Basis(Vector3.UP, 0.22)
-	elif mesh_id == "torch":
+	elif kind == "shotgun":
+		holder.position = Vector3(0.0, 1.0 * PX, 4.0 * PX)
+		holder.rotation = Vector3(0.05, 0.0, 0.0)
+	elif kind == "staff":
+		holder.position = Vector3(0.0, 0.0, 2.6 * PX)
+		holder.rotation = Vector3(0.18, 0.0, -0.08)
+	elif kind == "slingshot":
+		holder.position = Vector3(0.0, 1.8 * PX, 3.0 * PX)
+		holder.rotation = Vector3(0.28, 0.0, 0.0)
+	elif mesh_id == "torch" or mesh_id == "demogu_torch":
 		holder.rotation = Vector3(1.18, 0.0, -0.06)
-	elif mesh_id in ["potion_hp", "apple", "bread", "mushroom"]:
+	elif kind in ["potion", "throwable", "food"]:
 		holder.position = Vector3(0.0, 2.0 * PX, 3.6 * PX)
-		holder.rotation = Vector3(0.0, 0.0, 0.0)
+		holder.rotation = Vector3.ZERO
 	else:
-		# Pickaxe, Axe, Shovel: shaft seated cleanly inside fist, head angled forward-up & slightly outward
 		holder.rotation = Vector3(PI * 0.40, 0.0, -0.14)
 	hand_socket.add_child(holder)
 
@@ -595,77 +724,85 @@ func set_equipped_mesh(mesh_id: String) -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	if mesh_id.begins_with("sword_"):
-		# Authentic Hytale Broadsword: forged pommel, stitched leather grip, winged crossguard w/ gem, beveled diagonal-sheen blade!
-		_add_tool_box(st, Vector3(0.0, -8.8 * PX, 0.0), Vector3(5.2 * PX, 4.6 * PX, 5.2 * PX), Vector3.ZERO, 1, 1, dark_c, 0.85, 1.0)
-		_add_tool_box(st, Vector3(0.0, -0.6 * PX, 0.0), Vector3(3.6 * PX, 14.0 * PX, 4.0 * PX), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
-		# Winged Hytale Crossguard + glowing center gem clearly above fist!
-		_add_tool_box(st, Vector3(0.0,  7.8 * PX, 0.0), Vector3(13.6 * PX, 4.2 * PX, 5.2 * PX), Vector3.ZERO, 1, 1, dark_c.lightened(0.12), 0.86, 1.0)
-		_add_tool_box(st, Vector3(-8.8 * PX, 8.9 * PX, 0.0), Vector3(6.6 * PX, 3.4 * PX, 4.4 * PX), Vector3(0.0, 0.0,  0.34), 1, 1, dark_c.lightened(0.18), 0.88, 1.0)
-		_add_tool_box(st, Vector3( 8.8 * PX, 8.9 * PX, 0.0), Vector3(6.6 * PX, 3.4 * PX, 4.4 * PX), Vector3(0.0, 0.0, -0.34), 1, 1, dark_c.lightened(0.18), 0.88, 1.0)
-		_add_tool_box(st, Vector3(0.0,  7.8 * PX, 0.0), Vector3(4.6 * PX, 4.6 * PX, 6.0 * PX), Vector3(0.0, 0.0, PI * 0.25), 0, 0, edge_c.lightened(0.15), 0.95, 1.0)
-		# Broad painted blade with bright cutting bevel & raised fuller spine!
-		_add_tool_box(st, Vector3(0.0, 24.8 * PX, 0.0), Vector3(9.4 * PX, 31.0 * PX, 2.0 * PX), Vector3.ZERO, 0, 0, blade_c, 0.88, 1.0)
-		_add_tool_box(st, Vector3(0.0, 22.8 * PX, 0.0), Vector3(3.4 * PX, 26.0 * PX, 3.2 * PX), Vector3.ZERO, 1, 1, dark_c.lightened(0.22), 0.90, 1.0)
-		_add_tool_box(st, Vector3(0.0, 42.8 * PX, 0.0), Vector3(6.6 * PX, 7.2 * PX, 1.8 * PX), Vector3.ZERO, 0, 0, edge_c, 0.92, 1.0)
-		_add_tool_box(st, Vector3(0.0, 48.3 * PX, 0.0), Vector3(3.4 * PX, 5.2 * PX, 1.5 * PX), Vector3.ZERO, 0, 0, edge_c.lightened(0.12), 0.95, 1.0)
+		build_distinct_sword_mesh(st, mesh_id, blade_c, edge_c, dark_c, PX)
 	elif mesh_id.begins_with("pickaxe_"):
-		# Authentic Hytale Pickaxe: real oak woodgrain shaft, leather wrap, forged socket, asymmetrical curved metallic sheen head!
-		_add_tool_box(st, Vector3(0.0, 14.0 * PX, 0.0), Vector3(3.8 * PX, 46.0 * PX, 4.2 * PX), Vector3.ZERO, 1, 0, Color.WHITE, 0.84, 1.0)
-		_add_tool_box(st, Vector3(0.0, -1.0 * PX, 0.0), Vector3(4.5 * PX, 11.0 * PX, 4.8 * PX), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
-		_add_tool_box(st, Vector3(0.0, 35.5 * PX, 0.0), Vector3(7.6 * PX, 8.6 * PX, 8.0 * PX), Vector3.ZERO, 1, 1, dark_c.lightened(0.10), 0.86, 1.0)
-		_add_tool_box(st, Vector3(0.0, 35.0 * PX,  11.5 * PX), Vector3(4.6 * PX, 6.2 * PX, 13.5 * PX), Vector3( 0.24, 0.0, 0.0), 0, 0, blade_c, 0.88, 1.0)
-		_add_tool_box(st, Vector3(0.0, 31.2 * PX,  21.5 * PX), Vector3(3.0 * PX, 4.0 * PX, 10.5 * PX), Vector3( 0.52, 0.0, 0.0), 0, 0, edge_c, 0.94, 1.0)
-		_add_tool_box(st, Vector3(0.0, 35.0 * PX, -11.5 * PX), Vector3(4.6 * PX, 6.2 * PX, 13.5 * PX), Vector3(-0.24, 0.0, 0.0), 0, 0, blade_c, 0.88, 1.0)
-		_add_tool_box(st, Vector3(0.0, 31.2 * PX, -21.5 * PX), Vector3(3.0 * PX, 4.0 * PX, 10.5 * PX), Vector3(-0.52, 0.0, 0.0), 0, 0, edge_c, 0.94, 1.0)
+		build_distinct_pickaxe_mesh(st, mesh_id, blade_c, edge_c, dark_c, PX)
 	elif mesh_id.begins_with("axe_"):
-		_add_tool_box(st, Vector3(0.0, 12.5 * PX, 0.0), Vector3(3.8 * PX, 43.0 * PX, 4.4 * PX), Vector3.ZERO, 1, 0, Color.WHITE, 0.84, 1.0)
-		_add_tool_box(st, Vector3(0.0, -1.0 * PX, 0.0), Vector3(4.5 * PX, 11.0 * PX, 4.8 * PX), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
-		_add_tool_box(st, Vector3(0.0, 31.5 * PX, -1.0 * PX), Vector3(6.8 * PX, 10.5 * PX, 8.6 * PX), Vector3.ZERO, 1, 1, dark_c, 0.86, 1.0)
-		_add_tool_box(st, Vector3(0.0, 31.0 * PX,  8.5 * PX), Vector3(4.0 * PX, 15.5 * PX, 12.0 * PX), Vector3.ZERO, 0, 0, blade_c, 0.88, 1.0)
-		_add_tool_box(st, Vector3(0.0, 29.5 * PX, 15.5 * PX), Vector3(2.2 * PX, 19.0 * PX, 4.6 * PX), Vector3.ZERO, 0, 0, edge_c, 0.94, 1.0)
+		build_distinct_axe_mesh(st, mesh_id, blade_c, edge_c, dark_c, PX)
 	elif mesh_id.begins_with("shovel_"):
 		_add_tool_box(st, Vector3(0.0, 17.0 * PX, 0.0), Vector3(3.6 * PX, 50.0 * PX, 3.8 * PX), Vector3.ZERO, 1, 0, Color.WHITE, 0.84, 1.0)
 		_add_tool_box(st, Vector3(0.0, -7.5 * PX, 0.0), Vector3(9.5 * PX, 3.6 * PX, 4.0 * PX), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
 		_add_tool_box(st, Vector3(0.0, 41.0 * PX, 0.0), Vector3(5.6 * PX, 6.2 * PX, 5.6 * PX), Vector3.ZERO, 1, 1, dark_c, 0.86, 1.0)
 		_add_tool_box(st, Vector3(0.0, 52.0 * PX, 0.6 * PX), Vector3(14.5 * PX, 16.5 * PX, 2.4 * PX), Vector3.ZERO, 0, 0, blade_c, 0.88, 1.0)
 		_add_tool_box(st, Vector3(0.0, 61.5 * PX, 0.6 * PX), Vector3(10.5 * PX, 4.5 * PX, 2.0 * PX), Vector3.ZERO, 0, 0, edge_c, 0.94, 1.0)
-	elif mesh_id == "torch":
-		# Authentic Hytale Wooden Torch with carved grip, iron collar & animated shader flame quads!
-		_add_tool_box(st, Vector3(0.0, 12.0 * PX, 0.0), Vector3(4.2 * PX, 30.0 * PX, 4.2 * PX), Vector3.ZERO, 1, 0, Color(0.92, 0.80, 0.68), 0.80, 0.98)
+	elif kind == "shotgun":
+		# 3P Twin-Barrel Demogu Scattergun!
+		_add_tool_box(st, Vector3(0.0, 0.0, -10.0 * PX), Vector3(5.2 * PX, 7.6 * PX, 20.0 * PX), Vector3(0.14, 0.0, 0.0), 1, 0, Color("#7A4C2A"), 0.84, 1.0)
+		_add_tool_box(st, Vector3(0.0, 2.2 * PX, 6.0 * PX), Vector3(6.8 * PX, 7.4 * PX, 16.0 * PX), Vector3.ZERO, 1, 1, Color("#2E243C"), 0.88, 1.0)
+		_add_tool_box(st, Vector3(-2.1 * PX, 4.0 * PX, 26.0 * PX), Vector3(3.4 * PX, 3.6 * PX, 30.0 * PX), Vector3.ZERO, 1, 1, Color("#565E72"), 0.90, 1.0)
+		_add_tool_box(st, Vector3( 2.1 * PX, 4.0 * PX, 26.0 * PX), Vector3(3.4 * PX, 3.6 * PX, 30.0 * PX), Vector3.ZERO, 1, 1, Color("#565E72"), 0.90, 1.0)
+		_add_tool_box(st, Vector3(0.0, 6.2 * PX, 24.0 * PX), Vector3(2.4 * PX, 1.8 * PX, 26.0 * PX), Vector3.ZERO, 0, 0, Color("#E838F4"), 1.0, 1.0)
+	elif kind == "staff":
+		# 3P Hytale/Terraria Demogu Crystal Staff (Photo 3 & Photo 5!)
+		_add_tool_box(st, Vector3(0.0, 16.0 * PX, 0.0), Vector3(4.2 * PX, 68.0 * PX, 4.2 * PX), Vector3.ZERO, 1, 1, Color("#2A2236"), 0.84, 1.0)
+		_add_tool_box(st, Vector3(0.0, 46.0 * PX, 0.0), Vector3(6.8 * PX, 5.2 * PX, 6.8 * PX), Vector3.ZERO, 0, 0, Color("#F4A428"), 0.94, 1.0)
+		_add_tool_box(st, Vector3(-5.2 * PX, 55.0 * PX, 0.0), Vector3(3.4 * PX, 14.0 * PX, 4.4 * PX), Vector3(0.0, 0.0,  0.24), 1, 1, Color("#52586A"), 0.90, 1.0)
+		_add_tool_box(st, Vector3( 5.2 * PX, 55.0 * PX, 0.0), Vector3(3.4 * PX, 14.0 * PX, 4.4 * PX), Vector3(0.0, 0.0, -0.24), 1, 1, Color("#52586A"), 0.90, 1.0)
+		_add_tool_box(st, Vector3(0.0, 57.5 * PX, 0.0), Vector3(8.5 * PX, 12.5 * PX, 8.5 * PX), Vector3(0.0, PI * 0.25, 0.0), 0, 0, Color("#FF46FF"), 1.0, 1.0)
+		if not is_ui_preview:
+			var slight := OmniLight3D.new()
+			slight.position = Vector3(0.0, 58.0 * PX, 0.0)
+			slight.light_color = Color("#E848FF")
+			slight.light_energy = 1.4
+			slight.omni_range = 7.5
+			holder.add_child(slight)
+	elif kind == "slingshot":
+		var fc := Color("#2B2238") if mesh_id.ends_with("_demogu") else Color("#8C5A32")
+		_add_tool_box(st, Vector3(0.0, 4.0 * PX, 0.0), Vector3(3.6 * PX, 14.0 * PX, 3.6 * PX), Vector3.ZERO, 1, 0, fc, 0.85, 1.0)
+		_add_tool_box(st, Vector3(-6.0 * PX, 15.0 * PX, 0.0), Vector3(3.2 * PX, 14.0 * PX, 3.2 * PX), Vector3(0.0, 0.0,  0.48), 1, 0, fc, 0.88, 1.0)
+		_add_tool_box(st, Vector3( 6.0 * PX, 15.0 * PX, 0.0), Vector3(3.2 * PX, 14.0 * PX, 3.2 * PX), Vector3(0.0, 0.0, -0.48), 1, 0, fc, 0.88, 1.0)
+		_add_tool_box(st, Vector3(0.0, 18.0 * PX, -2.0 * PX), Vector3(16.0 * PX, 1.6 * PX, 1.6 * PX), Vector3.ZERO, 0, 0, blade_c, 0.96, 1.0)
+	elif mesh_id == "torch" or mesh_id == "demogu_torch":
+		var is_dm := (mesh_id == "demogu_torch")
+		_add_tool_box(st, Vector3(0.0, 12.0 * PX, 0.0), Vector3(4.2 * PX, 30.0 * PX, 4.2 * PX), Vector3.ZERO, 1, 1 if is_dm else 0, Color("#3A2A4E") if is_dm else Color(0.92, 0.80, 0.68), 0.80, 0.98)
 		_add_tool_box(st, Vector3(0.0, 23.0 * PX, 0.0), Vector3(5.6 * PX, 4.0 * PX, 5.6 * PX), Vector3.ZERO, 1, 1, Color("#4E4A46"), 0.85, 1.0)
-		_add_tool_box(st, Vector3(0.0, 26.5 * PX, 0.0), Vector3(5.0 * PX, 4.5 * PX, 5.0 * PX), Vector3.ZERO, 1, 1, Color("#2C2624"), 0.80, 0.95)
-		var flame_mat := ShaderMaterial.new()
-		flame_mat.shader = load("res://shaders/cozy_fire.gdshader")
-		flame_mat.set_shader_parameter("pixel_steps", 12.0)
-		flame_mat.set_shader_parameter("flicker_speed", 6.2)
-		var flame_root := Node3D.new()
-		flame_root.name = "TorchFlame"
-		flame_root.position = Vector3(0.0, 32.5 * PX, 0.0)
-		holder.add_child(flame_root)
-		for ry in [0.0, PI * 0.5]:
-			var fq := QuadMesh.new(); fq.size = Vector2(10.5 * PX, 14.5 * PX)
-			var fmi := MeshInstance3D.new()
-			fmi.mesh = fq; fmi.material_override = flame_mat; fmi.rotation.y = ry
-			fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			flame_root.add_child(fmi)
+		if is_dm:
+			_add_tool_box(st, Vector3(0.0, 30.0 * PX, 0.0), Vector3(6.6 * PX, 9.0 * PX, 6.6 * PX), Vector3(0.0, PI * 0.25, 0.0), 0, 0, Color("#F046FF"), 1.0, 1.0)
+		else:
+			var flame_mat := ShaderMaterial.new()
+			flame_mat.shader = load("res://shaders/cozy_fire.gdshader")
+			flame_mat.set_shader_parameter("pixel_steps", 12.0)
+			flame_mat.set_shader_parameter("flicker_speed", 6.2)
+			var flame_root := Node3D.new()
+			flame_root.name = "TorchFlame"
+			flame_root.position = Vector3(0.0, 32.5 * PX, 0.0)
+			holder.add_child(flame_root)
+			for ry in [0.0, PI * 0.5]:
+				var fq := QuadMesh.new(); fq.size = Vector2(10.5 * PX, 14.5 * PX)
+				var fmi := MeshInstance3D.new()
+				fmi.mesh = fq; fmi.material_override = flame_mat; fmi.rotation.y = ry
+				fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				flame_root.add_child(fmi)
 		if not is_ui_preview:
 			var tlight := OmniLight3D.new()
 			tlight.name = "HandheldTorchLight"
 			tlight.position = Vector3(0.0, 34.0 * PX, 4.0 * PX)
-			tlight.light_color = Color(1.0, 0.58, 0.22)
-			tlight.light_energy = 1.65
-			tlight.omni_range = 10.5
+			tlight.light_color = Color("#E848FF") if is_dm else Color(1.0, 0.58, 0.22)
+			tlight.light_energy = 1.85 if is_dm else 1.65
+			tlight.omni_range = 11.0
 			tlight.omni_attenuation = 1.85
 			holder.add_child(tlight)
-	elif mesh_id == "potion_hp":
-		_add_tool_box(st, Vector3(0.0, 4.0 * PX, 0.0), Vector3(8.0 * PX, 9.0 * PX, 8.0 * PX), Vector3.ZERO, 0, 0, Color("#E83C54"), 0.90, 1.0)
-		_add_tool_box(st, Vector3(0.0, 10.5 * PX, 0.0), Vector3(4.5 * PX, 4.5 * PX, 4.5 * PX), Vector3.ZERO, 1, 0, Color("#C8A87A"), 0.85, 1.0)
+	elif kind == "potion" or kind == "throwable":
+		_add_tool_box(st, Vector3(0.0, 4.5 * PX, 0.0), Vector3(9.5 * PX, 10.5 * PX, 9.5 * PX), Vector3.ZERO, 0, 0, blade_c, 0.94, 1.0)
+		_add_tool_box(st, Vector3(0.0, 11.2 * PX, 0.0), Vector3(4.6 * PX, 4.6 * PX, 4.6 * PX), Vector3.ZERO, 1, 0, Color("#D2B484"), 0.88, 1.0)
+	elif kind == "food":
+		_add_tool_box(st, Vector3(0.0, 4.5 * PX, 0.0), Vector3(11.0 * PX, 6.5 * PX, 9.0 * PX), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
 	elif mesh_id == "stick":
 		_add_tool_box(st, Vector3(0.0, 12.0 * PX, 0.0), Vector3(3.0 * PX, 32.0 * PX, 3.0 * PX), Vector3.ZERO, 1, 0, Color.WHITE, 0.82, 0.98)
 	elif mesh_id == "workbench":
 		_add_tool_box(st, Vector3(0.0, 8.0 * PX, 0.0), Vector3(14.0 * PX, 11.0 * PX, 12.0 * PX), Vector3.ZERO, 1, 0, Color.WHITE, 0.84, 1.0)
-	elif mesh_id == "furnace" or mesh_id == "campfire" or mesh_id == "anvil" or mesh_id == "chest":
-		_add_tool_box(st, Vector3(0.0, 7.0 * PX, 0.0), Vector3(12.0 * PX, 11.0 * PX, 11.0 * PX), Vector3.ZERO, 1, 1 if mesh_id == "anvil" or mesh_id == "furnace" else 0, blade_c, 0.85, 1.0)
+	elif mesh_id in ["furnace", "campfire", "anvil", "chest", "alchemy_table"]:
+		_add_tool_box(st, Vector3(0.0, 7.0 * PX, 0.0), Vector3(12.0 * PX, 11.0 * PX, 11.0 * PX), Vector3.ZERO, 1, 1 if mesh_id in ["anvil", "furnace"] else 0, blade_c, 0.85, 1.0)
 	else:
 		_add_tool_box(st, Vector3(0.0, 5.0 * PX, 0.0), Vector3(8.5 * PX, 8.5 * PX, 8.5 * PX), Vector3.ZERO, 1, 1, blade_c, 0.85, 1.0)
 

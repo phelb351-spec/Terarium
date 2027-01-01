@@ -17,9 +17,13 @@ extends Node3D
 #   * Scarecrows hover eerily still in wind & haunt-drift along treelines!
 # =========================================================================
 
+signal enemy_attack_hit(raw_dmg: int, reason: String, push_dir: Vector3, slow_dur: float)
+signal enemy_projectile_fired(kind: String, origin: Vector3, dir: Vector3, dmg: int, speed: float, col: Color)
+
 const ENABLE_FOX_WITCH_SPAWN := false
 const MAX_DYNAMIC_CREATURES := 12
-const NOCTURNAL_TYPES := ["retro_zombie", "skeleton_crossbow", "floating_scarecrow"]
+const NOCTURNAL_TYPES := ["retro_zombie", "skeleton_crossbow", "floating_scarecrow", "cave_spider"]
+const CITADEL_TYPES := ["demogu_sentry", "demogu_skulker", "demogu_screecher"]
 
 const MOB_SCALES := {
 	"cute_bird": 0.48,
@@ -35,6 +39,10 @@ const MOB_SCALES := {
 	"skeleton_crossbow": 0.76,
 	"floating_scarecrow": 0.72,
 	"mech_golem": 0.80,
+	"cave_spider": 0.68,
+	"demogu_sentry": 0.84,
+	"demogu_skulker": 0.74,
+	"demogu_screecher": 0.78,
 }
 
 var enemies: Array[Dictionary] = []
@@ -50,6 +58,14 @@ var _cached_campfires: Array[Vector3] = []
 var _campfire_cache_t := 99.0
 var _was_night := false
 var showcase_freeze := false
+
+func on_sound_event(world_pos: Vector3, radius := 18.0) -> void:
+	for e in enemies:
+		if String(e.get("type", "")) == "demogu_screecher":
+			var r: Node3D = e.get("root") as Node3D
+			if r != null and is_instance_valid(r) and r.visible and r.global_position.distance_to(world_pos) <= radius:
+				e["heard_pos"] = world_pos
+				e["alert_t"] = 5.5
 
 func _is_night_now() -> bool:
 	var dn: Node = day_night_ref
@@ -182,18 +198,20 @@ func build_all(hero: Node3D, world: Node = null) -> void:
 	if ENABLE_FOX_WITCH_SPAWN:
 		_spawn_fox_witch(_find_clear_ground_pos(Vector2(-23.5, 49.0), false), 0.4)
 
-	# Nocturnal undead (HIDDEN in broad sunlight — emerge naturally at nightfall away from campfires!)
+	# Nocturnal undead & forest-edge cave spider (HIDDEN in broad sunlight — emerge at nightfall away from campfires!)
 	_spawn_floating_scarecrow(_find_clear_ground_pos(Vector2(-48.0, 28.0), false), 0.8)
 	_spawn_retro_zombie(_find_clear_ground_pos(Vector2(-58.0, 24.0), false), 0.5)
 	_spawn_skeleton_crossbow(_find_clear_ground_pos(Vector2(-64.0, 38.0), false), 1.6)
+	var sp_p := _find_clear_ground_pos(Vector2(-54.0, 44.0), false)
+	spawn_cave_spider_at(Vector3(sp_p.x, _sample_ground_y(sp_p), sp_p.y), false, 0.9)
 	# Ancient Ruins Guardian (distant, dormant until approached!)
 	_spawn_mech_golem(_find_clear_ground_pos(Vector2(-74.0, 18.0), false), 0.0)
 
-	# Immediately enforce daytime visibility rules on boot (zero undead in daylight!)
+	# Immediately enforce daytime visibility rules on boot (zero surface undead/spiders in daylight!)
 	var night_now := _is_night_now()
 	_was_night = night_now
 	for e in enemies:
-		if is_nocturnal_type(String(e.get("type", ""))):
+		if is_nocturnal_type(String(e.get("type", ""))) and not bool(e.get("underground", false)):
 			(e["root"] as Node3D).visible = night_now
 
 func _make_splat_mat() -> ShaderMaterial:
@@ -280,6 +298,24 @@ func _try_step_ground(root: Node3D, delta_xz: Vector2) -> bool:
 		return false
 	if not _is_clear_of_trunks(next_p, 1.55):
 		return false
+	root.position.x = nx
+	root.position.z = nz
+	return true
+
+func _try_step_underground(root: Node3D, delta_xz: Vector2, avoid_lava := true) -> bool:
+	var nx := root.position.x + delta_xz.x
+	var nz := root.position.z + delta_xz.y
+	if world_ref != null and world_ref.has_method("get_voxel_world"):
+		var ix := floori(nx); var iy := floori(root.position.y); var iz := floori(nz)
+		var v_body := int(world_ref.call("get_voxel_world", ix, iy + 1, iz))
+		var v_foot := int(world_ref.call("get_voxel_world", ix, iy, iz))
+		var v_below := int(world_ref.call("get_voxel_world", ix, iy - 1, iz))
+		if VoxelIds.is_solid(v_body) or VoxelIds.is_solid(v_foot):
+			return false
+		if avoid_lava and (v_foot == VoxelIds.LAVA or v_below == VoxelIds.LAVA):
+			return false
+		if not VoxelIds.is_solid(v_below):
+			return false
 	root.position.x = nx
 	root.position.z = nz
 	return true
@@ -548,6 +584,7 @@ func _spawn_retro_zombie(pos_xz: Vector2, phase: float, is_dynamic := false) -> 
 		"mat": mat, "shadow": sh, "upper": upper, "head": head, "arm_l": arm_l, "arm_r": arm_r,
 		"leg_l": _get_part(parts, "leg_l", rig), "leg_r": _get_part(parts, "leg_r", rig),
 		"react_timer": 0.0, "target": _pick_wander_target(pos_xz, 6.0, phase + 4.0), "state_t": 4.0,
+		"animated_combat": true, "atk_state": "idle", "atk_u": 0.0, "atk_cd": 0.6, "atk_hit_done": false,
 	})
 
 # =========================================================================
@@ -584,7 +621,7 @@ func _spawn_retro_fox(pos_xz: Vector2, phase: float, is_dynamic := false) -> voi
 	})
 
 # =========================================================================
-# 9. SKELETON WITH CROSSBOW (~1.90m tactical archer)
+# 9. SKELETON WITH CROSSBOW (~1.90m tactical archer — REAL BOLT FIRING!)
 # =========================================================================
 func _spawn_skeleton_crossbow(pos_xz: Vector2, phase: float, is_dynamic := false) -> void:
 	var sc: float = MOB_SCALES["skeleton_crossbow"]
@@ -615,6 +652,7 @@ func _spawn_skeleton_crossbow(pos_xz: Vector2, phase: float, is_dynamic := false
 		"arm_l": arm_l, "arm_r": arm_r,
 		"leg_l": _get_part(parts, "leg_l", rig), "leg_r": _get_part(parts, "leg_r", rig),
 		"react_timer": 0.0, "target": _pick_wander_target(pos_xz, 6.5, phase + 6.0), "state_t": 4.0,
+		"animated_combat": true, "atk_state": "aim", "atk_u": 0.0, "atk_cd": 1.1, "atk_hit_done": false,
 	})
 
 # =========================================================================
@@ -754,7 +792,147 @@ func _spawn_crystal_crab(pos_xz: Vector2, phase: float, is_dynamic := false) -> 
 		"target": _pick_wander_target(pos_xz, 5.5, phase + 9.0),
 	})
 
+# =========================================================================
+# 14. CAVE SPIDER (Caves & Night Forest Edges ONLY — NEVER sunny meadows!)
+# =========================================================================
+func spawn_cave_spider_at(world_pos: Vector3, underground := true, phase := 0.0) -> Dictionary:
+	var sc: float = MOB_SCALES["cave_spider"]
+	var root := Node3D.new()
+	root.name = "CaveSpider"
+	root.position = world_pos
+	add_child(root)
+
+	var mat := _make_splat_mat()
+	var sh := _add_contact_shadow(root, 1.05 * sc, 1.15 * sc)
+	var rig := Node3D.new()
+	rig.scale = Vector3.ONE * sc
+	root.add_child(rig)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/cave_spider.tsplat", rig, mat)
+
+	var rec := {
+		"type": "cave_spider", "root": root, "home": Vector2(world_pos.x, world_pos.z), "home_y": world_pos.y,
+		"phase": phase, "dynamic": false, "underground": underground, "animated_combat": true,
+		"mat": mat, "shadow": sh, "rig": rig,
+		"abdomen": _get_part(parts, "abdomen", rig),
+		"head": _get_part(parts, "head", rig),
+		"legs_l1": _get_part(parts, "legs_l1", rig), "legs_l2": _get_part(parts, "legs_l2", rig),
+		"legs_r1": _get_part(parts, "legs_r1", rig), "legs_r2": _get_part(parts, "legs_r2", rig),
+		"react_timer": 0.0, "state": "prowl", "state_t": 2.4, "atk_state": "idle", "atk_u": 0.0,
+		"atk_cd": 0.9, "atk_hit_done": false, "pounce_dir": Vector2.ZERO,
+		"target": Vector2(world_pos.x, world_pos.z),
+	}
+	enemies.append(rec)
+	return rec
+
+# =========================================================================
+# 15-17. DEEP LAVA DEMOGU CITADEL MOBS (Curated Citadel Spawns ONLY!)
+# =========================================================================
+func spawn_citadel_mob(kind: String, world_pos: Vector3, phase := 0.0) -> Dictionary:
+	match kind:
+		"demogu_sentry":    return _spawn_demogu_sentry(world_pos, phase)
+		"demogu_skulker":   return _spawn_demogu_skulker(world_pos, phase)
+		"demogu_screecher": return _spawn_demogu_screecher(world_pos, phase)
+		"cave_spider":      return spawn_cave_spider_at(world_pos, true, phase)
+	return {}
+
+func _spawn_demogu_sentry(world_pos: Vector3, phase: float) -> Dictionary:
+	var sc: float = MOB_SCALES["demogu_sentry"]
+	var root := Node3D.new()
+	root.name = "DemoguSentry"
+	root.position = world_pos
+	add_child(root)
+
+	var mat := _make_splat_mat()
+	var sh := _add_contact_shadow(root, 0.95 * sc, 0.95 * sc)
+	var rig := Node3D.new()
+	rig.scale = Vector3.ONE * sc
+	root.add_child(rig)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/demogu_sentry.tsplat", rig, mat)
+	var upper := Node3D.new()
+	rig.add_child(upper)
+	var torso := _get_part(parts, "torso", upper)
+	var head := _get_part(parts, "head", upper)
+	var arm_spear := _get_part(parts, "arm_spear", upper)
+	var spear := _get_part(parts, "spear", arm_spear)
+	var arm_l := _get_part(parts, "arm_l", upper)
+	_attach_child_bone(spear, arm_spear)
+	for p: Node3D in [torso, head, arm_spear, arm_l]:
+		_reparent_under_zero_group(p, upper)
+
+	var rec := {
+		"type": "demogu_sentry", "root": root, "home": Vector2(world_pos.x, world_pos.z), "home_y": world_pos.y,
+		"phase": phase, "dynamic": false, "underground": true, "citadel": true, "animated_combat": true,
+		"mat": mat, "shadow": sh, "upper": upper, "head": head,
+		"arm_spear": arm_spear, "spear": spear, "arm_l": arm_l,
+		"leg_l": _get_part(parts, "leg_l", rig), "leg_r": _get_part(parts, "leg_r", rig),
+		"react_timer": 0.0, "state": "guard", "state_t": 3.5, "atk_state": "idle", "atk_u": 0.0,
+		"atk_cd": 0.8, "atk_hit_done": false, "target": Vector2(world_pos.x, world_pos.z),
+	}
+	enemies.append(rec)
+	return rec
+
+func _spawn_demogu_skulker(world_pos: Vector3, phase: float) -> Dictionary:
+	var sc: float = MOB_SCALES["demogu_skulker"]
+	var root := Node3D.new()
+	root.name = "DemoguSkulker"
+	root.position = world_pos
+	add_child(root)
+
+	var mat := _make_splat_mat()
+	var sh := _add_contact_shadow(root, 0.82 * sc, 0.82 * sc)
+	var rig := Node3D.new()
+	rig.scale = Vector3.ONE * sc
+	root.add_child(rig)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/demogu_skulker.tsplat", rig, mat)
+	var upper := Node3D.new()
+	rig.add_child(upper)
+	var torso := _get_part(parts, "torso", upper)
+	var head := _get_part(parts, "head", upper)
+	var orb := _get_part(parts, "orb", upper)
+	var arm_claw := _get_part(parts, "arm_claw", upper)
+	for p: Node3D in [torso, head, orb, arm_claw]:
+		_reparent_under_zero_group(p, upper)
+
+	var rec := {
+		"type": "demogu_skulker", "root": root, "home": Vector2(world_pos.x, world_pos.z), "home_y": world_pos.y,
+		"phase": phase, "dynamic": false, "underground": true, "citadel": true, "animated_combat": true,
+		"mat": mat, "shadow": sh, "upper": upper, "head": head, "orb": orb, "arm_claw": arm_claw,
+		"leg_l": _get_part(parts, "leg_l", rig), "leg_r": _get_part(parts, "leg_r", rig),
+		"react_timer": 0.0, "state": "skulk", "state_t": 2.8, "atk_state": "idle", "atk_u": 0.0,
+		"atk_cd": 1.2, "atk_hit_done": false, "target": Vector2(world_pos.x, world_pos.z),
+	}
+	enemies.append(rec)
+	return rec
+
+func _spawn_demogu_screecher(world_pos: Vector3, phase: float) -> Dictionary:
+	var sc: float = MOB_SCALES["demogu_screecher"]
+	var root := Node3D.new()
+	root.name = "DemoguScreecher"
+	root.position = world_pos
+	add_child(root)
+
+	var mat := _make_splat_mat()
+	var sh := _add_contact_shadow(root, 0.88 * sc, 0.88 * sc)
+	var rig := Node3D.new()
+	rig.scale = Vector3.ONE * sc
+	root.add_child(rig)
+	var parts := SplatBuilder.load_tsplat("res://assets/splats/demogu_screecher.tsplat", rig, mat)
+
+	var rec := {
+		"type": "demogu_screecher", "root": root, "home": Vector2(world_pos.x, world_pos.z), "home_y": world_pos.y,
+		"phase": phase, "dynamic": false, "underground": true, "citadel": true, "animated_combat": true,
+		"mat": mat, "shadow": sh, "rig": rig,
+		"head": _get_part(parts, "head", rig),
+		"wing_l": _get_part(parts, "wing_l", rig), "wing_r": _get_part(parts, "wing_r", rig),
+		"tail": _get_part(parts, "tail", rig),
+		"react_timer": 0.0, "alert_t": 0.0, "heard_pos": world_pos,
+		"atk_state": "orbit", "atk_u": 0.0, "atk_cd": 1.4, "atk_hit_done": false,
+	}
+	enemies.append(rec)
+	return rec
+
 func on_hero_dash(world_pos: Vector3) -> void:
+	on_sound_event(world_pos, 14.0)
 	for e in enemies:
 		var root: Node3D = e["root"]
 		if root.global_position.distance_to(world_pos) < 11.0:
@@ -866,7 +1044,7 @@ func _process(delta: float) -> void:
 	var noc_idx := 0
 	for e in enemies:
 		var etype_n: String = String(e["type"])
-		if not is_nocturnal_type(etype_n):
+		if not is_nocturnal_type(etype_n) or bool(e.get("underground", false)):
 			continue
 		var r_n: Node3D = e["root"]
 		if bool(e.get("dead", false)):
@@ -914,8 +1092,8 @@ func _process(delta: float) -> void:
 		var mat: ShaderMaterial = e["mat"]
 		mat.set_shader_parameter("flash_white", clampf((rt - 1.30) * 1.8, 0.0, 0.52))
 
-		# Nocturnal undead stay clear of lit campfires (cozy campfire safe-haven!)
-		if is_nocturnal_type(etype) and not _cached_campfires.is_empty():
+		# Nocturnal surface undead stay clear of lit campfires (cozy campfire safe-haven!)
+		if is_nocturnal_type(etype) and not bool(e.get("underground", false)) and not _cached_campfires.is_empty():
 			for cp in _cached_campfires:
 				var away := Vector2(root.position.x - cp.x, root.position.z - cp.z)
 				var d_cf := away.length()
@@ -937,6 +1115,10 @@ func _process(delta: float) -> void:
 			"retro_owl": _anim_retro_owl(e, root, home, phase, t, delta, hpos, d_hero, rt)
 			"mushroom_sprite": _anim_mushroom_sprite(e, root, home, phase, t, delta, hpos, d_hero, rt)
 			"crystal_crab": _anim_crystal_crab(e, root, home, phase, t, delta, hpos, d_hero, rt)
+			"cave_spider": _anim_cave_spider(e, root, home, phase, t, delta, hpos, d_hero, rt)
+			"demogu_sentry": _anim_demogu_sentry(e, root, home, phase, t, delta, hpos, d_hero, rt)
+			"demogu_skulker": _anim_demogu_skulker(e, root, home, phase, t, delta, hpos, d_hero, rt)
+			"demogu_screecher": _anim_demogu_screecher(e, root, home, phase, t, delta, hpos, d_hero, rt)
 
 func _anim_mech_golem(e: Dictionary, root: Node3D, home: Vector2, phase: float, t: float, delta: float, hpos: Vector3, d_hero: float, rt: float) -> void:
 	var upper: Node3D = e["upper"]; var gear_f: Node3D = e["gear_f"]; var gear_b: Node3D = e["gear_b"]
@@ -1279,7 +1461,54 @@ func _anim_retro_zombie(e: Dictionary, root: Node3D, home: Vector2, phase: float
 	var upper: Node3D = e["upper"]; var head: Node3D = e["head"]
 	var arm_l: Node3D = e["arm_l"]; var arm_r: Node3D = e["arm_r"]
 	var leg_l: Node3D = e["leg_l"]; var leg_r: Node3D = e["leg_r"]
-	var chase := d_hero < 15.0 and d_hero > 1.15 and rt <= 0.0
+	e["atk_cd"] = maxf(0.0, float(e.get("atk_cd", 0.0)) - delta)
+	var atk_st: String = String(e.get("atk_state", "idle"))
+
+	# Real 3-phase Zombie Melee Attack (Windup -> Slam Swipe -> Recovery!)
+	if atk_st == "swing":
+		var u := clampf(float(e.get("atk_u", 0.0)) + delta / 0.88, 0.0, 1.0)
+		e["atk_u"] = u
+		var to_h := Vector2(hpos.x - root.position.x, hpos.z - root.position.z)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 7.0)
+		root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
+		if u < 0.36:
+			# Windup: rear torso back, hoist both clawed arms high overhead!
+			var k := u / 0.36
+			upper.rotation.x = lerpf(0.12, -0.34, k)
+			head.rotation.x = lerpf(0.0, -0.32, k)
+			arm_l.rotation.x = lerpf(-0.14, -1.65, k); arm_l.rotation.z = -0.22 * k
+			arm_r.rotation.x = lerpf(-0.14, -1.55, k); arm_r.rotation.z =  0.22 * k
+		elif u < 0.64:
+			# Strike: explosive downward double-arm lunge & hit emission!
+			var k := (u - 0.36) / 0.28
+			upper.rotation.x = lerpf(-0.34, 0.44, k)
+			head.rotation.x = lerpf(-0.32, 0.24, k)
+			arm_l.rotation.x = lerpf(-1.65, 0.45, k); arm_l.rotation.z = -0.10
+			arm_r.rotation.x = lerpf(-1.55, 0.40, k); arm_r.rotation.z =  0.10
+			if not bool(e.get("atk_hit_done", false)) and k >= 0.38:
+				e["atk_hit_done"] = true
+				if d_hero <= 2.55:
+					var push := (hpos - root.global_position).normalized()
+					enemy_attack_hit.emit(14, "Zumbi", push, 0.0)
+		else:
+			# Recovery back to shambling stance
+			var k := (u - 0.64) / 0.36
+			upper.rotation.x = lerpf(0.44, 0.12, k)
+			head.rotation.x = lerpf(0.24, 0.0, k)
+			arm_l.rotation.x = lerpf(0.45, -0.14, k); arm_l.rotation.z = lerpf(-0.10, 0.0, k)
+			arm_r.rotation.x = lerpf(0.40, -0.14, k); arm_r.rotation.z = lerpf( 0.10, 0.0, k)
+		if u >= 1.0:
+			e["atk_state"] = "idle"
+			e["atk_cd"] = 1.15
+		return
+
+	if d_hero <= 2.25 and float(e["atk_cd"]) <= 0.0 and rt <= 0.0:
+		e["atk_state"] = "swing"
+		e["atk_u"] = 0.0
+		e["atk_hit_done"] = false
+		return
+
+	var chase := d_hero < 15.0 and d_hero > 1.35 and rt <= 0.0
 	if not chase:
 		e["state_t"] = float(e["state_t"]) - delta
 		if float(e["state_t"]) <= 0.0:
@@ -1288,20 +1517,21 @@ func _anim_retro_zombie(e: Dictionary, root: Node3D, home: Vector2, phase: float
 	var tgt := Vector2(hpos.x, hpos.z) if chase else (e["target"] as Vector2)
 	var dir := tgt - Vector2(root.position.x, root.position.z)
 	if dir.length() > 0.35:
-		root.rotation.y = lerp_angle(root.rotation.y, atan2(dir.x, dir.y), delta * 3.0)
-		var spd := (2.4 if chase else 1.25) * (0.25 if rt > 0.0 else 1.0)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(dir.x, dir.y), delta * 3.6)
+		var spd := (2.6 if chase else 1.25) * (0.25 if rt > 0.0 else 1.0)
 		if not _try_step_ground(root, dir.normalized() * spd * delta) and not chase:
 			e["target"] = _pick_wander_target(home, 6.5, t + phase + 1.7)
-	_keep_clear_of_hero(root, hpos, 0.92)
+	_keep_clear_of_hero(root, hpos, 0.95)
 	root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
-	var shamble := sin(t * (5.2 if chase else 3.4) + phase)
+	var shamble := sin(t * (5.6 if chase else 3.4) + phase)
 	leg_l.rotation.x = shamble * 0.52
 	leg_r.rotation.x = -shamble * 0.28 + 0.10
 	upper.position.y = absf(shamble) * 0.06
 	upper.rotation.z = 0.07 + shamble * 0.14; upper.rotation.x = 0.12 + absf(shamble) * 0.06
 	head.rotation.z = -0.16 - shamble * 0.18; head.rotation.x = sin(t * 2.2) * 0.12
-	arm_l.rotation.x = sin(t * 4.8 + phase) * 0.26 - 0.14
-	arm_r.rotation.x = -sin(t * 4.8 + phase) * 0.26 - 0.14
+	var arm_reach := -0.68 if chase else -0.14
+	arm_l.rotation.x = sin(t * 4.8 + phase) * 0.26 + arm_reach; arm_l.rotation.z = 0.0
+	arm_r.rotation.x = -sin(t * 4.8 + phase) * 0.26 + arm_reach; arm_r.rotation.z = 0.0
 
 func _anim_retro_fox(e: Dictionary, root: Node3D, home: Vector2, phase: float, t: float, delta: float, hpos: Vector3, d_hero: float, rt: float) -> void:
 	var upper: Node3D = e["upper"]; var head: Node3D = e["head"]; var tail: Node3D = e["tail"]
@@ -1399,20 +1629,56 @@ func _anim_skeleton_crossbow(e: Dictionary, root: Node3D, home: Vector2, phase: 
 	var upper: Node3D = e["upper"]; var head: Node3D = e["head"]; var crossbow: Node3D = e["crossbow"]
 	var arm_l: Node3D = e["arm_l"]; var arm_r: Node3D = e["arm_r"]
 	var leg_l: Node3D = e["leg_l"]; var leg_r: Node3D = e["leg_r"]
-	var aiming := d_hero < 14.0 and rt <= 0.0
-	if aiming:
+	e["atk_cd"] = maxf(0.0, float(e.get("atk_cd", 0.0)) - delta)
+
+	var in_range := d_hero < 16.5 and rt <= 0.0
+	if in_range:
 		var to_h := Vector2(hpos.x - root.position.x, hpos.z - root.position.z)
-		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 5.0)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 6.0)
+		# Tactical archer spacing: backpedal if hero closes within 4.8m!
+		if d_hero < 4.8 and to_h.length() > 0.1:
+			_try_step_ground(root, -to_h.normalized() * 1.9 * delta)
+			var st_b := sin(t * 7.0 + phase)
+			leg_l.rotation.x = -st_b * 0.40; leg_r.rotation.x = st_b * 0.40
+		else:
+			leg_l.rotation.x = lerpf(leg_l.rotation.x, -0.22, delta * 5.0)
+			leg_r.rotation.x = lerpf(leg_r.rotation.x,  0.22, delta * 5.0)
 		_keep_clear_of_hero(root, hpos, 0.92)
 		root.position.y = _sample_ground_y(Vector2(root.position.x, root.position.z))
-		leg_l.rotation.x = lerpf(leg_l.rotation.x, -0.22, delta * 5.0)
-		leg_r.rotation.x = lerpf(leg_r.rotation.x,  0.22, delta * 5.0)
-		var recoil := pow(maxf(0.0, sin(t * 2.2 + phase)), 16.0)
-		crossbow.rotation.x = -0.18 - recoil * 0.34
-		arm_l.rotation.x = -0.24 - recoil * 0.26; arm_r.rotation.x = -0.24 - recoil * 0.26
-		upper.rotation.x = -recoil * 0.12
-		head.rotation.y = sin(t * 1.4) * 0.10
+
+		# Real 3-stage Crossbow Cycle: Aim/Draw (0..0.42) -> Fire Physical 3D Bolt! -> Recoil & Reload Crank (0.42..1.0)!
+		var u := clampf(float(e.get("atk_u", 0.0)) + delta / 2.05, 0.0, 1.0)
+		e["atk_u"] = u
+		if u < 0.42:
+			var k := u / 0.42
+			crossbow.rotation.x = lerpf(0.28, -0.22, k)
+			arm_l.rotation.x = lerpf(0.18, -0.32, k); arm_r.rotation.x = lerpf(0.18, -0.32, k)
+			upper.rotation.x = lerpf(0.08, -0.05, k)
+			head.rotation.y = 0.0
+		elif u < 0.58:
+			if not bool(e.get("atk_hit_done", false)):
+				e["atk_hit_done"] = true
+				var shoot_orig := root.global_position + Vector3(0.0, 1.18, 0.0) + Vector3(sin(root.rotation.y), 0.0, cos(root.rotation.y)) * 0.55
+				var target_p := hpos + Vector3(0.0, 1.05, 0.0)
+				enemy_projectile_fired.emit("enemy_bolt", shoot_orig, (target_p - shoot_orig).normalized(), 15, 22.0, Color("#FFE288"))
+			var k := (u - 0.42) / 0.16
+			var rec := sin(k * PI)
+			crossbow.rotation.x = -0.22 - rec * 0.42
+			arm_l.rotation.x = -0.32 - rec * 0.30; arm_r.rotation.x = -0.32 - rec * 0.30
+			upper.rotation.x = -0.05 - rec * 0.18
+		else:
+			# Dip crossbow down & crank bowstring reload!
+			var k := (u - 0.58) / 0.42
+			var crank := sin(k * PI)
+			crossbow.rotation.x = lerpf(-0.22, 0.34, crank)
+			arm_l.rotation.x = -0.10 + crank * 0.38
+			arm_r.rotation.x = -0.10 + crank * 0.18 + sin(k * TAU * 2.0) * 0.12
+			upper.rotation.x = crank * 0.16
+		if u >= 1.0:
+			e["atk_u"] = 0.0
+			e["atk_hit_done"] = false
 	else:
+		e["atk_u"] = 0.0; e["atk_hit_done"] = false
 		e["state_t"] = float(e["state_t"]) - delta
 		if float(e["state_t"]) <= 0.0:
 			e["state_t"] = 4.5 + fmod(t, 2.5)
@@ -1723,3 +1989,340 @@ func _anim_crystal_crab(e: Dictionary, root: Node3D, home: Vector2, phase: float
 		shell.rotation.z = sin(t * 1.8 + phase) * 0.02
 		claw_l.rotation.x = lerpf(claw_l.rotation.x, 0.05, delta * 5.0)
 		claw_r.rotation.x = lerpf(claw_r.rotation.x, 0.05, delta * 5.0)
+
+# =========================================================================
+# 14. CAVE SPIDER AI (8-Leg Skitter -> Telegraph Hiss -> Pounce OR Venom Spit!)
+# =========================================================================
+func _anim_cave_spider(e: Dictionary, root: Node3D, home: Vector2, phase: float, t: float, delta: float, hpos: Vector3, d_hero: float, rt: float) -> void:
+	var rig: Node3D = e["rig"]; var abd: Node3D = e["abdomen"]; var head: Node3D = e["head"]
+	var ll1: Node3D = e["legs_l1"]; var ll2: Node3D = e["legs_l2"]
+	var lr1: Node3D = e["legs_r1"]; var lr2: Node3D = e["legs_r2"]
+	var sh: MeshInstance3D = e["shadow"]
+	var is_ug := bool(e.get("underground", false))
+	var base_y := float(e.get("home_y", root.position.y)) if is_ug else _sample_ground_y(Vector2(root.position.x, root.position.z))
+	e["atk_cd"] = maxf(0.0, float(e.get("atk_cd", 0.0)) - delta)
+	var atk_st: String = String(e.get("atk_state", "idle"))
+
+	if atk_st == "pounce":
+		var u := clampf(float(e.get("atk_u", 0.0)) + delta / 0.86, 0.0, 1.0)
+		e["atk_u"] = u
+		var leap_y := 0.0
+		if u < 0.30:
+			# Coil abdomen & hiss rearing front legs!
+			var k := u / 0.30
+			rig.rotation.x = lerpf(0.0, -0.34, k)
+			abd.rotation.x = lerpf(0.0, 0.25, k)
+			ll1.rotation.z = 0.35 * k; lr1.rotation.z = -0.35 * k
+		elif u < 0.78:
+			var k := (u - 0.30) / 0.48
+			leap_y = sin(k * PI) * 0.88
+			var pdir: Vector2 = e.get("pounce_dir", Vector2.ZERO) as Vector2
+			if pdir.length_squared() > 0.01:
+				if is_ug:
+					_try_step_underground(root, pdir * 5.6 * delta)
+				else:
+					_try_step_ground(root, pdir * 5.6 * delta)
+			rig.rotation.x = lerpf(-0.34, 0.28, k)
+			ll1.rotation.z = 0.45; lr1.rotation.z = -0.45
+			ll2.rotation.z = -0.35; lr2.rotation.z = 0.35
+			if not bool(e.get("atk_hit_done", false)) and d_hero < 2.2:
+				e["atk_hit_done"] = true
+				enemy_attack_hit.emit(16, "Aranha das Cavernas", (hpos - root.global_position).normalized(), 2.2)
+		else:
+			var k := (u - 0.78) / 0.22
+			rig.rotation.x = lerpf(0.28, 0.0, k); abd.rotation.x = lerpf(0.25, 0.0, k)
+		root.position.y = (float(e.get("home_y", root.position.y)) if is_ug else _sample_ground_y(Vector2(root.position.x, root.position.z))) + leap_y
+		sh.position.y = -leap_y + 0.06
+		if u >= 1.0:
+			e["atk_state"] = "idle"; e["atk_cd"] = 1.6
+		return
+	elif atk_st == "spit":
+		var u := clampf(float(e.get("atk_u", 0.0)) + delta / 0.76, 0.0, 1.0)
+		e["atk_u"] = u
+		var to_h := Vector2(hpos.x - root.position.x, hpos.z - root.position.z)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 8.0)
+		root.position.y = base_y
+		rig.rotation.x = -sin(u * PI) * 0.26
+		head.rotation.x = -sin(u * PI) * 0.35
+		if not bool(e.get("atk_hit_done", false)) and u >= 0.46:
+			e["atk_hit_done"] = true
+			var orig := root.global_position + Vector3(0.0, 0.55, 0.0) + Vector3(sin(root.rotation.y), 0.0, cos(root.rotation.y)) * 0.55
+			var dir3 := ((hpos + Vector3(0.0, 0.95, 0.0)) - orig).normalized() + Vector3(0.0, 0.08, 0.0)
+			enemy_projectile_fired.emit("enemy_venom", orig, dir3.normalized(), 12, 16.5, Color("#76F05A"))
+		if u >= 1.0:
+			e["atk_state"] = "idle"; e["atk_cd"] = 2.4
+		return
+
+	var aggro := d_hero < 13.5 and absf(hpos.y - root.position.y) < 5.5 and rt <= 0.0
+	if aggro:
+		var to_h := Vector2(hpos.x - root.position.x, hpos.z - root.position.z)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 6.5)
+		if float(e["atk_cd"]) <= 0.0:
+			if d_hero <= 5.2:
+				e["atk_state"] = "pounce"; e["atk_u"] = 0.0; e["atk_hit_done"] = false
+				e["pounce_dir"] = to_h.normalized()
+				return
+			elif d_hero <= 11.5:
+				e["atk_state"] = "spit"; e["atk_u"] = 0.0; e["atk_hit_done"] = false
+				return
+		if to_h.length() > 1.8:
+			var step := to_h.normalized() * 3.1 * delta
+			if is_ug:
+				_try_step_underground(root, step)
+			else:
+				_try_step_ground(root, step)
+	else:
+		e["state_t"] = float(e["state_t"]) - delta
+		if float(e["state_t"]) <= 0.0:
+			e["state_t"] = 2.8 + fmod(t, 2.2)
+			var ang := fmod(t * 2.1 + phase * 3.3, TAU)
+			e["target"] = home + Vector2(cos(ang), sin(ang)) * 3.6
+		var tgt: Vector2 = e["target"]
+		var dir := tgt - Vector2(root.position.x, root.position.z)
+		if dir.length() > 0.35:
+			root.rotation.y = lerp_angle(root.rotation.y, atan2(dir.x, dir.y), delta * 5.0)
+			var step := dir.normalized() * 1.9 * delta
+			if is_ug:
+				_try_step_underground(root, step)
+			else:
+				_try_step_ground(root, step)
+
+	_keep_clear_of_hero(root, hpos, 0.90)
+	root.position.y = float(e.get("home_y", root.position.y)) if is_ug else _sample_ground_y(Vector2(root.position.x, root.position.z))
+	sh.position.y = 0.06
+	var sk := sin(t * (14.5 if aggro else 8.5) + phase)
+	ll1.rotation.z = sk * 0.28; lr2.rotation.z = -sk * 0.28
+	ll2.rotation.z = -sk * 0.28; lr1.rotation.z = sk * 0.28
+	abd.rotation.x = sin(t * 3.8 + phase) * 0.09
+	rig.rotation.x = lerpf(rig.rotation.x, 0.0, delta * 8.0)
+
+# =========================================================================
+# 15. DEMOGU MELTDOWN SENTRY AI (Citadel Guard -> Spear Windup -> Thrust Lunge!)
+# =========================================================================
+func _anim_demogu_sentry(e: Dictionary, root: Node3D, home: Vector2, phase: float, t: float, delta: float, hpos: Vector3, d_hero: float, rt: float) -> void:
+	var upper: Node3D = e["upper"]; var head: Node3D = e["head"]
+	var arm_sp: Node3D = e["arm_spear"]; var spear: Node3D = e["spear"]; var arm_l: Node3D = e["arm_l"]
+	var leg_l: Node3D = e["leg_l"]; var leg_r: Node3D = e["leg_r"]
+	e["atk_cd"] = maxf(0.0, float(e.get("atk_cd", 0.0)) - delta)
+	var atk_st: String = String(e.get("atk_state", "idle"))
+	var base_y: float = float(e.get("home_y", root.position.y))
+
+	if atk_st == "thrust":
+		var u := clampf(float(e.get("atk_u", 0.0)) + delta / 0.96, 0.0, 1.0)
+		e["atk_u"] = u
+		var to_h := Vector2(hpos.x - root.position.x, hpos.z - root.position.z)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 6.0)
+		if u < 0.40:
+			# Telegraph: coil spear arm far back & tilt corroded iron spear level forward!
+			var k := u / 0.40
+			upper.rotation.y = lerpf(0.0, -0.48, k)
+			upper.rotation.x = lerpf(0.0, -0.14, k)
+			arm_sp.rotation.x = lerpf(-0.15, -0.85, k)
+			spear.rotation.x = lerpf(0.0, 1.18, k)
+			arm_l.rotation.x = lerpf(0.0, -0.45, k)
+		elif u < 0.68:
+			# Explosive forward spear lunge!
+			var k := (u - 0.40) / 0.28
+			if to_h.length() > 1.25:
+				_try_step_underground(root, to_h.normalized() * 4.4 * delta)
+			upper.rotation.y = lerpf(-0.48, 0.36, k)
+			upper.rotation.x = lerpf(-0.14, 0.24, k)
+			arm_sp.rotation.x = lerpf(-0.85, 0.55, k)
+			spear.rotation.x = lerpf(1.18, 0.95, k)
+			if not bool(e.get("atk_hit_done", false)) and k >= 0.35:
+				e["atk_hit_done"] = true
+				if d_hero <= 3.35:
+					enemy_attack_hit.emit(26, "Sentinela Demogu", (hpos - root.global_position).normalized(), 0.0)
+		else:
+			var k := (u - 0.68) / 0.32
+			upper.rotation.y = lerpf(0.36, 0.0, k); upper.rotation.x = lerpf(0.24, 0.0, k)
+			arm_sp.rotation.x = lerpf(0.55, -0.15, k); spear.rotation.x = lerpf(0.95, 0.0, k)
+			arm_l.rotation.x = lerpf(-0.45, 0.0, k)
+		root.position.y = base_y
+		if u >= 1.0:
+			e["atk_state"] = "idle"; e["atk_cd"] = 1.45
+		return
+
+	var aggro := d_hero < 13.5 and absf(hpos.y - root.position.y) < 5.0 and rt <= 0.0
+	if aggro and d_hero <= 3.2 and float(e["atk_cd"]) <= 0.0:
+		e["atk_state"] = "thrust"; e["atk_u"] = 0.0; e["atk_hit_done"] = false
+		return
+
+	var moving := false
+	if aggro:
+		var to_h := Vector2(hpos.x - root.position.x, hpos.z - root.position.z)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 4.2)
+		if to_h.length() > 2.4:
+			moving = _try_step_underground(root, to_h.normalized() * 2.25 * delta)
+	else:
+		e["state_t"] = float(e["state_t"]) - delta
+		if float(e["state_t"]) <= 0.0:
+			e["state_t"] = 3.8 + fmod(t, 2.5)
+			var a := fmod(t * 1.3 + phase * 2.7, TAU)
+			e["target"] = home + Vector2(cos(a), sin(a)) * 3.2
+		var dir := (e["target"] as Vector2) - Vector2(root.position.x, root.position.z)
+		if dir.length() > 0.45:
+			root.rotation.y = lerp_angle(root.rotation.y, atan2(dir.x, dir.y), delta * 2.8)
+			moving = _try_step_underground(root, dir.normalized() * 1.25 * delta)
+
+	_keep_clear_of_hero(root, hpos, 1.05)
+	root.position.y = base_y
+	if moving:
+		var st := sin(t * (5.2 if aggro else 3.2) + phase)
+		leg_l.rotation.x = st * 0.46; leg_r.rotation.x = -st * 0.46
+		upper.position.y = absf(cos(t * (5.2 if aggro else 3.2) + phase)) * 0.06
+		arm_sp.rotation.x = -0.22 + st * 0.16; spear.rotation.x = 0.25 if aggro else 0.0
+		arm_l.rotation.x = -st * 0.30
+	else:
+		leg_l.rotation.x = lerpf(leg_l.rotation.x, 0.0, delta * 6.0)
+		leg_r.rotation.x = lerpf(leg_r.rotation.x, 0.0, delta * 6.0)
+		upper.position.y = sin(t * 2.0 + phase) * 0.03
+		arm_sp.rotation.x = lerpf(arm_sp.rotation.x, -0.15, delta * 5.0)
+		spear.rotation.x = lerpf(spear.rotation.x, 0.0, delta * 5.0)
+	head.rotation.y = sin(t * 1.4 + phase) * 0.24
+
+# =========================================================================
+# 16. DEMOGU MUTATED SKULKER AI (Strafes & Peeks -> Charges Orb -> Hurls Plasma!)
+# =========================================================================
+func _anim_demogu_skulker(e: Dictionary, root: Node3D, home: Vector2, phase: float, t: float, delta: float, hpos: Vector3, d_hero: float, rt: float) -> void:
+	var upper: Node3D = e["upper"]; var head: Node3D = e["head"]
+	var orb: Node3D = e["orb"]; var claw: Node3D = e["arm_claw"]
+	var leg_l: Node3D = e["leg_l"]; var leg_r: Node3D = e["leg_r"]
+	e["atk_cd"] = maxf(0.0, float(e.get("atk_cd", 0.0)) - delta)
+	var base_y: float = float(e.get("home_y", root.position.y))
+	var atk_st: String = String(e.get("atk_state", "idle"))
+
+	if atk_st == "cast":
+		var u := clampf(float(e.get("atk_u", 0.0)) + delta / 1.15, 0.0, 1.0)
+		e["atk_u"] = u
+		var to_h := Vector2(hpos.x - root.position.x, hpos.z - root.position.z)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 7.0)
+		root.position.y = base_y
+		if u < 0.56:
+			var k := u / 0.56
+			var sc_o := 1.0 + k * 0.55
+			orb.scale = Vector3(sc_o, sc_o, sc_o)
+			upper.rotation.x = lerpf(0.0, -0.22, k)
+			claw.rotation.x = lerpf(0.0, -0.95, k)
+		else:
+			if not bool(e.get("atk_hit_done", false)):
+				e["atk_hit_done"] = true
+				var orig := root.global_position + Vector3(0.0, 0.82, 0.0) + Vector3(sin(root.rotation.y), 0.0, cos(root.rotation.y)) * 0.5
+				var d3 := ((hpos + Vector3(0.0, 1.0, 0.0)) - orig).normalized()
+				enemy_projectile_fired.emit("enemy_plasma", orig, d3, 20, 17.5, Color("#F044FF"))
+			var k := (u - 0.56) / 0.44
+			orb.scale = Vector3.ONE.lerp(Vector3(1.2, 1.2, 1.2), 1.0 - k)
+			upper.rotation.x = lerpf(0.32, 0.0, k)
+			claw.rotation.x = lerpf(0.45, 0.0, k)
+		if u >= 1.0:
+			e["atk_state"] = "idle"; e["atk_cd"] = 2.2
+			orb.scale = Vector3.ONE
+		return
+
+	var aggro := d_hero < 15.0 and absf(hpos.y - root.position.y) < 5.5 and rt <= 0.0
+	if aggro:
+		var to_h := Vector2(hpos.x - root.position.x, hpos.z - root.position.z)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 6.0)
+		if d_hero < 2.2 and float(e["atk_cd"]) <= 0.0:
+			# Cornered mutated claw swipe!
+			e["atk_cd"] = 1.2
+			claw.rotation.x = -1.1
+			enemy_attack_hit.emit(16, "Skulker Demogu", (hpos - root.global_position).normalized(), 0.0)
+		elif d_hero < 5.0 and to_h.length() > 0.1:
+			# Skulks backward nervously away from melee!
+			_try_step_underground(root, -to_h.normalized() * 2.4 * delta)
+		elif d_hero <= 13.5 and float(e["atk_cd"]) <= 0.0:
+			e["atk_state"] = "cast"; e["atk_u"] = 0.0; e["atk_hit_done"] = false
+			return
+		else:
+			# Eerie lateral strafe!
+			var side := Vector2(-to_h.y, to_h.x).normalized() * sin(t * 1.6 + phase)
+			_try_step_underground(root, side * 1.6 * delta)
+	else:
+		var ang := t * 0.7 + phase
+		var tgt := home + Vector2(cos(ang), sin(ang)) * 2.4
+		var dir := tgt - Vector2(root.position.x, root.position.z)
+		if dir.length() > 0.35:
+			root.rotation.y = lerp_angle(root.rotation.y, atan2(dir.x, dir.y), delta * 4.0)
+			_try_step_underground(root, dir.normalized() * 1.35 * delta)
+
+	_keep_clear_of_hero(root, hpos, 0.90)
+	root.position.y = base_y
+	var sk := sin(t * 6.8 + phase)
+	leg_l.rotation.x = sk * 0.44; leg_r.rotation.x = -sk * 0.44
+	upper.position.y = absf(cos(t * 6.8 + phase)) * 0.06
+	var p := 1.0 + sin(t * 4.5 + phase) * 0.12
+	orb.scale = Vector3(p, p, p)
+	claw.rotation.x = lerpf(claw.rotation.x, -0.22 + sin(t * 3.4 + phase) * 0.18, delta * 6.0)
+	head.rotation.z = sin(t * 2.4 + phase) * 0.14
+
+# =========================================================================
+# 17. DEMOGU BLIND SCREECHER AI (Sound-Reactive Bat Flyer -> Sonic Rings!)
+# =========================================================================
+func _anim_demogu_screecher(e: Dictionary, root: Node3D, home: Vector2, phase: float, t: float, delta: float, hpos: Vector3, d_hero: float, rt: float) -> void:
+	var rig: Node3D = e["rig"]; var head: Node3D = e["head"]
+	var wing_l: Node3D = e["wing_l"]; var wing_r: Node3D = e["wing_r"]; var tail: Node3D = e["tail"]
+	var sh: MeshInstance3D = e["shadow"]
+	e["atk_cd"] = maxf(0.0, float(e.get("atk_cd", 0.0)) - delta)
+	e["alert_t"] = maxf(0.0, float(e.get("alert_t", 0.0)) - delta)
+
+	# Blind bat detects hero within 9.5m (footsteps!) OR alerted by loud sounds up to 20m!
+	if d_hero < 9.5 and absf(hpos.y - root.position.y) < 7.5:
+		e["alert_t"] = maxf(float(e["alert_t"]), 2.5)
+		e["heard_pos"] = hpos
+
+	var alerted := float(e["alert_t"]) > 0.0 and rt <= 0.0
+	var base_y: float = float(e.get("home_y", root.position.y))
+	var hover_y := base_y + 2.5 + sin(t * 2.8 + phase) * 0.45
+	var atk_st: String = String(e.get("atk_state", "orbit"))
+
+	if atk_st == "screech":
+		var u := clampf(float(e.get("atk_u", 0.0)) + delta / 0.92, 0.0, 1.0)
+		e["atk_u"] = u
+		var heard: Vector3 = e.get("heard_pos", hpos) as Vector3
+		var to_h := Vector2(heard.x - root.position.x, heard.z - root.position.z)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 8.0)
+		root.position.y = lerpf(root.position.y, base_y + 2.2, delta * 5.0)
+		var fl := sin(t * 22.0 + phase)
+		wing_l.rotation.y = fl * 0.52; wing_r.rotation.y = -fl * 0.52
+		rig.rotation.x = -sin(u * PI) * 0.34
+		head.rotation.x = -sin(u * PI) * 0.48
+		if not bool(e.get("atk_hit_done", false)) and u >= 0.48:
+			e["atk_hit_done"] = true
+			var orig := root.global_position + Vector3(0.0, 0.65, 0.0) + Vector3(sin(root.rotation.y), 0.0, cos(root.rotation.y)) * 0.6
+			var d3 := ((heard + Vector3(0.0, 0.95, 0.0)) - orig).normalized()
+			enemy_projectile_fired.emit("enemy_sonic", orig, d3, 19, 15.0, Color("#E456FF"))
+		if u >= 1.0:
+			e["atk_state"] = "orbit"; e["atk_cd"] = 2.6
+		sh.position.y = base_y - root.position.y + 0.06
+		return
+
+	if alerted:
+		var heard: Vector3 = e.get("heard_pos", hpos) as Vector3
+		var to_h := Vector2(heard.x - root.position.x, heard.z - root.position.z)
+		root.rotation.y = lerp_angle(root.rotation.y, atan2(to_h.x, to_h.y), delta * 6.0)
+		if to_h.length() > 6.0:
+			var step := to_h.normalized() * 3.4 * delta
+			root.position.x += step.x; root.position.z += step.y
+		if d_hero <= 13.5 and float(e["atk_cd"]) <= 0.0:
+			e["atk_state"] = "screech"; e["atk_u"] = 0.0; e["atk_hit_done"] = false
+			return
+	else:
+		# Calm subterranean figure-8 ceiling patrol listening for sound!
+		var ox := home.x + cos(t * 0.85 + phase) * 3.4
+		var oz := home.y + sin(t * 1.15 + phase) * 2.8
+		var dir := Vector2(ox - root.position.x, oz - root.position.z)
+		if dir.length() > 0.15:
+			root.rotation.y = lerp_angle(root.rotation.y, atan2(dir.x, dir.y), delta * 4.0)
+			root.position.x = lerpf(root.position.x, ox, delta * 1.8)
+			root.position.z = lerpf(root.position.z, oz, delta * 1.8)
+
+	root.position.y = lerpf(root.position.y, hover_y, delta * 4.0)
+	sh.position.y = base_y - root.position.y + 0.06
+	var flap := sin(t * (14.0 if alerted else 9.5) + phase)
+	wing_l.rotation.y = -0.18 + flap * 0.68
+	wing_r.rotation.y =  0.18 - flap * 0.68
+	rig.rotation.x = 0.16 + flap * 0.08
+	head.rotation.y = sin(t * 3.2 + phase) * 0.35
+	tail.rotation.x = sin(t * 6.5 + phase) * 0.25
+

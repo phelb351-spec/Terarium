@@ -213,6 +213,8 @@ func find_biome_teleport_pos(target_biome_id: int, origin_xz: Vector2) -> Vector
 	return Vector3(origin_xz.x, sample_height_fast(origin_xz.x, origin_xz.y) + 2.0, origin_xz.y)
 
 func get_biome_name_at(pos: Vector3) -> String:
+	if LavaCitadelGenerator.is_inside_spawn_citadel(pos):
+		return "Cidadela de Lava Demogu"
 	var cx: int = int(floor(pos.x / 16.0))
 	var cz: int = int(floor(pos.z / 16.0))
 	var lx: int = posmod(int(floor(pos.x)), 16)
@@ -960,6 +962,7 @@ func _cull_to_camera(cam: Camera3D, force := false) -> void:
 	_cull_dirty = false
 
 	var on_surface: bool = cam_pos.y > 28.0
+	var deep_ug: bool = cam_pos.y < 22.0
 	var vis: int = 0
 	for key in _chunk_nodes.keys():
 		var cpos: Vector3i = key
@@ -972,7 +975,11 @@ func _cull_to_camera(cam: Camera3D, force := false) -> void:
 			show = false
 		elif on_surface and cpos.y == 1 and dist > 14.0:
 			show = false
-		elif dist > 86.0:
+		elif deep_ug and cpos.y >= 3:
+			show = false
+		elif deep_ug and cpos.y == 2 and dist > 26.0:
+			show = false
+		elif dist > (62.0 if deep_ug else 86.0):
 			show = false
 		elif dist > 22.0:
 			if (flat.dot(cam_fwd) / dist) < 0.10:

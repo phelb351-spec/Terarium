@@ -27,6 +27,7 @@ var _detail_reqs: Label
 var _detail_icon: TextureRect
 var _craft_btn: Button
 var _selected_slot := {"kind": "", "idx": -1}
+var nearby_stations: Array[String] = []
 
 func _ready() -> void:
 	layer = 20
@@ -37,9 +38,10 @@ func initialize(data: GameData) -> void:
 	_build_ui()
 	refresh_all()
 
-func open_inventory(tab_cat := "") -> void:
+func open_inventory(tab_cat := "", stations: Array[String] = []) -> void:
 	if tab_cat != "":
 		_active_cat = tab_cat
+	nearby_stations = stations.duplicate()
 	visible = true
 	if _avatar_preview != null:
 		_avatar_preview.rebuild(game_data.avatar)
@@ -185,18 +187,19 @@ func _build_ui() -> void:
 	b_vb.add_child(b_top)
 
 	var b_title := Label.new()
-	b_title.text = "BANCADA DE TRABALHO"
-	b_title.add_theme_font_size_override("font_size", 14)
+	b_title.name = "BenchTitle"
+	b_title.text = "FORJA & CRAFTING"
+	b_title.add_theme_font_size_override("font_size", 13)
 	b_title.add_theme_color_override("font_color", HytaleTheme.COL_GOLD_TEXT)
 	b_top.add_child(b_title)
 
 	var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; b_top.add_child(sp)
 
-	for cat_def in [["sobrev", "SOBR"], ["barras", "BARRAS"], ["espada", "ESPADA"], ["picareta", "PICAR."], ["machado", "MACH."], ["pa", "PAS"], ["armadura", "ARMAD."], ["bancada", "BANC."]]:
+	for cat_def in [["sobrev", "SOBR"], ["alquimia", "ALQ."], ["barras", "BARRA"], ["armas", "ARMAS"], ["espada", "ESP."], ["picareta", "PIC."], ["machado", "MACH"], ["pa", "PA"], ["armadura", "ARM."], ["blocos", "BLOC."]]:
 		var cid: String = cat_def[0]
 		var cb := Button.new()
 		cb.text = String(cat_def[1])
-		cb.custom_minimum_size = Vector2(50, 24)
+		cb.custom_minimum_size = Vector2(42, 24)
 		HytaleTheme.style_button(cb, "secondary", 9)
 		cb.pressed.connect(func():
 			_active_cat = cid
@@ -207,7 +210,7 @@ func _build_ui() -> void:
 
 	var close_btn := Button.new()
 	close_btn.text = "X"
-	close_btn.custom_minimum_size = Vector2(28, 24)
+	close_btn.custom_minimum_size = Vector2(26, 24)
 	HytaleTheme.style_button(close_btn, "danger", 11)
 	close_btn.pressed.connect(close_inventory)
 	b_top.add_child(close_btn)
@@ -396,7 +399,7 @@ func _rebuild_recipe_grid() -> void:
 		var out_id: String = String(rec["out"])
 		var info: Dictionary = GameData.ITEMS.get(out_id, {})
 		var rar: int = _rar_int(String(info.get("rarity", "common")))
-		var craftable := game_data.can_craft(rec)
+		var craftable := game_data.can_craft(rec, nearby_stations)
 		var is_sel: bool = (not _selected_recipe.is_empty() and _selected_recipe == rec)
 
 		var btn := Button.new()
@@ -452,26 +455,42 @@ func _refresh_recipe_detail() -> void:
 	var spd: float = float(info.get("speed", 1.0))
 	var heal: int = int(info.get("heal", 0))
 	var kind: String = String(info.get("kind", ""))
-	if atk > 0:
+	if kind == "shotgun":
+		_detail_stats.text = "DOZE ABISSAL · %dx%d ATQ · 2 CARTUCHOS" % [int(info.get("pellets", 6)), atk]
+	elif kind == "staff":
+		_detail_stats.text = "CAJADO MAGICO · ATQ %d · CUSTO %d EN." % [atk, int(info.get("mana_cost", 16))]
+	elif kind == "slingshot":
+		_detail_stats.text = "ESTILINGUE · ATQ %d · CRIT %d%%" % [atk, int(round(float(info.get("crit", 0.2)) * 100.0))]
+	elif kind == "throwable":
+		_detail_stats.text = "ARREMESSAVEL · ATQ %d · RAIO %.1fm" % [atk, float(info.get("radius", 3.0))]
+	elif atk > 0:
 		_detail_stats.text = "ATQ +%d · PODER %d · VEL %.1fx" % [atk, pow_v, spd]
 	elif def_v > 0:
 		var slot_names := ["Elmo", "Peitoral", "Grevas", "Botas"]
 		var si := clampi(int(info.get("armor_slot", 0)), 0, 3)
 		_detail_stats.text = "DEF +%d · Slot: %s" % [def_v, slot_names[si]]
 	elif heal > 0:
-		_detail_stats.text = "CURA +%d VIDA (usar na Hotbar)" % heal
+		var bstr := (" + BUFF" if String(info.get("buff", "")) != "" else "")
+		_detail_stats.text = "CURA +%d VIDA%s" % [heal, bstr]
+	elif String(info.get("buff", "")) != "":
+		_detail_stats.text = "POCAO BUFF (%ds)" % int(float(info.get("buff_dur", 25.0)))
+	elif int(info.get("stamina", 0)) > 0:
+		_detail_stats.text = "RECUPERA +%d ENERGIA/MANA" % int(info["stamina"])
 	elif kind == "torch":
-		_detail_stats.text = "Ilumina a noite (na mao ou no chao!)"
-	elif out_id == "campfire":
-		_detail_stats.text = "Luz quente + regenera vida perto"
+		_detail_stats.text = "Ilumina cavernas e a noite!"
 	elif kind == "ingot":
-		_detail_stats.text = "Barra fundida · Forja ferramentas"
-	elif kind == "mat":
-		_detail_stats.text = "Material basico de fabricacao"
+		_detail_stats.text = "Barra fundida na Fornalha"
+	elif kind == "block":
+		_detail_stats.text = "Bloco de construcao"
 	else:
-		_detail_stats.text = "Estacao de Forja & Sobrevivencia"
+		_detail_stats.text = "Sobrevivencia & Exploracao"
 
 	var lines: PackedStringArray = []
+	var st_req := String(_selected_recipe.get("station", ""))
+	if st_req != "":
+		var st_ok := game_data.has_station(st_req, nearby_stations)
+		var st_lbl := GameData.get_station_label(st_req)
+		lines.append(("Estacao: %s [OK]" if st_ok else "Requer: %s (aproxime-se!)") % st_lbl)
 	var req: Dictionary = _selected_recipe["req"]
 	for k in req.keys():
 		var need: int = int(req[k])
@@ -480,14 +499,15 @@ func _refresh_recipe_detail() -> void:
 		lines.append("%s: %d / %d" % [rname, have, need])
 	_detail_reqs.text = "\n".join(lines)
 
-	var ok := game_data.can_craft(_selected_recipe)
+	var ok := game_data.can_craft(_selected_recipe, nearby_stations)
 	_craft_btn.disabled = not ok
+	_craft_btn.text = "CRIAR ITEM" if ok else ("PRECISA ESTACAO" if not game_data.has_station(st_req, nearby_stations) else "FALTAM ITENS")
 	HytaleTheme.style_button(_craft_btn, "primary" if ok else "secondary", 12)
 
 func _on_craft_pressed() -> void:
 	if _selected_recipe.is_empty():
 		return
-	if game_data.craft_recipe(_selected_recipe):
+	if game_data.craft_recipe(_selected_recipe, nearby_stations):
 		hotbar_changed.emit()
 		refresh_all()
 

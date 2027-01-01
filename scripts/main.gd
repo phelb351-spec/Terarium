@@ -13,6 +13,7 @@ var hero: RockHero
 var enemies: PixelEnemies
 var day_night: DayNightCycle
 var gameplay_sys: GameplaySystems
+var minecart_sys: MinecartSystem
 
 var hud: GameHUD
 var inventory_ui: InventoryUI
@@ -35,6 +36,7 @@ var _active_world_mode: String = "Aventura"
 var _has_started_play := false
 
 var _capture_dir := ""
+var _qa_mode := "full"
 var _tour_cam: Camera3D
 var _status_timer := 0.0
 var _qa_manual_streaming := false
@@ -59,12 +61,21 @@ func _ready() -> void:
 	_enter_menu("aventura", false)
 
 	if _capture_dir != "":
-		call_deferred("_run_v20_ui_avatar_qa")
+		if _qa_mode == "phase1":
+			call_deferred("_run_phase1_qa")
+		elif _qa_mode == "phase2":
+			call_deferred("_run_phase2_qa")
+		elif _qa_mode == "phase3":
+			call_deferred("_run_phase3_qa")
+		else:
+			call_deferred("_run_v20_ui_avatar_qa")
 
 func _parse_args() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--capture-views="):
 			_capture_dir = arg.substr("--capture-views=".length())
+		elif arg.begins_with("--qa-mode="):
+			_qa_mode = arg.substr("--qa-mode=".length())
 
 func _setup_direct_world_and_enemy_viewport() -> void:
 	world_root = Node3D.new()
@@ -204,11 +215,17 @@ func _setup_ui_stack() -> void:
 	inventory_ui.hotbar_changed.connect(_on_inventory_changed)
 	inventory_ui.closed.connect(_on_inventory_closed)
 
-	# 4. Unified Mining, 3D Workbench & Hytale Combat Systems!
+	# 4. Unified Mining, 3D Workbench, Terraria Minecarts & Hytale Combat Systems!
+	minecart_sys = MinecartSystem.new()
+	world_root.add_child(minecart_sys)
+	minecart_sys.setup(hero, chunk_manager, hud)
+	hero.cart_jump_requested.connect(minecart_sys.request_cart_jump)
+
 	gameplay_sys = GameplaySystems.new()
 	gameplay_sys.name = "GameplaySystems"
 	world_root.add_child(gameplay_sys)
 	gameplay_sys.setup(hero, chunk_manager, enemies, game_data, hud, inventory_ui, dynamic_grass)
+	gameplay_sys.minecart_sys = minecart_sys
 	hero.set_equipped_mesh(game_data.get_selected_item_id())
 
 	# 4. Full 5-Tab Hytale Menu Shell & Character Creator (Layer 30)
@@ -337,7 +354,8 @@ func _on_toggle_inventory() -> void:
 		hud.visible = false
 		if world_map != null and world_map._map_panel != null:
 			world_map._map_panel.visible = false
-		inventory_ui.open_inventory()
+		var near: Array[String] = gameplay_sys.get_nearby_stations() if gameplay_sys != null else []
+		inventory_ui.open_inventory("", near)
 
 func _on_inventory_closed() -> void:
 	if not menu_ui.visible:
@@ -367,6 +385,24 @@ func _apply_settings(s: Dictionary) -> void:
 	AudioServer.set_bus_volume_db(0, linear_to_db(master_v))
 
 func _on_tp_biome(biome_id: int) -> void:
+	if biome_id == 99:
+		var bp := LavaCitadelGenerator.get_spawn_citadel_blueprint(chunk_manager.ctx)
+		var mh_pos: Vector3 = bp["minehead_pos"] as Vector3
+		var dest_mh := mh_pos + Vector3(0.0, 0.0, 2.2)
+		hero.position = dest_mh
+		hero.velocity = Vector3.ZERO
+		hero.cam_yaw = 0.0
+		hero.cam_pitch = -0.10
+		chunk_manager.flush_all_pending_sync(dest_mh, 3)
+		hero.position.y = maxf(mh_pos.y, chunk_manager.sample_height_fast(dest_mh.x, dest_mh.z))
+		if gameplay_sys != null:
+			gameplay_sys.populate_spawn_citadel()
+		dynamic_grass.update_center(hero.global_position, hero.camera, true)
+		world_map.refresh_map(chunk_manager.ctx, Vector2(hero.position.x, hero.position.z))
+		if hud != null:
+			hud.show_toast("Entrada da Mina da Cidadela! Suba no Carrinho (Usar) para descer!", Color("#F068FF"))
+		_refresh_hud()
+		return
 	var dest := chunk_manager.find_biome_teleport_pos(biome_id, Vector2(hero.position.x, hero.position.z))
 	hero.position = dest
 	hero.velocity = Vector3.ZERO
@@ -443,6 +479,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		hero.toggle_camera_mode()
 	elif k.keycode == KEY_U:
 		hero.request_use_place()
+	elif k.keycode == KEY_R:
+		var sel := game_data.get_selected_item_id()
+		if String((GameData.ITEMS.get(sel, {}) as Dictionary).get("kind", "")) == "shotgun":
+			hero.start_shotgun_reload()
 	elif k.keycode == KEY_F and _active_world_mode == "Criativo":
 		hero.toggle_fly_mode()
 	elif k.keycode == KEY_Q:
@@ -812,6 +852,439 @@ func _run_v20_ui_avatar_qa() -> void:
 
 	# 9. PRINT RENDER BREAKDOWN & CLEAN EXIT
 	print("PERF_BREAKDOWN: chunks_loaded=", chunk_manager.chunks_loaded_count, " chunks_vis=", chunk_manager.chunks_visible_count, " grass_tiles_vis=", dynamic_grass.tiles_visible_count, " enemies=", enemies.enemies.size())
+	chunk_manager.scheduler.shutdown()
+	get_tree().quit(0)
+
+func _run_phase1_qa() -> void:
+	DirAccess.make_dir_recursive_absolute(_capture_dir)
+	chunk_manager.flush_all_pending_sync(hero.global_position, ChunkManager.HORIZ_RADIUS)
+	dynamic_grass.update_center(hero.global_position, hero.camera, true)
+	day_night.paused = true
+	day_night.set_hour(11.4)
+	enemies.showcase_freeze = true
+	_enter_gameplay()
+	hero.position.y = chunk_manager.sample_height_fast(hero.position.x, hero.position.z)
+
+	# Automated Phase 1 progression & crafting checks
+	var starter_no_free_iron := (game_data.count_item("ingot_iron") == 0 and game_data.count_item("ingot_gold") == 0)
+	var demogu_gate_ok := (VoxelIds.get_min_pick_power(VoxelIds.ORE_DEMOGU) == 6 and VoxelIds.get_hardness(VoxelIds.ORE_DEMOGU) >= 12.0)
+	var has_furnace_recipe := false
+	for r in GameData.RECIPES:
+		if String(r["out"]) == "furnace":
+			has_furnace_recipe = true
+			break
+	var drops_before := gameplay_sys._ground_drops.size()
+	gameplay_sys._spawn_mob_drops("zelda_cow", hero.global_position + Vector3(3.0, 0.0, 3.0), Vector3.RIGHT)
+	var cow_drop_ok := gameplay_sys._ground_drops.size() >= drops_before + 2
+	hero.apply_buff("fire_res", 90.0)
+	var buff_ok := hero.has_buff("fire_res")
+
+	# Populate hotbar with Phase 1 showcase gear so HUD icons also get visually verified!
+	game_data.hotbar[0] = {"id": "shotgun_demogu", "qty": 1}
+	game_data.hotbar[1] = {"id": "staff_demogu", "qty": 1}
+	game_data.hotbar[2] = {"id": "slingshot_demogu", "qty": 1}
+	game_data.hotbar[3] = {"id": "sword_demogu", "qty": 1}
+	game_data.hotbar[4] = {"id": "pickaxe_demogu", "qty": 1}
+	game_data.hotbar[5] = {"id": "potion_hp", "qty": 5}
+	game_data.hotbar[6] = {"id": "splash_fire", "qty": 5}
+	game_data.hotbar[7] = {"id": "cooked_steak", "qty": 4}
+	game_data.hotbar[8] = {"id": "bomb_demogu", "qty": 5}
+	hud.refresh_hotbar()
+
+	# Place a live showcase wall of all 7 NEW painted blocks + Furnace + Anvil + Alchemy Table + Demogu Torch!
+	var hp := hero.global_position
+	var wall_x := int(floor(hp.x)) - 3
+	var wall_z := int(floor(hp.z)) - 6
+	var new_blocks := [
+		VoxelIds.ORE_DEMOGU, VoxelIds.DEMOGU_BRICK, VoxelIds.DEMOGU_WALL,
+		VoxelIds.MAGMA_STONE, VoxelIds.CITADEL_PILLAR, VoxelIds.COBBLESTONE_BRICK, VoxelIds.OAK_PLANKS,
+	]
+	for bi in range(new_blocks.size()):
+		var bx := wall_x + bi
+		var by := int(floor(chunk_manager.sample_height_fast(float(bx) + 0.5, float(wall_z) + 0.5)))
+		chunk_manager.set_voxel_world(bx, by, wall_z, new_blocks[bi])
+		chunk_manager.set_voxel_world(bx, by + 1, wall_z, new_blocks[bi])
+
+	var st_z := hp.z - 4.2
+	gameplay_sys.spawn_demogu_torch_prop(Vector3(hp.x - 3.6, chunk_manager.sample_height_fast(hp.x - 3.6, st_z), st_z))
+	gameplay_sys.spawn_station_prop("furnace", Vector3(hp.x - 2.3, chunk_manager.sample_height_fast(hp.x - 2.3, st_z), st_z))
+	gameplay_sys.spawn_station_prop("anvil", Vector3(hp.x - 0.8, chunk_manager.sample_height_fast(hp.x - 0.8, st_z), st_z))
+	gameplay_sys.spawn_station_prop("alchemy_table", Vector3(hp.x + 1.2, chunk_manager.sample_height_fast(hp.x + 1.2, st_z), st_z))
+
+	# Position Slime target in front of player for weapon action shots
+	var slime_pos := hp + Vector3(-0.35, 0.0, -4.3)
+	slime_pos.y = chunk_manager.sample_height_fast(slime_pos.x, slime_pos.z)
+	for e in enemies.enemies:
+		if String(e.get("type", "")) == "zelda_slime":
+			var sr: Node3D = e["root"]
+			e["home"] = Vector2(slime_pos.x, slime_pos.z)
+			sr.position = slime_pos
+			sr.visible = true
+			break
+
+	hero.set_first_person(true)
+	hero.cam_yaw = 0.04
+	hero.cam_pitch = -0.06
+	hero._update_camera_transform()
+	chunk_manager.force_cull_now(hero.camera)
+	_refresh_hud()
+
+	# 1. DEMOGU BREAK-ACTION SHOTGUN FIRING (spiky golden muzzle flash + 6 glowing buckshot pellets!)
+	game_data.selected_hotbar = 0
+	hero.set_equipped_mesh("shotgun_demogu")
+	hud.refresh_hotbar()
+	hero.shotgun_ammo = 2
+	hero._attack_cd = 0.0
+	hero.request_attack(false)
+	hero._fp_muzzle_t = 0.09
+	hero._update_fp_viewmodel(0.016, 0.0, "idle")
+	gameplay_sys._tick_projectiles_and_shells(0.032)
+	hero.set_physics_process(false)
+	await _snap_current("p1_01_shotgun_fire")
+	hero.set_physics_process(true)
+
+	# 2. DEMOGU BREAK-ACTION SHOTGUN 4-STAGE RELOAD (cracked barrels + 2 flying shells + loading fresh shell!)
+	hero.shotgun_ammo = 0
+	hero.start_shotgun_reload()
+	for _rf in range(25):
+		hero._update_fp_viewmodel(0.026, 0.0, "idle")
+		gameplay_sys._tick_projectiles_and_shells(0.026)
+	var shells_ok := gameplay_sys._shells.size() >= 2
+	hero.set_physics_process(false)
+	await _snap_current("p1_02_shotgun_reload")
+	hero.set_physics_process(true)
+
+	# 3. DEMOGU CRYSTAL STAFF CASTING MAGMA-CRYSTAL ORB (captured mid-flight toward Slime!)
+	game_data.selected_hotbar = 1
+	hero.set_equipped_mesh("staff_demogu")
+	hud.refresh_hotbar()
+	hero._attack_cd = 0.0
+	hero.stamina = 100.0
+	hero.request_attack(false)
+	for _sf in range(3):
+		hero._update_fp_viewmodel(0.020, 0.0, "idle")
+		gameplay_sys._tick_projectiles_and_shells(0.025)
+	hero.set_physics_process(false)
+	await _snap_current("p1_03_demogu_staff_cast")
+	hero.set_physics_process(true)
+
+	# 4. DEMOGU SLINGSHOT ELASTIC PULLBACK + 7 NEW DEMOGU BLOCKS + FURNACE / ANVIL / ALCHEMY TABLE!
+	game_data.selected_hotbar = 2
+	hero.set_equipped_mesh("slingshot_demogu")
+	hud.refresh_hotbar()
+	hero.cam_yaw = 0.0
+	hero.cam_pitch = -0.10
+	hero._update_camera_transform()
+	hero.trigger_fp_swing(10, 0.90)
+	for _lf in range(12):
+		hero._update_fp_viewmodel(0.030, 0.0, "idle")
+	hero.set_physics_process(false)
+	await _snap_current("p1_04_slingshot_and_blocks")
+	hero.set_physics_process(true)
+
+	# 5. DEMOGU GREATSWORD 1P MID-SLASH (notched obsidian + glowing neon-magenta blade!)
+	game_data.selected_hotbar = 3
+	hero.set_equipped_mesh("sword_demogu")
+	hud.refresh_hotbar()
+	hero.trigger_fp_swing(1, 0.56, Color(0.95, 0.30, 1.0, 0.94))
+	for _gf in range(4):
+		hero._update_fp_viewmodel(0.034, 0.0, "idle")
+	hero.trigger_hitstop(0.30)
+	await _snap_current("p1_05_demogu_greatsword")
+
+	# 6. INVENTORY — ARMAS TAB & ALQUIMIA TAB (with live nearby stations: Workbench + Furnace + Anvil + Alchemy!)
+	hero.controls_locked = true
+	hud.visible = false
+	var near_st := gameplay_sys.get_nearby_stations(8.0)
+	inventory_ui.open_inventory("armas", near_st)
+	await _snap_current("p1_06_inventory_armas")
+	inventory_ui.open_inventory("alquimia", near_st)
+	await _snap_current("p1_07_inventory_alquimia")
+	inventory_ui.close_inventory()
+
+	print("PHASE1_QA_RESULT: starter_no_free_iron=%s demogu_gate_ok=%s furnace_recipe=%s cow_drop_ok=%s buff_ok=%s shells_ejected=%s nearby_stations=%s" % [
+		str(starter_no_free_iron), str(demogu_gate_ok), str(has_furnace_recipe), str(cow_drop_ok), str(buff_ok), str(shells_ok), str(near_st)
+	])
+	chunk_manager.scheduler.shutdown()
+	get_tree().quit(0)
+
+func _run_phase2_qa() -> void:
+	DirAccess.make_dir_recursive_absolute(_capture_dir)
+	chunk_manager.flush_all_pending_sync(hero.global_position, ChunkManager.HORIZ_RADIUS)
+	dynamic_grass.update_center(hero.global_position, hero.camera, true)
+	day_night.paused = true
+	day_night.set_hour(11.4)
+	_enter_gameplay()
+	hero.position.y = chunk_manager.sample_height_fast(hero.position.x, hero.position.z)
+
+	# Verify ecological zoning: ZERO zombies/skeletons/surface spiders in broad daylight!
+	enemies.showcase_freeze = false
+	for _df in range(6):
+		enemies._process(0.05)
+	var day_nocturnal := enemies.count_visible_nocturnal()
+	enemies.showcase_freeze = true
+
+	# Switch to atmospheric twilight/night & tick once so night_started emerges undead BEFORE staging!
+	day_night.set_hour(21.4)
+	enemies.showcase_freeze = false
+	enemies._process(0.02)
+	enemies.showcase_freeze = true
+
+	var hp := hero.global_position
+	var stage_base := hp + Vector3(0.0, 0.0, -5.2)
+	stage_base.y = chunk_manager.sample_height_fast(stage_base.x, stage_base.z)
+	if dynamic_grass != null and dynamic_grass.has_method("add_clearing"):
+		dynamic_grass.add_clearing(stage_base, 4.4)
+		dynamic_grass.update_center(hero.global_position, hero.camera, true)
+
+	# Build a scenic Demogu Citadel ruin wall & archway right behind the staged mobs!
+	var bwx := int(floor(stage_base.x)) - 4
+	var bwz := int(floor(stage_base.z)) - 2
+	var wall_set_ok := 0
+	for bi in range(9):
+		var wx := bwx + bi
+		var wy := int(floor(chunk_manager.sample_height_fast(float(wx) + 0.5, float(bwz) + 0.5)))
+		for dy in range(4):
+			var vid := VoxelIds.CITADEL_PILLAR if (bi == 0 or bi == 4 or bi == 8) else (VoxelIds.ORE_DEMOGU if (dy == 1 and (bi == 2 or bi == 6)) else (VoxelIds.MAGMA_STONE if dy == 0 else VoxelIds.DEMOGU_BRICK))
+			if chunk_manager.set_voxel_world(wx, wy + dy, bwz, vid):
+				wall_set_ok += 1
+	gameplay_sys.spawn_demogu_torch_prop(Vector3(stage_base.x - 3.0, chunk_manager.sample_height_fast(stage_base.x - 3.0, stage_base.z - 0.8), stage_base.z - 0.8))
+	gameplay_sys.spawn_demogu_torch_prop(Vector3(stage_base.x + 3.0, chunk_manager.sample_height_fast(stage_base.x + 3.0, stage_base.z - 0.8), stage_base.z - 0.8))
+
+	# Spawn all 3 Demogu Citadel mobs cleanly staged for 360-faithful close-up inspection!
+	var p_sentry := stage_base + Vector3(-2.1, 0.0, 0.35)
+	p_sentry.y = chunk_manager.sample_height_fast(p_sentry.x, p_sentry.z)
+	var rec_sentry := enemies.spawn_citadel_mob("demogu_sentry", p_sentry, 0.2)
+	(rec_sentry["root"] as Node3D).rotation.y = 0.20
+
+	var p_skulker := stage_base + Vector3(0.0, 0.0, 0.65)
+	p_skulker.y = chunk_manager.sample_height_fast(p_skulker.x, p_skulker.z)
+	var rec_skulker := enemies.spawn_citadel_mob("demogu_skulker", p_skulker, 1.1)
+	(rec_skulker["root"] as Node3D).rotation.y = -0.10
+
+	var p_screecher := stage_base + Vector3(2.2, 0.0, 0.05)
+	p_screecher.y = chunk_manager.sample_height_fast(p_screecher.x, p_screecher.z)
+	var rec_screecher := enemies.spawn_citadel_mob("demogu_screecher", p_screecher, 2.0)
+	(rec_screecher["root"] as Node3D).position.y = p_screecher.y + 1.50
+	(rec_screecher["root"] as Node3D).rotation.y = -0.24
+
+	# Connect live signal counters to verify ALL 5 animated enemy attack signals!
+	var proj_counts := {"bolt": 0, "plasma": 0, "sonic": 0, "venom": 0, "melee": 0}
+	enemies.enemy_projectile_fired.connect(func(k: String, _o: Vector3, _d: Vector3, _dmg: int, _sp: float, _c: Color):
+		if k == "enemy_bolt": proj_counts["bolt"] = int(proj_counts["bolt"]) + 1
+		elif k == "enemy_plasma": proj_counts["plasma"] = int(proj_counts["plasma"]) + 1
+		elif k == "enemy_sonic": proj_counts["sonic"] = int(proj_counts["sonic"]) + 1
+		elif k == "enemy_venom": proj_counts["venom"] = int(proj_counts["venom"]) + 1
+	)
+	enemies.enemy_attack_hit.connect(func(_dmg: int, _r: String, _p: Vector3, _sl: float):
+		proj_counts["melee"] = int(proj_counts["melee"]) + 1
+	)
+
+	# 1. DEMOGU CITADEL MOBS LINEUP (Sentry w/ corroded spear + Skulker w/ orb & claw + Screecher w/ sonic ring!)
+	hero.set_physics_process(false); hero.visible = false; hud.visible = false
+	_tour_cam = Camera3D.new()
+	_tour_cam.fov = 46.0; _tour_cam.near = 0.12; _tour_cam.far = 260.0; _tour_cam.cull_mask = 1
+	world_root.add_child(_tour_cam)
+	_tour_cam.make_current()
+	_tour_cam.position = stage_base + Vector3(0.0, 1.95, 5.2)
+	_tour_cam.look_at(stage_base + Vector3(0.0, 1.35, 0.0), Vector3.UP)
+	chunk_manager.force_cull_now(_tour_cam)
+	gameplay_sys.spawn_enemy_projectile("enemy_sonic", p_screecher + Vector3(-0.2, 2.0, 0.7), Vector3(-0.25, -0.15, 1.0).normalized(), 19, 12.0, Color("#E456FF"))
+	gameplay_sys.spawn_enemy_projectile("enemy_plasma", p_skulker + Vector3(0.0, 0.95, 0.7), Vector3(0.0, 0.05, 1.0).normalized(), 20, 14.0, Color("#FF46FF"))
+	gameplay_sys._tick_projectiles_and_shells(0.06)
+	await _snap_current("p2_01_demogu_mobs_lineup")
+
+	# 2. CAVE SPIDER + VENOM SPIT + SKELETON CROSSBOW BOLT + ZOMBIE MELEE ATTACK SWING!
+	(rec_sentry["root"] as Node3D).visible = false
+	(rec_skulker["root"] as Node3D).visible = false
+	(rec_screecher["root"] as Node3D).visible = false
+	var p_spider := stage_base + Vector3(-2.0, 0.0, 0.75)
+	p_spider.y = chunk_manager.sample_height_fast(p_spider.x, p_spider.z)
+	var rec_spider := enemies.spawn_cave_spider_at(p_spider, true, 0.4)
+	(rec_spider["root"] as Node3D).rotation.y = 0.32
+
+	var z_rec: Dictionary = {}
+	var sk_rec: Dictionary = {}
+	for e in enemies.enemies:
+		var t := String(e.get("type", ""))
+		if t == "retro_zombie" and z_rec.is_empty():
+			z_rec = e
+		elif t == "skeleton_crossbow" and sk_rec.is_empty():
+			sk_rec = e
+	var p_zom := stage_base + Vector3(0.05, 0.0, 0.55)
+	p_zom.y = chunk_manager.sample_height_fast(p_zom.x, p_zom.z)
+	if not z_rec.is_empty():
+		(z_rec["root"] as Node3D).position = p_zom
+		(z_rec["root"] as Node3D).visible = true
+		(z_rec["root"] as Node3D).rotation.y = 0.06
+		z_rec["home"] = Vector2(p_zom.x, p_zom.z)
+		z_rec["react_timer"] = 0.0
+	var p_skel := stage_base + Vector3(2.1, 0.0, 0.45)
+	p_skel.y = chunk_manager.sample_height_fast(p_skel.x, p_skel.z)
+	if not sk_rec.is_empty():
+		(sk_rec["root"] as Node3D).position = p_skel
+		(sk_rec["root"] as Node3D).visible = true
+		(sk_rec["root"] as Node3D).rotation.y = -0.24
+		sk_rec["home"] = Vector2(p_skel.x, p_skel.z)
+		sk_rec["react_timer"] = 0.0
+
+	# Run live AI ticks with hero positioned right in combat range to verify REAL attack signals!
+	hero.position = p_zom + Vector3(0.0, 0.0, 1.85)
+	hero.position.y = chunk_manager.sample_height_fast(hero.position.x, hero.position.z)
+	enemies.showcase_freeze = false
+	if not z_rec.is_empty():
+		z_rec["atk_state"] = "swing"; z_rec["atk_u"] = 0.10; z_rec["atk_hit_done"] = false
+	if not sk_rec.is_empty():
+		sk_rec["atk_u"] = 0.36; sk_rec["atk_hit_done"] = false
+	rec_spider["atk_state"] = "spit"; rec_spider["atk_u"] = 0.25; rec_spider["atk_hit_done"] = false
+	for _cf in range(18):
+		enemies._process(0.035)
+		gameplay_sys._tick_projectiles_and_shells(0.025)
+	enemies.showcase_freeze = true
+
+	# Re-anchor staged trio cleanly & hold crisp attack action poses + visible projectiles for visual inspection!
+	if not z_rec.is_empty():
+		(z_rec["root"] as Node3D).position = p_zom
+		(z_rec["root"] as Node3D).rotation.y = 0.08
+		(z_rec["upper"] as Node3D).rotation.x = 0.28
+		(z_rec["arm_l"] as Node3D).rotation.x = -1.35
+		(z_rec["arm_r"] as Node3D).rotation.x = -1.25
+	if not sk_rec.is_empty():
+		(sk_rec["root"] as Node3D).position = p_skel
+		(sk_rec["root"] as Node3D).rotation.y = -0.28
+		(sk_rec["crossbow"] as Node3D).rotation.x = -0.22
+	gameplay_sys.spawn_enemy_projectile("enemy_bolt", p_skel + Vector3(-0.35, 1.18, 0.85), Vector3(-0.28, -0.05, 1.0).normalized(), 15, 18.0, Color("#FFE288"))
+	gameplay_sys.spawn_enemy_projectile("enemy_venom", p_spider + Vector3(0.28, 0.58, 0.72), Vector3(0.3, 0.12, 1.0).normalized(), 12, 14.0, Color("#76F05A"))
+	gameplay_sys._tick_projectiles_and_shells(0.04)
+	_tour_cam.position = stage_base + Vector3(0.05, 1.75, 5.1)
+	_tour_cam.look_at(stage_base + Vector3(0.05, 1.05, 0.4), Vector3.UP)
+	chunk_manager.force_cull_now(_tour_cam)
+	await _snap_current("p2_02_spider_zombie_skeleton_combat")
+
+	# Also test Skulker & Screecher sound-reactive firing via automated tick!
+	(rec_skulker["root"] as Node3D).visible = true
+	(rec_screecher["root"] as Node3D).visible = true
+	enemies.on_sound_event(hero.position, 22.0)
+	rec_skulker["atk_state"] = "cast"; rec_skulker["atk_u"] = 0.48; rec_skulker["atk_hit_done"] = false
+	rec_screecher["atk_state"] = "screech"; rec_screecher["atk_u"] = 0.36; rec_screecher["atk_hit_done"] = false
+	enemies.showcase_freeze = false
+	for _df2 in range(14):
+		enemies._process(0.03)
+	enemies.showcase_freeze = true
+
+	print("PHASE2_QA_RESULT: wall_ok=%d day_nocturnal=%d bolt=%d plasma=%d sonic=%d venom=%d melee=%d" % [
+		wall_set_ok, day_nocturnal, int(proj_counts["bolt"]), int(proj_counts["plasma"]), int(proj_counts["sonic"]), int(proj_counts["venom"]), int(proj_counts["melee"])
+	])
+	chunk_manager.scheduler.shutdown()
+	get_tree().quit(0)
+
+func _run_phase3_qa() -> void:
+	DirAccess.make_dir_recursive_absolute(_capture_dir)
+	var c := LavaCitadelGenerator.SPAWN_CITADEL_CENTER
+	var citadel_pos := Vector3(float(c.x) + 0.5, float(LavaCitadelGenerator.FLOOR_Y + 1), float(c.z) + 0.5)
+	_qa_manual_streaming = true
+	chunk_manager.flush_all_pending_sync(citadel_pos, 3)
+	day_night.paused = true
+	day_night.set_hour(13.0)
+	_enter_gameplay()
+	enemies.showcase_freeze = true
+
+	# Populate guaranteed Deep Lava Demogu Citadel (Minecart Track + Curated Mobs + Chests + Pots + Lights!)
+	var bp := gameplay_sys.populate_spawn_citadel()
+	var biome_str := chunk_manager.get_biome_name_at(citadel_pos)
+
+	# Count real ORE_DEMOGU & LAVA voxels stamped inside the Citadel volume!
+	var ore_demogu_cnt := 0
+	var lava_cnt := 0
+	for wy in range(5, 19):
+		for wz in range(c.z - 25, c.z + 26, 2):
+			for wx in range(c.x - 25, c.x + 26, 2):
+				var vid := chunk_manager.get_voxel_world(wx, wy, wz)
+				if vid == VoxelIds.ORE_DEMOGU:
+					ore_demogu_cnt += 1
+				elif vid == VoxelIds.LAVA:
+					lava_cnt += 1
+
+	# 1. DEEP LAVA DEMOGU CITADEL — Grand Lava Viaduct, Ruins, Embedded Demogu Ore Veins, Rails & Mobs!
+	hero.set_physics_process(false); hero.visible = false; hud.visible = false
+	_tour_cam = Camera3D.new()
+	_tour_cam.fov = 58.0; _tour_cam.near = 0.12; _tour_cam.far = 180.0; _tour_cam.cull_mask = 1
+	world_root.add_child(_tour_cam)
+	_tour_cam.make_current()
+	_tour_cam.position = citadel_pos + Vector3(3.8, 4.4, 15.8)
+	_tour_cam.look_at(citadel_pos + Vector3(-2.0, 1.4, -4.0), Vector3.UP)
+	chunk_manager.force_cull_now(_tour_cam)
+	await _snap_current("p3_01_lava_citadel_halls_and_veins")
+
+	# 2. 3D TERRARIA MINECART RIDING ACROSS THE LAVA CITADEL VIADUCT (with Demogu Shotgun!)
+	_tour_cam.queue_free(); _tour_cam = null
+	hero.visible = true; hero.set_physics_process(true); hud.visible = true
+	hero.camera.make_current()
+	game_data.hotbar[0] = {"id": "shotgun_demogu", "qty": 1}
+	game_data.selected_hotbar = 0
+	hero.set_equipped_mesh("shotgun_demogu")
+	hud.refresh_hotbar()
+
+	# Mount the Citadel Viaduct Minecart (cart idx 1), position right on the bridge & drive forward!
+	var cart_idx := 1 if minecart_sys._carts.size() > 1 else 0
+	var c_dict: Dictionary = minecart_sys._carts[cart_idx]
+	c_dict["dist"] = 43.0
+	minecart_sys.mount_cart(cart_idx)
+	var start_cp := (c_dict["root"] as Node3D).global_position
+	c_dict["speed"] = 7.8
+	for _mf in range(26):
+		minecart_sys._advance_cart(c_dict, 0.032, 0.8)
+		minecart_sys._sync_hero_to_cart(c_dict, 0.032)
+		hero._physics_process(0.032)
+	var cart_moved := (c_dict["root"] as Node3D).global_position.distance_to(start_cp)
+	# Frame an exciting 3/4 3rd-person action angle showing hero seated inside riveted cart + rails + lava moat!
+	hero.set_first_person(false)
+	hero.cam_yaw = hero._facing_yaw - 0.52
+	hero.cam_pitch = -0.22
+	hero.cam_distance = 4.6
+	hero._update_camera_transform()
+	chunk_manager.force_cull_now(hero.camera)
+	_refresh_hud()
+	await _snap_current("p3_02_minecart_ride_3d")
+	minecart_sys.dismount_cart()
+
+	# 3. INNER SANCTUM: ANIMATED HINGED CITADEL REWARD CHEST + LOOT FOUNTAIN + BREAKABLE DEMOGU POTS!
+	hero.set_physics_process(false); hero.visible = false; hud.visible = false
+	_tour_cam = Camera3D.new()
+	_tour_cam.fov = 52.0; _tour_cam.near = 0.12; _tour_cam.far = 160.0; _tour_cam.cull_mask = 1
+	world_root.add_child(_tour_cam)
+	_tour_cam.make_current()
+
+	var sanctum_c := citadel_pos + Vector3(0.0, 2.0, -20.5)
+	# Open the West Inner Sanctum Citadel Chest live so its hinged lid swings open & spills Demogu loot!
+	var chest_opened := false
+	var target_pot_idx := -1
+	for pi in range(gameplay_sys._placed_props.size()):
+		var pr: Dictionary = gameplay_sys._placed_props[pi]
+		var pk := String(pr.get("kind", ""))
+		var pp: Vector3 = pr["pos"] as Vector3
+		if pk == "citadel_chest" and pp.distance_to(sanctum_c + Vector3(-3.0, 0.0, -0.5)) < 2.2 and not chest_opened:
+			gameplay_sys.open_reward_chest(pr)
+			chest_opened = true
+		elif pk == "demogu_pot" and pp.distance_to(sanctum_c + Vector3(5.2, 0.0, -0.9)) < 2.2:
+			target_pot_idx = pi
+	# Shatter the right Sanctum Demogu Pot live while leaving the left Sanctum Demogu Pot intact for contrast!
+	var pot_shattered := false
+	if target_pot_idx >= 0:
+		gameplay_sys._shatter_pot(target_pot_idx)
+		pot_shattered = true
+	# Tick chest lid spring animation + loot drop landing physics onto the Citadel Sanctum dais!
+	for _cf3 in range(28):
+		gameplay_sys._process(0.032)
+
+	_tour_cam.position = sanctum_c + Vector3(-0.2, 2.35, 6.2)
+	_tour_cam.look_at(sanctum_c + Vector3(0.0, 0.85, -0.6), Vector3.UP)
+	chunk_manager.force_cull_now(_tour_cam)
+	await _snap_current("p3_03_pots_and_citadel_chest")
+
+	print("PHASE3_QA_RESULT: ore_demogu=%d lava=%d biome=%s cart_moved=%.2f pot_shattered=%s chest_opened=%s" % [
+		ore_demogu_cnt, lava_cnt, biome_str, cart_moved, str(pot_shattered), str(chest_opened)
+	])
 	chunk_manager.scheduler.shutdown()
 	get_tree().quit(0)
 

@@ -60,27 +60,28 @@ func _build_ui() -> void:
 	vb.add_child(_map_rect)
 
 	_info_label = Label.new()
-	_info_label.text = "Z1 Prado/Outono  ·  Z2 Deserto  ·  Z3 Tundra  ·  Z4 Vulcao"
+	_info_label.text = "Z1 Prado · Z2 Deserto · Z3 Tundra · Z4 Vulcao · Roxo: Mina da Cidadela"
 	_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_info_label.add_theme_font_size_override("font_size", 11)
+	_info_label.add_theme_font_size_override("font_size", 10)
 	_info_label.add_theme_color_override("font_color", HytaleTheme.COL_TEXT_MUTED)
 	vb.add_child(_info_label)
 
 	# Compact fast-travel row inside the Map modal (never clutters main HUD!)
 	var tp_row := HBoxContainer.new()
 	tp_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	tp_row.add_theme_constant_override("separation", 6)
+	tp_row.add_theme_constant_override("separation", 5)
 	vb.add_child(tp_row)
 	for z in [
 		[BiomeDef.ZONE1_EMERALD, "Z1 Prado"],
 		[BiomeDef.ZONE2_DESERT, "Z2 Deserto"],
 		[BiomeDef.ZONE3_TUNDRA, "Z3 Gelo"],
 		[BiomeDef.ZONE4_VOLCANIC, "Z4 Vulcao"],
+		[99, "Cidadela"],
 	]:
 		var b := Button.new()
 		b.text = String(z[1])
 		b.custom_minimum_size = Vector2(0, 28)
-		HytaleTheme.style_button(b, "secondary", 11)
+		HytaleTheme.style_button(b, "primary" if int(z[0]) == 99 else "secondary", 10)
 		var zid := int(z[0])
 		b.pressed.connect(func():
 			tp_biome_requested.emit(zid)
@@ -116,6 +117,19 @@ static func generate_biome_map_image(ctx: WorldGenContext, center_xz: Vector2, s
 			else:
 				col = Color(clampf(col.r * shade, 0.0, 1.0), clampf(col.g * shade, 0.0, 1.0), clampf(col.b * shade, 0.0, 1.0))
 			img.set_pixel(px, py, col)
+
+	# Draw glowing magenta diamond marker for the Guaranteed Deep Lava Demogu Citadel Minehead!
+	var mh_x := float(LavaCitadelGenerator.SPAWN_CITADEL_CENTER.x)
+	var mh_z := float(LavaCitadelGenerator.SPAWN_CITADEL_CENTER.z + LavaCitadelGenerator.MINEHEAD_DZ)
+	var mx := int(round(half + (mh_x - center_xz.x) / blocks_per_px))
+	var my := int(round(half + (mh_z - center_xz.y) / blocks_per_px))
+	for dy in range(-5, 6):
+		for dx in range(-5, 6):
+			var manh := absi(dx) + absi(dy)
+			if manh <= 5:
+				var px := mx + dx; var py := my + dy
+				if px >= 0 and px < size_px and py >= 0 and py < size_px:
+					img.set_pixel(px, py, Color("#FF46FF") if manh <= 3 else Color("#240E32"))
 
 	var mid: int = size_px / 2
 	for d in range(-4, 5):

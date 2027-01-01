@@ -17,6 +17,10 @@ var dynamic_grass_ref: DynamicGrass
 var game_data: GameData
 var hud: GameHUD
 var inventory_ui: InventoryUI
+var minecart_sys: MinecartSystem
+var _citadel_populated := false
+var _animated_chests: Array[Dictionary] = []
+var _citadel_lights: Array[Node3D] = []
 
 var _sel_box: MeshInstance3D
 var _crack_box: MeshInstance3D
@@ -48,6 +52,9 @@ var _ambient_motes: CPUParticles3D
 var _ambient_mat: StandardMaterial3D
 var _workbench_props: Array[Node3D] = []
 var _placed_props: Array[Dictionary] = [] # [{node, kind, pos, radius, height}]
+var _projectiles: Array[Dictionary] = [] # 3D pellets, magma orbs, slingshot shards, splash flasks, bombs, enemy bolts!
+var _shells: Array[Dictionary] = [] # spinning physical ejected brass shotgun shells!
+var _mob_dots: Dictionary = {} # instance_id -> {burn_t, poison_t, tick_t, root, e}
 var _shared_prop_mat: StandardMaterial3D
 var _shared_flame_mat: StandardMaterial3D
 var _soft_circle_tex: ImageTexture
@@ -95,7 +102,27 @@ const HOSTILE_TYPES := {
 	"retro_zombie": 14,
 	"skeleton_crossbow": 15,
 	"floating_scarecrow": 16,
+	"cave_spider": 16,
+	"demogu_skulker": 20,
+	"demogu_screecher": 19,
+	"demogu_sentry": 26,
 	"mech_golem": 22,
+}
+
+const MOB_MAX_HP := {
+	"zelda_slime": 45,
+	"zelda_cow": 55,
+	"zelda_fox": 40,
+	"zelda_bird": 24,
+	"crystal_crab": 65,
+	"retro_zombie": 78,
+	"skeleton_crossbow": 72,
+	"floating_scarecrow": 90,
+	"cave_spider": 88,
+	"demogu_skulker": 125,
+	"demogu_screecher": 115,
+	"demogu_sentry": 190,
+	"mech_golem": 240,
 }
 
 func setup(p_hero: RockHero, p_cm: ChunkManager, p_enemies: PixelEnemies, p_data: GameData, p_hud: GameHUD, p_inv: InventoryUI, p_grass: DynamicGrass = null) -> void:
@@ -118,8 +145,13 @@ func setup(p_hero: RockHero, p_cm: ChunkManager, p_enemies: PixelEnemies, p_data
 	spawn_workbench_prop(Vector3(wb_x, wb_y, wb_z))
 
 	hero.melee_attack_executed.connect(_on_melee_attack)
+	hero.ranged_weapon_fired.connect(_on_ranged_weapon_fired)
+	hero.shotgun_shells_ejected.connect(_on_shotgun_shells_ejected)
 	hero.mine_action_requested.connect(_on_mine_block)
 	hero.use_action_requested.connect(_on_use_or_place)
+	if pixel_enemies != null:
+		pixel_enemies.enemy_attack_hit.connect(apply_enemy_hit_to_hero)
+		pixel_enemies.enemy_projectile_fired.connect(spawn_enemy_projectile)
 	hero.player_damaged.connect(func(amt: int, reason: String):
 		if hud != null:
 			hud.flash_damage(amt, reason)
@@ -628,8 +660,13 @@ func _process(delta: float) -> void:
 
 		# 1b. TRUE TIME-BASED CONTINUOUS BREAKING (holding Attack/Mine or Left Mouse Button!)
 		var sel_id := game_data.get_selected_item_id()
+		var sel_kind := String((GameData.ITEMS.get(sel_id, {}) as Dictionary).get("kind", ""))
 		var holding_sword := sel_id.begins_with("sword_")
-		if attack_held and closest_kind == "flora" and target_state != "mob":
+		var holding_ranged := sel_kind in ["shotgun", "staff", "slingshot", "throwable"]
+		if attack_held and holding_ranged:
+			_reset_mining()
+			hero.request_attack(false)
+		elif attack_held and closest_kind == "flora" and target_state != "mob":
 			# Grass, flowers & bushes break swiftly in one crisp swing!
 			if holding_sword:
 				hero.request_attack(false)
@@ -801,7 +838,7 @@ func _process(delta: float) -> void:
 		elif not grounded:
 			vel.y -= 16.5 * delta
 			node.position += vel * delta
-			var gy := chunk_manager.sample_height_fast(node.position.x, node.position.z)
+			var gy := _sample_floor_below(node.position)
 			gd["ground_y"] = gy
 			if node.position.y <= gy + 0.22:
 				node.position.y = gy + 0.22
@@ -840,7 +877,7 @@ func _process(delta: float) -> void:
 	var now_t := float(Time.get_ticks_msec()) * 0.001
 	for pr in _placed_props:
 		var pkind := String(pr["kind"])
-		if pkind != "campfire" and pkind != "torch":
+		if pkind != "campfire" and pkind != "torch" and pkind != "demogu_torch":
 			continue
 		var pnode: Node3D = pr["node"] as Node3D
 		if pnode == null or not is_instance_valid(pnode):
@@ -875,18 +912,47 @@ func _process(delta: float) -> void:
 					hero.stamina = minf(hero.max_stamina, hero.stamina + delta * 14.0 * mult)
 				break
 
-	# 4. Hostile Mob Counter-Attacks during active gameplay (mitigated by equipped Armor DEF!)
+	# 3b. Animate Hinged Treasure Chest Lids (smooth spring ease!) & lazy-populate Lava Citadel!
+	for ci in range(_animated_chests.size() - 1, -1, -1):
+		var ac: Dictionary = _animated_chests[ci]
+		var lp: Node3D = ac.get("lid_pivot") as Node3D
+		if lp == null or not is_instance_valid(lp):
+			_animated_chests.remove_at(ci)
+			continue
+		var u := clampf(float(ac.get("u", 0.0)) + delta * 2.4, 0.0, 1.0)
+		ac["u"] = u
+		# Crisp overshoot spring ease!
+		var ease_k := 1.0 - pow(1.0 - u, 3.0) + sin(u * PI) * 0.14
+		lp.rotation.x = -1.36 * clampf(ease_k, 0.0, 1.12)
+		if u >= 1.0:
+			lp.rotation.x = -1.36
+			_animated_chests.remove_at(ci)
+
+	if not _citadel_populated and hero != null and chunk_manager != null:
+		var c_pos := Vector3(float(LavaCitadelGenerator.SPAWN_CITADEL_CENTER.x), hero.position.y, float(LavaCitadelGenerator.SPAWN_CITADEL_CENTER.z + 24))
+		if hero.global_position.distance_to(c_pos) < 76.0:
+			populate_spawn_citadel()
+
+	# 3c. Tick 3D Projectiles, Spinning Ejected Brass Shells & Mob Burn/Poison DoTs!
+	_tick_projectiles_and_shells(delta)
+	_tick_mob_dots(delta)
+
+	# 4. Hostile Mob Counter-Attacks during active gameplay (mitigated by equipped Armor + Buff DEF!)
 	if not hero.controls_locked and pixel_enemies != null and not pixel_enemies.showcase_freeze:
-		var total_def := game_data.get_total_defense() if game_data != null else 0
+		var total_def := (game_data.get_total_defense() if game_data != null else 0) + hero.get_buff_def_bonus()
 		for e in pixel_enemies.enemies:
 			var etype: String = String(e.get("type", ""))
 			if not HOSTILE_TYPES.has(etype):
+				continue
+			# Mobs with real telegraphed attack animations (Phase 2) deal damage via enemy_attack_hit signal!
+			if bool(e.get("animated_combat", false)):
 				continue
 			var root: Node3D = e.get("root") as Node3D
 			if root == null or not is_instance_valid(root) or not root.visible:
 				continue
 			var eid := root.get_instance_id()
-			var st: Dictionary = _mob_hp.get(eid, {"hp": 45, "max_hp": 45, "cd": 0.0})
+			var max_h := int(MOB_MAX_HP.get(etype, 60))
+			var st: Dictionary = _mob_hp.get(eid, {"hp": max_h, "max_hp": max_h, "cd": 0.0})
 			st["cd"] = maxf(0.0, float(st["cd"]) - delta)
 			var dist := root.global_position.distance_to(hero.global_position)
 			if dist < 1.85 and float(st["cd"]) <= 0.0:
@@ -896,6 +962,15 @@ func _process(delta: float) -> void:
 				var mitigated := maxi(1, raw_dmg - int(floor(float(total_def) * 0.35)))
 				hero.take_damage(mitigated, etype.capitalize(), push)
 			_mob_hp[eid] = st
+
+func apply_enemy_hit_to_hero(raw_dmg: int, reason: String, push_dir: Vector3, slow_dur := 0.0) -> void:
+	if hero == null or hero.controls_locked:
+		return
+	var total_def := (game_data.get_total_defense() if game_data != null else 0) + hero.get_buff_def_bonus()
+	var mitigated := maxi(1, raw_dmg - int(floor(float(total_def) * 0.35)))
+	hero.take_damage(mitigated, reason, push_dir)
+	if slow_dur > 0.0 and hud != null:
+		hud.show_toast("Envenenado por Teia!", Color("#88E866"))
 
 func _update_mob_hp_bar(root: Node3D, hp: int, max_hp: int) -> void:
 	var eid := root.get_instance_id()
@@ -908,12 +983,12 @@ func _update_mob_hp_bar(root: Node3D, hp: int, max_hp: int) -> void:
 	if bar_root == null or not is_instance_valid(bar_root):
 		var bar_y := 1.65
 		var nm_l := root.name.to_lower()
-		if "slime" in nm_l or "crab" in nm_l or "bird" in nm_l or "mushroom" in nm_l:
+		if "slime" in nm_l or "crab" in nm_l or "bird" in nm_l or "mushroom" in nm_l or "spider" in nm_l:
 			bar_y = 1.05
-		elif "cow" in nm_l or "fox" in nm_l or "owl" in nm_l:
+		elif "cow" in nm_l or "fox" in nm_l or "owl" in nm_l or "skulker" in nm_l:
 			bar_y = 1.32
-		elif "golem" in nm_l:
-			bar_y = 2.65
+		elif "golem" in nm_l or "sentry" in nm_l:
+			bar_y = 2.45
 		bar_root = Node3D.new()
 		bar_root.name = "MobHPBar"
 		bar_root.position = Vector3(0.0, bar_y, 0.0)
@@ -948,6 +1023,133 @@ func _update_mob_hp_bar(root: Node3D, hp: int, max_hp: int) -> void:
 		if fm != null:
 			fm.albedo_color = Color("#7CE896") if ratio > 0.55 else (Color("#FFD858") if ratio > 0.25 else Color("#FF5A5A"))
 
+func _spawn_mob_drops(etype: String, drop_pos: Vector3, scatter_dir: Vector3) -> void:
+	match etype:
+		"zelda_cow":
+			spawn_ground_drop(drop_pos, "raw_beef", 2, Color("#D8524A"), scatter_dir)
+			spawn_ground_drop(drop_pos, "leather", 1, Color("#966238"), -scatter_dir)
+		"zelda_bird":
+			spawn_ground_drop(drop_pos, "raw_poultry", 1, Color("#E49272"), scatter_dir)
+			spawn_ground_drop(drop_pos, "feather", 2, Color("#F4F0E2"), -scatter_dir)
+		"zelda_fox":
+			spawn_ground_drop(drop_pos, "raw_beef", 1, Color("#D8524A"), scatter_dir)
+			spawn_ground_drop(drop_pos, "leather", 1, Color("#966238"), -scatter_dir)
+		"zelda_slime":
+			spawn_ground_drop(drop_pos, "gel", 3, Color("#48D6FF"), scatter_dir)
+			spawn_ground_drop(drop_pos, "coin_silver", 1, Color("#D8E4F0"), -scatter_dir)
+		"retro_zombie":
+			spawn_ground_drop(drop_pos, "coal", 2, Color("#3A3A44"), scatter_dir)
+			spawn_ground_drop(drop_pos, "ore_iron", 1, Color("#C2C7CE"), -scatter_dir)
+			spawn_ground_drop(drop_pos, "coin_silver", 2, Color("#D8E4F0"), scatter_dir)
+		"skeleton_crossbow":
+			spawn_ground_drop(drop_pos, "bone", 2, Color("#ECE8DC"), scatter_dir)
+			spawn_ground_drop(drop_pos, "ammo_shell", 3, Color("#E8B848"), -scatter_dir)
+			spawn_ground_drop(drop_pos, "coin_silver", 2, Color("#D8E4F0"), scatter_dir)
+		"cave_spider":
+			spawn_ground_drop(drop_pos, "spider_silk", 2, Color("#E8EEF8"), scatter_dir)
+			spawn_ground_drop(drop_pos, "venom_gland", 1, Color("#68E452"), -scatter_dir)
+			spawn_ground_drop(drop_pos, "coin_silver", 2, Color("#D8E4F0"), scatter_dir)
+		"demogu_sentry":
+			spawn_ground_drop(drop_pos, "demogu_shard", 2, Color("#F044FF"), scatter_dir)
+			spawn_ground_drop(drop_pos, "abyssal_core", 1, Color("#FF46B8"), -scatter_dir)
+			spawn_ground_drop(drop_pos, "coin_gold", 2, Color("#FFD644"), scatter_dir)
+		"demogu_skulker":
+			spawn_ground_drop(drop_pos, "demogu_shard", 2, Color("#F044FF"), scatter_dir)
+			spawn_ground_drop(drop_pos, "potion_mana", 1, Color("#4C88FF"), -scatter_dir)
+			spawn_ground_drop(drop_pos, "coin_gold", 2, Color("#FFD644"), scatter_dir)
+		"demogu_screecher":
+			spawn_ground_drop(drop_pos, "demogu_shard", 2, Color("#F044FF"), scatter_dir)
+			spawn_ground_drop(drop_pos, "ammo_shell", 4, Color("#E8B848"), -scatter_dir)
+			spawn_ground_drop(drop_pos, "coin_gold", 1, Color("#FFD644"), scatter_dir)
+		"mech_golem":
+			spawn_ground_drop(drop_pos, "ore_gold", 2, Color("#F6CE4B"), scatter_dir)
+			spawn_ground_drop(drop_pos, "ore_iron", 2, Color("#C2C7CE"), -scatter_dir)
+			spawn_ground_drop(drop_pos, "coin_gold", 2, Color("#FFD644"), scatter_dir)
+		_:
+			spawn_ground_drop(drop_pos, "coin_silver", 1, Color("#D8E4F0"), scatter_dir)
+			spawn_ground_drop(drop_pos, "mushroom", 1, Color("#D65446"), -scatter_dir)
+
+func _apply_damage_to_mob(e: Dictionary, dmg: int, knock_dir: Vector3, knockback: float, is_crit := false, hit_col := Color.WHITE, apply_hitstop := false) -> void:
+	var root: Node3D = e.get("root") as Node3D
+	if root == null or not is_instance_valid(root) or not root.visible:
+		return
+	var etype: String = String(e.get("type", ""))
+	var eid := root.get_instance_id()
+	var max_h := int(MOB_MAX_HP.get(etype, 60))
+	var st: Dictionary = _mob_hp.get(eid, {"hp": max_h, "max_hp": max_h, "cd": 0.4})
+	st["hp"] = maxi(0, int(st["hp"]) - dmg)
+	st["cd"] = maxf(float(st["cd"]), 0.45)
+	_mob_hp[eid] = st
+
+	if pixel_enemies != null:
+		pixel_enemies.trigger_hit_react(root)
+	var dir_xz := Vector3(knock_dir.x, 0.0, knock_dir.z)
+	if dir_xz.length_squared() > 0.001 and knockback > 0.01:
+		dir_xz = dir_xz.normalized()
+		var next_p := root.position + dir_xz * (knockback * 0.18)
+		var blocked := false
+		if chunk_manager != null and chunk_manager.has_method("get_voxel_world"):
+			var vid := int(chunk_manager.get_voxel_world(floori(next_p.x), floori(next_p.y + 0.6), floori(next_p.z)))
+			blocked = VoxelIds.is_solid(vid)
+		if not blocked:
+			root.position.x = next_p.x
+			root.position.z = next_p.z
+			var surf_y := chunk_manager.sample_height_fast(root.position.x, root.position.z)
+			if absf(root.position.y - surf_y) < 3.0 and not bool(e.get("underground", false)):
+				root.position.y = surf_y
+	_update_mob_hp_bar(root, int(st["hp"]), int(st["max_hp"]))
+	if apply_hitstop:
+		_hitstop_t = 0.045
+		hero.trigger_hitstop(0.055 if is_crit else 0.040)
+	_spawn_debris_burst(root.global_position + Vector3(0.0, 1.0, 0.0), hit_col, 10 if is_crit else 7, 4.4)
+	var num_col := Color("#FFD858") if is_crit else hit_col
+	spawn_damage_number(root.global_position + Vector3(0.0, 1.65, 0.0), "%d%s" % [dmg, "!" if is_crit else ""], num_col)
+
+	if int(st["hp"]) <= 0:
+		var drop_pos := root.global_position
+		_spawn_debris_burst(drop_pos + Vector3(0.0, 0.9, 0.0), Color("#F088FF") if etype.begins_with("demogu_") else Color("#A8F0FF"), 18, 5.2)
+		_mob_dots.erase(eid)
+		if pixel_enemies != null:
+			pixel_enemies.mark_defeated(root)
+		_spawn_mob_drops(etype, drop_pos, dir_xz if dir_xz.length_squared() > 0.01 else Vector3.RIGHT)
+
+func _apply_mob_status(e: Dictionary, kind: String, dur: float) -> void:
+	var root: Node3D = e.get("root") as Node3D
+	if root == null or not is_instance_valid(root):
+		return
+	var eid := root.get_instance_id()
+	var d: Dictionary = _mob_dots.get(eid, {"burn_t": 0.0, "poison_t": 0.0, "tick_t": 0.35, "root": root, "e": e})
+	if kind == "burn":
+		d["burn_t"] = maxf(float(d["burn_t"]), dur)
+	elif kind == "poison":
+		d["poison_t"] = maxf(float(d["poison_t"]), dur)
+	_mob_dots[eid] = d
+
+func _tick_mob_dots(delta: float) -> void:
+	for eid in _mob_dots.keys():
+		var d: Dictionary = _mob_dots[eid]
+		var root: Node3D = d["root"] as Node3D
+		if root == null or not is_instance_valid(root) or not root.visible:
+			_mob_dots.erase(eid)
+			continue
+		var bt := maxf(0.0, float(d["burn_t"]) - delta)
+		var pt := maxf(0.0, float(d["poison_t"]) - delta)
+		d["burn_t"] = bt
+		d["poison_t"] = pt
+		if bt <= 0.0 and pt <= 0.0:
+			_mob_dots.erase(eid)
+			continue
+		var tt := float(d["tick_t"]) - delta
+		if tt <= 0.0:
+			tt = 0.65
+			var e: Dictionary = d["e"] as Dictionary
+			if bt > 0.0:
+				_apply_damage_to_mob(e, 7, Vector3.ZERO, 0.0, false, Color("#FF7A28"), false)
+			if pt > 0.0 and is_instance_valid(root) and root.visible:
+				_apply_damage_to_mob(e, 6, Vector3.ZERO, 0.0, false, Color("#66E854"), false)
+		d["tick_t"] = tt
+		_mob_dots[eid] = d
+
 func _on_melee_attack(origin: Vector3, forward: Vector3, dmg_mult: float, reach: float, combo_step: int, knockback: float) -> void:
 	var flat_fwd := Vector3(forward.x, 0.0, forward.z).normalized()
 	if flat_fwd.length_squared() < 0.01:
@@ -955,15 +1157,32 @@ func _on_melee_attack(origin: Vector3, forward: Vector3, dmg_mult: float, reach:
 
 	# Sword swings slice tall grass/flowers/bushes right in front of the player (Zelda / Hytale feel!)
 	var dg := _get_dynamic_grass()
-	if dg != null and game_data != null and game_data.get_selected_item_id().begins_with("sword_"):
+	var sel_id := game_data.get_selected_item_id() if game_data != null else ""
+	if dg != null and sel_id.begins_with("sword_"):
 		var cut_list := dg.break_flora_in_arc(hero.global_position, Vector2(flat_fwd.x, flat_fwd.z), 2.75)
 		for cf in cut_list:
 			_spawn_flora_drop(String(cf["kind"]), cf["pos"] as Vector3)
 
+	# Break Terraria Clay & Demogu Pots in 1 crisp melee swing!
+	for pi in range(_placed_props.size() - 1, -1, -1):
+		var pr: Dictionary = _placed_props[pi]
+		var pk := String(pr.get("kind", ""))
+		if pk != "clay_pot" and pk != "demogu_pot":
+			continue
+		var ppos: Vector3 = pr["pos"] as Vector3
+		var to_p := ppos - hero.global_position
+		var dist_p := Vector2(to_p.x, to_p.z).length()
+		if dist_p <= reach + 0.55 and absf(to_p.y) < 2.2:
+			var dir_p := Vector3(to_p.x, 0.0, to_p.z).normalized()
+			if dist_p <= 0.95 or dir_p.dot(flat_fwd) >= 0.20:
+				_shatter_pot(pi)
+
 	if pixel_enemies == null:
 		return
 	var base_atk := game_data.get_total_attack()
-	var dmg := maxi(4, int(round(float(base_atk) * dmg_mult)))
+	var sinfo: Dictionary = GameData.ITEMS.get(sel_id, {})
+	var crit_pct := float(sinfo.get("crit", 6.0)) + (16.0 if combo_step >= 3 else 0.0)
+	var is_demogu := sel_id.ends_with("_demogu")
 
 	for e in pixel_enemies.enemies:
 		var root: Node3D = e.get("root") as Node3D
@@ -976,34 +1195,368 @@ func _on_melee_attack(origin: Vector3, forward: Vector3, dmg_mult: float, reach:
 		var dir_xz := Vector3(to_mob.x, 0.0, to_mob.z).normalized()
 		if dist > 0.75 and dir_xz.dot(flat_fwd) < 0.28:
 			continue
+		var is_crit := (combo_step >= 3) or (randf() * 100.0 < crit_pct)
+		var dmg := maxi(4, int(round(float(base_atk) * dmg_mult * (1.45 if (is_crit and combo_step < 3) else 1.0))))
+		hero.add_camera_punch(0.28 if is_crit else 0.16)
+		var hcol := Color("#F068FF") if is_demogu else (Color("#FFE27A") if is_crit else Color.WHITE)
+		_apply_damage_to_mob(e, dmg, dir_xz, knockback, is_crit, hcol, true)
+		if is_demogu:
+			_apply_mob_status(e, "burn", 3.0)
 
-		# HIT! White flash reaction, hitstop bite, knockback impulse, spark burst, HP bar & physical drops!
-		var eid := root.get_instance_id()
-		var st: Dictionary = _mob_hp.get(eid, {"hp": 60, "max_hp": 60, "cd": 0.4})
-		st["hp"] = maxi(0, int(st["hp"]) - dmg)
-		st["cd"] = 0.65
-		_mob_hp[eid] = st
+func _make_projectile_visual(kind: String, col: Color, sz: float) -> Node3D:
+	var n := Node3D.new()
+	var mi := MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = col
+	if kind == "demogu_orb" or kind == "enemy_plasma" or kind == "enemy_venom":
+		var sm := SphereMesh.new()
+		sm.radius = sz; sm.height = sz * 2.0; sm.radial_segments = 10; sm.rings = 6
+		mi.mesh = sm
+		var l := OmniLight3D.new()
+		l.light_color = col; l.light_energy = 2.0; l.omni_range = 6.5
+		n.add_child(l)
+	elif kind == "enemy_bolt":
+		var bm := BoxMesh.new(); bm.size = Vector3(0.06, 0.06, 0.54)
+		mi.mesh = bm
+	elif kind == "enemy_sonic":
+		var tm := TorusMesh.new(); tm.inner_radius = 0.26; tm.outer_radius = 0.42; tm.rings = 10; tm.ring_segments = 6
+		mi.mesh = tm; mi.rotation.x = PI * 0.5
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(col.r, col.g, col.b, 0.85)
+	elif kind == "buckshot":
+		var bm := BoxMesh.new(); bm.size = Vector3(0.065, 0.065, 0.26)
+		mi.mesh = bm
+	else:
+		var bm := BoxMesh.new(); bm.size = Vector3(sz, sz, sz)
+		mi.mesh = bm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(mi)
+	add_child(n)
+	return n
 
-		pixel_enemies.trigger_hit_react(root)
-		root.position += dir_xz * (knockback * 0.20)
-		root.position.y = chunk_manager.sample_height_fast(root.position.x, root.position.z)
-		_update_mob_hp_bar(root, int(st["hp"]), int(st["max_hp"]))
-		_hitstop_t = 0.045
-		hero.trigger_hitstop(0.055 if combo_step >= 3 else 0.042)
-		hero.add_camera_punch(0.28 if combo_step >= 3 else 0.16)
-		_spawn_debris_burst(root.global_position + Vector3(0.0, 1.0, 0.0), Color("#FFE27A") if combo_step >= 3 else Color.WHITE, 10, 4.4)
-		var num_col := Color("#FFD858") if combo_step >= 3 else Color.WHITE
-		spawn_damage_number(root.global_position + Vector3(0.0, 1.65, 0.0), "%d%s" % [dmg, "!" if combo_step >= 3 else ""], num_col)
+func _on_ranged_weapon_fired(weapon_id: String, origin: Vector3, dir: Vector3) -> void:
+	var fwd := dir.normalized()
+	var right := fwd.cross(Vector3.UP)
+	if right.length_squared() < 0.001:
+		right = Vector3.RIGHT
+	else:
+		right = right.normalized()
+	var up := right.cross(fwd).normalized()
+	var spawn_p := origin + fwd * 0.72 + right * 0.14 - up * 0.08
+	var info: Dictionary = GameData.ITEMS.get(weapon_id, {})
+	var wkind := String(info.get("kind", ""))
+	if pixel_enemies != null and (wkind == "shotgun" or wkind == "staff" or weapon_id == "bomb_demogu"):
+		pixel_enemies.on_sound_event(origin, 22.0)
 
-		if int(st["hp"]) <= 0:
-			var drop_pos := root.global_position
-			_spawn_debris_burst(drop_pos + Vector3(0.0, 0.9, 0.0), Color("#A8F0FF"), 18, 5.2)
-			pixel_enemies.mark_defeated(root)
-			var etype: String = String(e.get("type", ""))
-			var drop_pool: Array[String] = ["coal", "fiber", "ore_copper", "ore_tin", "ore_iron", "mushroom"]
-			var drop_id: String = "gel" if etype == "zelda_slime" else drop_pool[eid % drop_pool.size()]
-			var drop_qty: int = 3 if drop_id == "gel" else 2
-			spawn_ground_drop(drop_pos, drop_id, drop_qty, Color(-1.0, 0.0, 0.0, 0.0), dir_xz)
+	if wkind == "shotgun":
+		# 6 glowing high-impact Demogu buckshot pellets in a tight punchy cone!
+		var pellet_dmg := maxi(16, int(round(float(info.get("atk", 26)) * 0.78)))
+		for pi in range(6):
+			var ang := float(pi) * (TAU / 6.0) + randf_range(-0.2, 0.2)
+			var spr := 0.022 if pi == 0 else randf_range(0.038, 0.082)
+			var pdir := (fwd + right * (cos(ang) * spr) + up * (sin(ang) * spr)).normalized()
+			var pnode := _make_projectile_visual("buckshot", Color("#FFAA44") if (pi % 2) == 0 else Color("#FF56FF"), 0.09)
+			pnode.position = spawn_p
+			pnode.look_at(spawn_p + pdir, Vector3.UP)
+			_projectiles.append({
+				"node": pnode, "kind": "buckshot", "from_enemy": false,
+				"vel": pdir * 46.0, "gravity": 1.6, "life": 0.95,
+				"dmg": pellet_dmg, "kb": 4.2, "col": Color("#FF9A3C"), "bounces": 0, "aoe": 0.0,
+			})
+		_spawn_debris_burst(spawn_p + fwd * 1.45, Color("#FFAA44"), 6, 3.6)
+	elif wkind == "staff":
+		# Homing explosive Demogu Magma-Crystal Orb!
+		var orb_dmg := int(info.get("atk", 54))
+		var pnode := _make_projectile_visual("demogu_orb", Color("#F444FF"), 0.24)
+		pnode.position = spawn_p + fwd * 0.45
+		_projectiles.append({
+			"node": pnode, "kind": "demogu_orb", "from_enemy": false,
+			"vel": fwd * 22.0, "gravity": 0.4, "life": 2.6,
+			"dmg": orb_dmg, "kb": 7.5, "col": Color("#F444FF"), "bounces": 0, "aoe": 3.4, "homing": true,
+		})
+		_spawn_debris_burst(spawn_p + fwd * 1.10, Color("#FF64FF"), 5, 2.8)
+	elif wkind == "slingshot":
+		var is_dm := weapon_id.ends_with("_demogu")
+		var sdmg := int(info.get("atk", 42 if is_dm else 16))
+		var scol := Color("#FF52FF") if is_dm else Color("#C4CCD8")
+		var pnode := _make_projectile_visual("sling_shard", scol, 0.14 if is_dm else 0.12)
+		pnode.position = spawn_p
+		_projectiles.append({
+			"node": pnode, "kind": "sling_shard", "from_enemy": false,
+			"vel": fwd * (36.0 if is_dm else 28.0) + up * 1.6, "gravity": 8.5, "life": 2.2,
+			"dmg": sdmg, "kb": 6.0 if is_dm else 3.2, "col": scol, "bounces": 1 if is_dm else 0, "aoe": 0.0,
+		})
+	elif wkind == "throwable":
+		if game_data != null and game_data.count_item(weapon_id) <= 0:
+			return
+		if game_data != null:
+			game_data._consume_item(weapon_id, 1)
+			if hud != null:
+				hud.refresh_hotbar()
+		var tcol := Color(String(info.get("col", "#FF7A28")))
+		var pnode := _make_projectile_visual(weapon_id, tcol, 0.22 if weapon_id == "bomb_demogu" else 0.18)
+		pnode.position = spawn_p
+		var is_bomb := (weapon_id == "bomb_demogu")
+		_projectiles.append({
+			"node": pnode, "kind": weapon_id, "from_enemy": false,
+			"vel": fwd * (15.5 if is_bomb else 18.5) + up * 4.4, "gravity": 16.5,
+			"life": 1.40 if is_bomb else 2.8,
+			"dmg": int(info.get("atk", 30)), "kb": 8.5 if is_bomb else 4.0,
+			"col": tcol, "bounces": 4 if is_bomb else 0, "aoe": 3.8, "fuse_bomb": is_bomb,
+		})
+
+func _on_shotgun_shells_ejected(origin: Vector3, right_dir: Vector3, up_dir: Vector3) -> void:
+	# Spawn 2 physical spinning brass+crimson shotgun shells arcing to the right & bouncing on ground!
+	var sh_cyl := CylinderMesh.new()
+	sh_cyl.top_radius = 0.020; sh_cyl.bottom_radius = 0.020; sh_cyl.height = 0.088; sh_cyl.radial_segments = 8
+	var brass_m := StandardMaterial3D.new()
+	brass_m.albedo_color = Color("#F5C846"); brass_m.roughness = 0.30
+	brass_m.emission_enabled = true; brass_m.emission = Color("#FF8844"); brass_m.emission_energy_multiplier = 0.45
+	var hull_m := StandardMaterial3D.new()
+	hull_m.albedo_color = Color("#D8264A"); hull_m.emission_enabled = true; hull_m.emission = Color("#FF46AA"); hull_m.emission_energy_multiplier = 0.45
+	for si in range(2):
+		var root := Node3D.new()
+		var b := MeshInstance3D.new(); b.mesh = sh_cyl; b.material_override = brass_m; b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var h := MeshInstance3D.new()
+		var hc := CylinderMesh.new(); hc.top_radius = 0.019; hc.bottom_radius = 0.019; hc.height = 0.056; hc.radial_segments = 8
+		h.mesh = hc; h.material_override = hull_m; h.position = Vector3(0.0, 0.044, 0.0); h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(b); root.add_child(h)
+		root.position = origin + right_dir * (0.04 * float(si))
+		add_child(root)
+		var v := right_dir * randf_range(2.2, 3.4) + up_dir * randf_range(2.4, 3.6) + Vector3(randf_range(-0.6, 0.6), 0.0, randf_range(-0.6, 0.6))
+		_shells.append({
+			"node": root, "vel": v,
+			"ang": Vector3(randf_range(9.0, 16.0), randf_range(-10.0, 10.0), randf_range(8.0, 15.0)),
+			"life": 3.4, "bounces": 0,
+		})
+
+func spawn_enemy_projectile(kind: String, origin: Vector3, dir: Vector3, dmg: int, speed := 18.0, col := Color("#FF52FF")) -> void:
+	var fwd := dir.normalized()
+	var pnode := _make_projectile_visual(kind, col, 0.20 if kind != "enemy_sonic" else 0.42)
+	pnode.position = origin
+	if fwd.length_squared() > 0.001:
+		pnode.look_at(origin + fwd, Vector3.UP)
+	_projectiles.append({
+		"node": pnode, "kind": kind, "from_enemy": true,
+		"vel": fwd * speed, "gravity": 2.4 if kind == "enemy_venom" else (0.6 if kind == "enemy_bolt" else 0.0),
+		"life": 3.2, "dmg": dmg, "kb": 4.0, "col": col, "bounces": 0, "aoe": 0.0,
+	})
+
+func _detonate_projectile(p: Dictionary, pos: Vector3) -> void:
+	var kind: String = String(p["kind"])
+	var col: Color = p["col"] as Color
+	var aoe: float = float(p.get("aoe", 3.5))
+	var dmg: int = int(p.get("dmg", 30))
+	_spawn_debris_burst(pos, col, 22, 6.2)
+
+	if kind == "splash_heal":
+		if hero != null and hero.global_position.distance_to(pos) <= aoe + 1.0:
+			hero.hp = minf(hero.max_hp, hero.hp + 45.0)
+			spawn_damage_number(hero.global_position + Vector3(0.0, 2.0, 0.0), "+45", Color("#6CFF88"))
+			if hud != null:
+				hud.show_toast("Pocao Sagrada +45 Vida!", Color("#6CFF88"))
+		if pixel_enemies != null:
+			for e in pixel_enemies.enemies:
+				var etype := String(e.get("type", ""))
+				if etype in ["retro_zombie", "skeleton_crossbow", "demogu_sentry", "demogu_skulker", "demogu_screecher"]:
+					var r: Node3D = e.get("root") as Node3D
+					if r != null and is_instance_valid(r) and r.visible and r.global_position.distance_to(pos) <= aoe:
+						_apply_damage_to_mob(e, 38, r.global_position - pos, 5.0, true, Color("#FFE878"), false)
+		return
+
+	if kind == "bomb_demogu" and chunk_manager != null:
+		# Carve stone/dirt/ores cleanly in 2.4m radius & spawn real ore drops!
+		hero.add_camera_punch(0.42)
+		var c := Vector3i(floori(pos.x), floori(pos.y), floori(pos.z))
+		for dy in range(-2, 3):
+			for dz in range(-2, 3):
+				for dx in range(-2, 3):
+					if dx * dx + dy * dy + dz * dz > 6:
+						continue
+					var wx := c.x + dx; var wy := c.y + dy; var wz := c.z + dz
+					if wy <= 2:
+						continue
+					var vid := chunk_manager.get_voxel_world(wx, wy, wz)
+					if vid == VoxelIds.AIR or VoxelIds.is_fluid(vid):
+						continue
+					if VoxelIds.get_min_pick_power(vid) >= 6:
+						continue # True Demogu Ore still demands a Demonite/Crimtane+ Pickaxe!
+					chunk_manager.set_voxel_world(wx, wy, wz, VoxelIds.AIR)
+					var did := VoxelIds.get_drop_item_id(vid)
+					if did != "" and (did.begins_with("ore_") or did == "coal" or (absi(wx + wz) % 3) == 0):
+						spawn_ground_drop(Vector3(wx, wy, wz) + Vector3(0.5, 0.3, 0.5), did, 1)
+
+	if pixel_enemies != null:
+		for e in pixel_enemies.enemies:
+			var r: Node3D = e.get("root") as Node3D
+			if r == null or not is_instance_valid(r) or not r.visible:
+				continue
+			if r.global_position.distance_to(pos) <= aoe:
+				_apply_damage_to_mob(e, dmg, r.global_position - pos, float(p.get("kb", 6.0)), kind == "bomb_demogu" or kind == "demogu_orb", col, false)
+				if kind == "splash_fire" or kind == "demogu_orb":
+					_apply_mob_status(e, "burn", 4.5)
+				elif kind == "splash_poison":
+					_apply_mob_status(e, "poison", 6.5)
+
+func _tick_projectiles_and_shells(delta: float) -> void:
+	# 1. Update 3D Projectiles
+	for i in range(_projectiles.size() - 1, -1, -1):
+		var p: Dictionary = _projectiles[i]
+		var node: Node3D = p["node"] as Node3D
+		if node == null or not is_instance_valid(node):
+			_projectiles.remove_at(i)
+			continue
+		p["life"] = float(p["life"]) - delta
+		var vel: Vector3 = p["vel"] as Vector3
+		vel.y -= float(p.get("gravity", 0.0)) * delta
+
+		# Subtle homing for Demogu Crystal Staff Orb!
+		if bool(p.get("homing", false)) and pixel_enemies != null:
+			var best_d := 11.0
+			var best_dir := Vector3.ZERO
+			for e in pixel_enemies.enemies:
+				var etype := String(e.get("type", ""))
+				if not HOSTILE_TYPES.has(etype): continue
+				var r: Node3D = e.get("root") as Node3D
+				if r == null or not is_instance_valid(r) or not r.visible: continue
+				var d := r.global_position.distance_to(node.position)
+				if d < best_d:
+					best_d = d
+					best_dir = ((r.global_position + Vector3(0.0, 0.9, 0.0)) - node.position).normalized()
+			if best_dir.length_squared() > 0.01:
+				vel = vel.normalized().lerp(best_dir, clampf(delta * 4.8, 0.0, 1.0)).normalized() * vel.length()
+
+		var next_pos := node.position + vel * delta
+		var kind: String = String(p["kind"])
+		var hit_done := false
+		var from_enemy: bool = bool(p.get("from_enemy", false))
+
+		# Sonic wave grows visibly as it travels!
+		if kind == "enemy_sonic":
+			node.scale += Vector3.ONE * (delta * 2.2)
+
+		# Check solid voxel collision
+		var hit_vox := false
+		if chunk_manager != null and chunk_manager.has_method("get_voxel_world"):
+			var vid := chunk_manager.get_voxel_world(floori(next_pos.x), floori(next_pos.y), floori(next_pos.z))
+			hit_vox = VoxelIds.is_solid(vid)
+		if hit_vox:
+			var b_left := int(p.get("bounces", 0))
+			if b_left > 0:
+				p["bounces"] = b_left - 1
+				if absf(vel.y) > 2.0 and chunk_manager.get_voxel_world(floori(node.position.x), floori(next_pos.y), floori(node.position.z)) != VoxelIds.AIR:
+					vel.y = -vel.y * 0.56
+					vel.x *= 0.78; vel.z *= 0.78
+				else:
+					vel.x = -vel.x * 0.72; vel.z = -vel.z * 0.72
+				next_pos = node.position + vel * delta * 0.4
+				_spawn_debris_burst(node.position, p["col"] as Color, 5, 2.8)
+			else:
+				if float(p.get("aoe", 0.0)) > 0.1 or kind.begins_with("splash_"):
+					_detonate_projectile(p, node.position)
+				else:
+					_spawn_debris_burst(node.position, p["col"] as Color, 6, 3.2)
+				hit_done = true
+
+		# Check entity hits
+		if not hit_done and not bool(p.get("fuse_bomb", false)):
+			if from_enemy and hero != null and not hero.controls_locked:
+				var h_center := hero.global_position + Vector3(0.0, 0.95, 0.0)
+				if next_pos.distance_to(h_center) < (1.15 if kind == "enemy_sonic" else 0.78):
+					var reason := "Flecha Esqueleto" if kind == "enemy_bolt" else ("Teia Venenosa" if kind == "enemy_venom" else ("Onda Sonica" if kind == "enemy_sonic" else "Plasma Demogu"))
+					apply_enemy_hit_to_hero(int(p["dmg"]), reason, vel.normalized(), 3.0 if kind == "enemy_venom" else 0.0)
+					_spawn_debris_burst(next_pos, p["col"] as Color, 8, 3.6)
+					hit_done = true
+			elif not from_enemy:
+				# Check 1-hit shatter against Breakable Terraria Pots!
+				for pi in range(_placed_props.size() - 1, -1, -1):
+					var pr: Dictionary = _placed_props[pi]
+					var pk := String(pr.get("kind", ""))
+					if pk != "clay_pot" and pk != "demogu_pot":
+						continue
+					var ppos: Vector3 = (pr["pos"] as Vector3) + Vector3(0.0, 0.36, 0.0)
+					if next_pos.distance_to(ppos) < 0.82:
+						_shatter_pot(pi)
+						if float(p.get("aoe", 0.0)) > 0.1:
+							_detonate_projectile(p, next_pos)
+						hit_done = true
+						break
+				if not hit_done and pixel_enemies != null:
+					for e in pixel_enemies.enemies:
+						var r: Node3D = e.get("root") as Node3D
+						if r == null or not is_instance_valid(r) or not r.visible:
+							continue
+						if next_pos.distance_to(r.global_position + Vector3(0.0, 0.95, 0.0)) < 1.15:
+							if float(p.get("aoe", 0.0)) > 0.1 or kind.begins_with("splash_"):
+								_detonate_projectile(p, next_pos)
+							else:
+								var is_c := (kind == "sling_shard" and randf() < 0.28)
+								var dval := int(round(float(p["dmg"]) * (1.45 if is_c else 1.0)))
+								_apply_damage_to_mob(e, dval, vel.normalized(), float(p.get("kb", 4.0)), is_c, p["col"] as Color, false)
+							hit_done = true
+							break
+
+		if not hit_done and float(p["life"]) <= 0.0:
+			if bool(p.get("fuse_bomb", false)):
+				_detonate_projectile(p, node.position)
+			hit_done = true
+
+		if hit_done:
+			node.queue_free()
+			_projectiles.remove_at(i)
+		else:
+			p["vel"] = vel
+			node.position = next_pos
+			if kind == "sling_shard" or kind.begins_with("splash_") or kind == "bomb_demogu":
+				node.rotate_x(delta * 9.0); node.rotate_y(delta * 7.0)
+			elif vel.length_squared() > 0.05 and kind != "enemy_sonic":
+				node.look_at(next_pos + vel.normalized(), Vector3.UP)
+
+	# 2. Update Spinning Physical Ejected Brass Shotgun Shells!
+	for i in range(_shells.size() - 1, -1, -1):
+		var sh: Dictionary = _shells[i]
+		var node: Node3D = sh["node"] as Node3D
+		if node == null or not is_instance_valid(node):
+			_shells.remove_at(i)
+			continue
+		sh["life"] = float(sh["life"]) - delta
+		if float(sh["life"]) <= 0.0:
+			node.queue_free()
+			_shells.remove_at(i)
+			continue
+		var vel: Vector3 = sh["vel"] as Vector3
+		var ang: Vector3 = sh["ang"] as Vector3
+		vel.y -= 15.5 * delta
+		var np := node.position + vel * delta
+		var gy := _sample_floor_below(np)
+		if np.y <= gy + 0.03:
+			np.y = gy + 0.03
+			if absf(vel.y) > 1.2:
+				vel.y = -vel.y * 0.42
+				vel.x *= 0.58; vel.z *= 0.58
+				ang *= 0.55
+			else:
+				vel = Vector3.ZERO
+				ang = Vector3.ZERO
+		node.position = np
+		node.rotation += ang * delta
+		sh["vel"] = vel
+		sh["ang"] = ang
+
+func _sample_floor_below(pos: Vector3) -> float:
+	if chunk_manager != null and chunk_manager.has_method("get_voxel_world"):
+		var wx := floori(pos.x)
+		var wz := floori(pos.z)
+		var sy0 := floori(pos.y + 0.12)
+		var sy_min := maxi(2, sy0 - 12)
+		for wy in range(sy0, sy_min - 1, -1):
+			if VoxelIds.is_solid(chunk_manager.get_voxel_world(wx, wy, wz)):
+				return float(wy + 1)
+	if chunk_manager != null and pos.y > 26.0:
+		return chunk_manager.sample_height_fast(pos.x, pos.z)
+	return maxf(5.0, pos.y - 4.0)
 
 func spawn_torch_prop(pos: Vector3) -> Node3D:
 	var root := Node3D.new()
@@ -1243,6 +1796,54 @@ func spawn_campfire_prop(pos: Vector3) -> Node3D:
 	_placed_props.append({"node": root, "kind": "campfire", "pos": pos, "radius": 0.62, "height": 0.78, "base_energy": 1.45, "phase": ph_base})
 	return root
 
+func get_nearby_stations(radius := 5.8) -> Array[String]:
+	var res: Array[String] = []
+	if hero == null:
+		return res
+	var hp := hero.global_position
+	for pr in _placed_props:
+		var pk := String(pr.get("kind", ""))
+		if pk in ["workbench", "furnace", "anvil", "alchemy_table", "campfire"]:
+			if (pr["pos"] as Vector3).distance_to(hp) <= radius:
+				if not res.has(pk):
+					res.append(pk)
+	return res
+
+func spawn_demogu_torch_prop(pos: Vector3) -> Node3D:
+	var root := Node3D.new()
+	root.name = "DemoguTorch3D"
+	root.position = pos
+	add_child(root)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_uv_box(st, Vector3(0.0, 0.36, 0.0), Vector3(0.11, 0.72, 0.11), 1, 1, Color("#362648"))
+	_add_uv_box(st, Vector3(0.0, 0.68, 0.0), Vector3(0.17, 0.10, 0.17), 1, 1, Color("#4E4262"))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit(); mi.material_override = _get_prop_mat(); mi.layers = 1
+	root.add_child(mi)
+
+	var cr := MeshInstance3D.new()
+	cr.name = "FlameMain"
+	var cb := BoxMesh.new(); cb.size = Vector3(0.18, 0.24, 0.18)
+	var cm := StandardMaterial3D.new()
+	cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cm.albedo_color = Color("#FF4EFF")
+	cr.mesh = cb; cr.material_override = cm
+	cr.position = Vector3(0.0, 0.86, 0.0); cr.rotation.y = PI * 0.25
+	cr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(cr)
+
+	var omni := OmniLight3D.new()
+	omni.name = "FireLight"
+	omni.position = Vector3(0.0, 1.05, 0.0)
+	omni.light_color = Color("#C45CFF")
+	omni.light_energy = 1.15
+	omni.omni_range = 9.5
+	omni.omni_attenuation = 2.1
+	root.add_child(omni)
+	_placed_props.append({"node": root, "kind": "demogu_torch", "pos": pos, "radius": 0.30, "height": 0.98, "base_energy": 1.15, "phase": fposmod(pos.x * 1.9 + pos.z * 2.1, TAU)})
+	return root
+
 func spawn_station_prop(kind: String, pos: Vector3) -> Node3D:
 	var root := Node3D.new()
 	root.name = kind.capitalize() + "3D"
@@ -1257,17 +1858,33 @@ func spawn_station_prop(kind: String, pos: Vector3) -> Node3D:
 		var fb := BoxMesh.new(); fb.size = Vector3(0.42, 0.32, 0.10)
 		fl.mesh = fb; fl.material_override = _get_flame_mat(); fl.position = Vector3(0.0, 0.34, 0.45)
 		root.add_child(fl)
+		var fo := OmniLight3D.new()
+		fo.position = Vector3(0.0, 0.55, 0.65); fo.light_color = Color(1.0, 0.52, 0.18); fo.light_energy = 1.25; fo.omni_range = 7.5
+		root.add_child(fo)
 	elif kind == "anvil":
 		_add_uv_box(st, Vector3(0.0, 0.16, 0.0), Vector3(0.68, 0.22, 0.44), 1, 1, Color("#505864"))
 		_add_uv_box(st, Vector3(0.0, 0.40, 0.0), Vector3(0.36, 0.32, 0.30), 1, 1, Color("#586270"))
 		_add_uv_box(st, Vector3(0.0, 0.62, 0.0), Vector3(0.92, 0.22, 0.38), 1, 1, Color("#6C7684"))
+	elif kind == "alchemy_table":
+		# Oak Alchemy Desk + glowing ruby/emerald/amethyst flasks!
+		_add_uv_box(st, Vector3(0.0, 0.80, 0.0), Vector3(1.24, 0.14, 0.78), 1, 0, Color(0.86, 0.74, 0.62))
+		for lx in [-0.48, 0.48]:
+			for lz in [-0.28, 0.28]:
+				_add_uv_box(st, Vector3(lx, 0.38, lz), Vector3(0.14, 0.76, 0.14), 1, 0, Color(0.64, 0.52, 0.42))
+		_add_uv_box(st, Vector3(0.0, 0.90, -0.18), Vector3(0.56, 0.08, 0.26), 1, 1, Color("#4A4458"))
+		for fdef in [[Vector3(-0.34, 1.00, 0.08), Color("#F044FF")], [Vector3(0.0, 1.04, -0.04), Color("#48E468")], [Vector3(0.34, 0.98, 0.10), Color("#FF465A")]]:
+			var fm := MeshInstance3D.new()
+			var fb := BoxMesh.new(); fb.size = Vector3(0.14, 0.22, 0.14)
+			var fmat := StandardMaterial3D.new(); fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; fmat.albedo_color = fdef[1] as Color
+			fm.mesh = fb; fm.material_override = fmat; fm.position = fdef[0] as Vector3; fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(fm)
 	else: # chest
 		_add_uv_box(st, Vector3(0.0, 0.34, 0.0), Vector3(0.90, 0.68, 0.68), 1, 0, Color(0.92, 0.78, 0.64))
 		_add_uv_box(st, Vector3(0.0, 0.42, 0.35), Vector3(0.18, 0.20, 0.08), 1, 1, Color("#E6C25A"))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit(); mi.material_override = _get_prop_mat(); mi.layers = 1
 	root.add_child(mi)
-	_placed_props.append({"node": root, "kind": kind, "pos": pos, "radius": 0.60, "height": 1.05})
+	_placed_props.append({"node": root, "kind": kind, "pos": pos, "radius": 0.64, "height": 1.05})
 	return root
 
 func _complete_mining(kind: String, hit_vox: Dictionary, hit_tree: Dictionary, hit_prop: Dictionary, center_w: Vector3, chip_col: Color) -> void:
@@ -1371,6 +1988,14 @@ func _on_mine_block(origin: Vector3, forward: Vector3) -> void:
 		chip_pos = hit_tree["hit_world"]
 	else:
 		var pi: int = int(hit_prop["idx"])
+		if pi >= 0 and pi < _placed_props.size():
+			var pkind_m := String((_placed_props[pi] as Dictionary).get("kind", ""))
+			if pkind_m == "clay_pot" or pkind_m == "demogu_pot":
+				_shatter_pot(pi)
+				return
+			if pkind_m == "ruin_chest" or pkind_m == "citadel_chest":
+				open_reward_chest(_placed_props[pi] as Dictionary)
+				return
 		if _mine_target_kind != "prop" or pi != _mine_prop_idx:
 			_mine_target_kind = "prop"; _mine_prop_idx = pi; _mine_progress = 0.0
 		base_time = 0.85
@@ -1391,45 +2016,87 @@ func _on_mine_block(origin: Vector3, forward: Vector3) -> void:
 		_complete_mining(kind, hit_vox, hit_tree, hit_prop, chip_pos, chip_col)
 
 func _on_use_or_place(origin: Vector3, forward: Vector3) -> void:
-	# 1. Interact with Workbench / Furnace / Anvil / Chest OR sit cozily by a Campfire!
+	var sel_id := game_data.get_selected_item_id()
+	var sinfo: Dictionary = GameData.ITEMS.get(sel_id, {})
+	var skind := String(sinfo.get("kind", ""))
+
+	# 1. Interact with Workbench / Furnace / Anvil / Alchemy Table / Reward Chest / Campfire!
 	var hp := _raycast_placed_prop(origin, forward, 4.6)
 	if bool(hp.get("hit", false)):
-		var pk := String((hp["prop"] as Dictionary)["kind"])
+		var pr: Dictionary = hp["prop"] as Dictionary
+		var pk := String(pr["kind"])
+		if pk == "ruin_chest" or pk == "citadel_chest":
+			open_reward_chest(pr)
+			return
 		if pk == "campfire":
 			hero.toggle_sit()
 			if hud != null:
 				hud.show_toast("Aquecendo-se na fogueira! (Regen+)" if hero.is_sitting else "Levantou-se da fogueira.", Color("#FFB85A"))
 			return
-		if pk == "workbench" or pk == "furnace" or pk == "anvil" or pk == "chest":
+		if pk in ["workbench", "furnace", "anvil", "alchemy_table", "chest"]:
 			if inventory_ui != null:
 				hero.controls_locked = true
 				hero.move_input = Vector2.ZERO
 				if hud != null: hud.visible = false
-				var tab := "barras" if pk == "furnace" else ("espada" if pk == "anvil" else "bancada")
-				inventory_ui.open_inventory(tab)
+				var tab := "barras" if pk == "furnace" else ("espada" if pk == "anvil" else ("alquimia" if pk == "alchemy_table" else "sobrev"))
+				var near := get_nearby_stations()
+				if not near.has(pk):
+					near.append(pk)
+				inventory_ui.open_inventory(tab, near)
 				return
 
-	# 2. Consume healing item if held
-	var sel_id := game_data.get_selected_item_id()
-	var sinfo: Dictionary = GameData.ITEMS.get(sel_id, {})
-	if int(sinfo.get("heal", 0)) > 0:
-		var heal_amt := int(sinfo["heal"])
-		if hero.hp < hero.max_hp:
-			hero.hp = minf(hero.max_hp, hero.hp + float(heal_amt))
+	# 2. Drink Potions & Eat Foods (works even while riding a Minecart!)
+	if skind == "food" or skind == "potion":
+		var heal_amt := int(sinfo.get("heal", 0))
+		var stam_amt := int(sinfo.get("stamina", 0))
+		var buff_id := String(sinfo.get("buff", ""))
+		var buff_dur := float(sinfo.get("buff_dur", 0.0))
+		var useful := (heal_amt > 0 and hero.hp < hero.max_hp) or (stam_amt > 0 and hero.stamina < hero.max_stamina) or (buff_id != "")
+		if useful:
+			if heal_amt > 0:
+				hero.hp = minf(hero.max_hp, hero.hp + float(heal_amt))
+				spawn_damage_number(hero.position + Vector3(0.0, 2.0, 0.0), "+%d" % heal_amt, Color("#6CFF88"))
+			if stam_amt > 0:
+				hero.stamina = minf(hero.max_stamina, hero.stamina + float(stam_amt))
+			if buff_id != "" and buff_dur > 0.0:
+				hero.apply_buff(buff_id, buff_dur)
 			game_data._consume_item(sel_id, 1)
-			spawn_damage_number(hero.position + Vector3(0.0, 2.0, 0.0), "+%d" % heal_amt, Color("#6CFF88"))
+			var bcol := Color(String(sinfo.get("col", "#6CFF88")))
+			_spawn_debris_burst(hero.global_position + Vector3(0.0, 1.35, 0.0), bcol, 10, 3.0)
 			if hud != null:
 				hud.refresh_hotbar()
-				hud.show_toast("Recuperou +%d Vida!" % heal_amt, Color("#6CFF88"))
+				var msg := String(sinfo.get("name", sel_id))
+				if buff_id != "":
+					msg += " (%ds)" % int(buff_dur)
+				elif heal_amt > 0:
+					msg += " (+%d Vida)" % heal_amt
+				hud.show_toast(msg, bcol)
+		else:
+			if hud != null:
+				hud.show_toast("Vida e Energia ja estao cheias!", Color("#B8D4E8"))
 		return
 
-	# 3. Place station or voxel block flush on exact DDA hit face!
+	# 2b. Mount or Dismount nearby 3D Terraria Minecart!
+	if minecart_sys != null and minecart_sys.try_interact_nearest_cart(3.5):
+		return
+
+	# 3. Place station, Rail, Minecart or voxel block flush on exact DDA hit face!
 	var hit := chunk_manager.raycast_voxel(origin, forward, 5.6)
 	if not bool(hit.get("hit", false)):
 		return
 	var place_pos: Vector3i = hit["place_pos"]
 	var world_p := Vector3(place_pos) + Vector3(0.5, 0.0, 0.5)
-	if sel_id == "workbench":
+	if sel_id == "rail_item" and minecart_sys != null:
+		if minecart_sys.place_voxel_rail(place_pos, forward):
+			game_data._consume_item("rail_item", 1)
+			if hud != null: hud.refresh_hotbar(); hud.show_toast("Trilho posicionado!", Color("#C4D2E4"))
+		return
+	elif sel_id == "minecart_item" and minecart_sys != null:
+		minecart_sys.spawn_free_cart_at(world_p, forward)
+		game_data._consume_item("minecart_item", 1)
+		if hud != null: hud.refresh_hotbar(); hud.show_toast("Carrinho colocado! Pressione Usar para subir.", Color("#FFD86A"))
+		return
+	elif sel_id == "workbench":
 		spawn_workbench_prop(world_p)
 		game_data._consume_item("workbench", 1)
 		if hud != null: hud.refresh_hotbar(); hud.show_toast("Bancada posicionada! Use para craftar.", HytaleTheme.COL_GOLD_TEXT)
@@ -1439,28 +2106,284 @@ func _on_use_or_place(origin: Vector3, forward: Vector3) -> void:
 		game_data._consume_item("torch", 1)
 		if hud != null: hud.refresh_hotbar(); hud.show_toast("Tocha acesa!", Color("#FFB85A"))
 		return
+	elif sel_id == "demogu_torch":
+		spawn_demogu_torch_prop(world_p)
+		game_data._consume_item("demogu_torch", 1)
+		if hud != null: hud.refresh_hotbar(); hud.show_toast("Tocha Demogu acesa!", Color("#F044FF"))
+		return
 	elif sel_id == "campfire":
 		spawn_campfire_prop(world_p)
 		game_data._consume_item("campfire", 1)
-		if hud != null: hud.refresh_hotbar(); hud.show_toast("Fogueira acesa! Cura perto.", Color("#FF9444"))
+		if hud != null: hud.refresh_hotbar(); hud.show_toast("Fogueira acesa! Cura e cozinha perto.", Color("#FF9444"))
 		return
-	elif sel_id in ["furnace", "anvil", "chest"]:
+	elif sel_id in ["furnace", "anvil", "alchemy_table", "chest"]:
 		spawn_station_prop(sel_id, world_p)
 		game_data._consume_item(sel_id, 1)
-		if hud != null: hud.refresh_hotbar(); hud.show_toast("%s posicionado!" % String(sinfo.get("name", sel_id)), HytaleTheme.COL_GOLD_TEXT)
+		if hud != null: hud.refresh_hotbar(); hud.show_toast("%s posicionada! Use para craftar." % String(sinfo.get("name", sel_id)), HytaleTheme.COL_GOLD_TEXT)
 		return
-	# Place real voxel blocks (Dirt, Stone, Wood, Sand, Leaves)!
+	# Place real voxel blocks (Dirt, Stone, Wood, Oak Planks, Cobble Brick, Demogu Brick/Wall, Magma, Pillars, etc.)!
 	var vid_place := VoxelIds.get_place_voxel_id(sel_id)
 	if vid_place != VoxelIds.AIR:
 		var box_c := Vector3(place_pos) + Vector3(0.5, 0.5, 0.5)
 		var player_c := hero.global_position
-		# Proper AABB overlap check so player is never trapped inside a newly placed block!
 		if absf(box_c.x - player_c.x) < 0.78 and absf(box_c.z - player_c.z) < 0.78 and box_c.y + 0.5 > player_c.y + 0.05 and box_c.y - 0.5 < player_c.y + 1.72:
 			return
 		if chunk_manager.set_voxel_world(place_pos.x, place_pos.y, place_pos.z, vid_place):
 			game_data._consume_item(sel_id, 1)
 			_spawn_debris_burst(box_c, VoxelIds.get_particle_color(vid_place), 6, 2.0)
 			if hud != null: hud.refresh_hotbar()
+
+func spawn_pot_prop(kind: String, pos: Vector3) -> Dictionary:
+	# Breakable Terraria Clay / Demogu Citadel Amphora Pot (1-hit shatter + loot pop!)
+	var root := Node3D.new()
+	root.name = "Pot_%s" % kind
+	root.position = pos
+	add_child(root)
+
+	var is_dm := (kind == "demogu_pot")
+	var base_c := Color("#66428A") if is_dm else Color("#B86640")
+	var band_c := Color("#9A42B8") if is_dm else Color("#8A4426")
+	var rim_c  := Color("#D8A644") if is_dm else Color("#C87A50")
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Base foot, wide rounded urn belly, decorative middle stripe, narrow neck & flared lip!
+	_add_uv_box(st, Vector3(0.0, 0.07, 0.0), Vector3(0.40, 0.14, 0.40), 1, 1, band_c)
+	_add_uv_box(st, Vector3(0.0, 0.28, 0.0), Vector3(0.56, 0.30, 0.56), 1, 1, base_c)
+	_add_uv_box(st, Vector3(0.0, 0.30, 0.0), Vector3(0.59, 0.09, 0.59), 1, 1, band_c)
+	_add_uv_box(st, Vector3(0.0, 0.50, 0.0), Vector3(0.32, 0.16, 0.32), 1, 1, base_c)
+	_add_uv_box(st, Vector3(0.0, 0.61, 0.0), Vector3(0.44, 0.08, 0.44), 1, 1, rim_c)
+	# Side amphora handles
+	_add_uv_box(st, Vector3(-0.30, 0.44, 0.0), Vector3(0.08, 0.18, 0.10), 1, 1, band_c)
+	_add_uv_box(st, Vector3( 0.30, 0.44, 0.0), Vector3(0.08, 0.18, 0.10), 1, 1, band_c)
+
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit(); mi.material_override = _get_prop_mat(); mi.layers = 1
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+
+	if is_dm:
+		# Glowing neon-magenta Demogu crystal seal crack on front & back of Citadel urn!
+		var gm := StandardMaterial3D.new()
+		gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		gm.albedo_color = Color("#FF56FF")
+		var gb := BoxMesh.new(); gb.size = Vector3(0.14, 0.18, 0.61)
+		var gmi := MeshInstance3D.new(); gmi.mesh = gb; gmi.material_override = gm; gmi.position = Vector3(0.0, 0.30, 0.0)
+		gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(gmi)
+
+	var rec := {"node": root, "kind": kind, "pos": pos, "radius": 0.46, "height": 0.72}
+	_placed_props.append(rec)
+	return rec
+
+func _shatter_pot(prop_idx: int) -> void:
+	if prop_idx < 0 or prop_idx >= _placed_props.size():
+		return
+	var pr: Dictionary = _placed_props[prop_idx]
+	var pnode: Node3D = pr["node"] as Node3D
+	var pkind := String(pr.get("kind", "clay_pot"))
+	var pos: Vector3 = pr["pos"] as Vector3
+	if pnode != null and is_instance_valid(pnode):
+		pnode.queue_free()
+	_placed_props.remove_at(prop_idx)
+
+	var is_dm := (pkind == "demogu_pot")
+	_spawn_debris_burst(pos + Vector3(0.0, 0.36, 0.0), Color("#E848FF") if is_dm else Color("#C86D44"), 16, 4.4)
+	if hero != null:
+		hero.add_camera_punch(0.08)
+
+	# Terraria-authentic pot loot fountain!
+	var r := randf()
+	var sc := Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)).normalized()
+	if is_dm:
+		spawn_ground_drop(pos + Vector3(0.0, 0.35, 0.0), "coin_gold", randi_range(1, 3), Color("#FFD644"), sc)
+		if r < 0.32:
+			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "demogu_shard", 1, Color("#F044FF"), -sc)
+		elif r < 0.56:
+			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "ammo_shell", randi_range(3, 6), Color("#E8B848"), -sc)
+		elif r < 0.78:
+			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "potion_heal" if randf() < 0.5 else "potion_fire_res", 1, Color("#FF465A"), -sc)
+		else:
+			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "bomb_demogu", 2, Color("#D83AFF"), -sc)
+		spawn_ground_drop(pos + Vector3(0.0, 0.40, 0.0), "demogu_torch", 2, Color("#E456FF"), Vector3(-sc.z, 0.0, sc.x))
+	else:
+		spawn_ground_drop(pos + Vector3(0.0, 0.35, 0.0), "coin_silver" if r > 0.4 else "coin_copper", randi_range(2, 5), Color("#D8E4F0"), sc)
+		if r < 0.40:
+			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "torch", randi_range(2, 4), Color("#FFB85A"), -sc)
+		elif r < 0.72:
+			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "potion_heal", 1, Color("#FF465A"), -sc)
+		else:
+			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "ammo_shell", 3, Color("#E8B848"), -sc)
+
+func spawn_reward_chest_prop(kind: String, pos: Vector3, rot_y := 0.0) -> Dictionary:
+	# Ornate 3D Reward Chest with real Hinged LidPivot + sparkle burst + loot fountain!
+	var root := Node3D.new()
+	root.name = "RewardChest_%s" % kind
+	root.position = pos
+	root.rotation.y = rot_y
+	add_child(root)
+
+	var is_cit := (kind == "citadel_chest")
+	var wood_c := Color("#2B1D3D") if is_cit else Color("#8C5A34")
+	var trim_c := Color("#F0B838") if is_cit else Color("#D8A842")
+	var gem_c  := Color("#FF48FF") if is_cit else Color("#3AE888")
+
+	# Lower chest base body
+	var st_b := SurfaceTool.new()
+	st_b.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_uv_box(st_b, Vector3(0.0, 0.24, 0.0), Vector3(1.06, 0.48, 0.72), 1, 0 if not is_cit else 1, wood_c)
+	# Vertical forged gold corner bands & lower rim
+	for cx in [-0.48, 0.48]:
+		_add_uv_box(st_b, Vector3(cx, 0.24, 0.0), Vector3(0.14, 0.50, 0.76), 1, 1, trim_c)
+	_add_uv_box(st_b, Vector3(0.0, 0.05, 0.0), Vector3(1.12, 0.10, 0.78), 1, 1, trim_c)
+	# Front clasp lock plate
+	_add_uv_box(st_b, Vector3(0.0, 0.42, 0.37), Vector3(0.20, 0.22, 0.07), 1, 1, trim_c)
+	var bmi := MeshInstance3D.new()
+	bmi.mesh = st_b.commit(); bmi.material_override = _get_prop_mat(); bmi.layers = 1
+	bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(bmi)
+
+	# Glowing lock jewel on front!
+	var gem_m := StandardMaterial3D.new()
+	gem_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gem_m.albedo_color = gem_c
+	var gmi := MeshInstance3D.new()
+	var gb := BoxMesh.new(); gb.size = Vector3(0.10, 0.10, 0.04)
+	gmi.mesh = gb; gmi.material_override = gem_m; gmi.position = Vector3(0.0, 0.42, 0.41)
+	gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(gmi)
+
+	# Hinged LidPivot anchored at back rim (y=0.48, z=-0.36) so lid swings open cleanly!
+	var lid_pivot := Node3D.new()
+	lid_pivot.name = "LidPivot"
+	lid_pivot.position = Vector3(0.0, 0.48, -0.36)
+	root.add_child(lid_pivot)
+
+	var st_l := SurfaceTool.new()
+	st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_uv_box(st_l, Vector3(0.0, 0.11, 0.36), Vector3(1.08, 0.22, 0.74), 1, 0 if not is_cit else 1, wood_c)
+	_add_uv_box(st_l, Vector3(0.0, 0.24, 0.36), Vector3(0.96, 0.08, 0.56), 1, 0 if not is_cit else 1, wood_c)
+	for cx in [-0.48, 0.48]:
+		_add_uv_box(st_l, Vector3(cx, 0.13, 0.36), Vector3(0.14, 0.26, 0.78), 1, 1, trim_c)
+	_add_uv_box(st_l, Vector3(0.0, 0.06, 0.73), Vector3(0.18, 0.14, 0.06), 1, 1, trim_c)
+	var lmi := MeshInstance3D.new()
+	lmi.mesh = st_l.commit(); lmi.material_override = _get_prop_mat(); lmi.layers = 1
+	lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lid_pivot.add_child(lmi)
+
+	# Inner golden treasure glow revealed when lid opens!
+	var inner_glow := MeshInstance3D.new()
+	var igb := BoxMesh.new(); igb.size = Vector3(0.86, 0.10, 0.54)
+	var igm := StandardMaterial3D.new(); igm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	igm.albedo_color = Color("#FF72FF") if is_cit else Color("#FFE26A")
+	inner_glow.mesh = igb; inner_glow.material_override = igm; inner_glow.position = Vector3(0.0, 0.44, 0.0)
+	inner_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(inner_glow)
+
+	var rec := {
+		"node": root, "kind": kind, "pos": pos, "radius": 0.72, "height": 0.84,
+		"lid_pivot": lid_pivot, "opened": false,
+	}
+	_placed_props.append(rec)
+	return rec
+
+func open_reward_chest(pr: Dictionary) -> void:
+	if bool(pr.get("opened", false)):
+		if hud != null:
+			hud.show_toast("Este bau ja foi saqueado!", Color("#B8D4E8"))
+		return
+	pr["opened"] = true
+	var lp: Node3D = pr.get("lid_pivot") as Node3D
+	if lp != null:
+		_animated_chests.append({"lid_pivot": lp, "u": 0.0})
+
+	var pos: Vector3 = pr["pos"] as Vector3
+	var is_cit := (String(pr.get("kind", "")) == "citadel_chest")
+	_spawn_debris_burst(pos + Vector3(0.0, 0.72, 0.0), Color("#FF56FF") if is_cit else Color("#FFD84D"), 22, 5.2)
+	if hero != null:
+		hero.add_camera_punch(0.14)
+
+	# Curated high-reward Terraria x Hytale loot fountain!
+	var loot_table: Array = []
+	if is_cit:
+		loot_table = [
+			["demogu_shard", 4, Color("#F044FF")],
+			["abyssal_core", 1, Color("#FF46B8")],
+			["potion_fire_res", 2, Color("#FF9234")],
+			["potion_heal", 2, Color("#FF465A")],
+			["ammo_shell", 12, Color("#E8B848")],
+			["bomb_demogu", 3, Color("#D83AFF")],
+			["coin_gold", 6, Color("#FFD644")],
+		]
+	else:
+		loot_table = [
+			["ingot_iron", 3, Color("#C2C7CE")],
+			["ingot_gold", 2, Color("#F6CE4B")],
+			["potion_heal", 2, Color("#FF465A")],
+			["potion_swift", 1, Color("#4AE8FF")],
+			["rail_item", 12, Color("#B4C0D0")],
+			["coin_silver", 8, Color("#D8E4F0")],
+		]
+	for li in range(loot_table.size()):
+		var entry: Array = loot_table[li]
+		var ang := float(li) * (TAU / float(loot_table.size())) + 0.35
+		var sdir := Vector3(cos(ang), 0.0, sin(ang))
+		spawn_ground_drop(pos + Vector3(0.0, 0.68, 0.0) + sdir * 0.45, String(entry[0]), int(entry[1]), entry[2] as Color, sdir)
+
+	if hud != null:
+		hud.show_toast("Bau da Cidadela Demogu aberto! Recompensas raras!" if is_cit else "Bau de Ruina aberto! Tesouro encontrado!", Color("#FF78FF") if is_cit else Color("#FFD858"))
+
+func populate_spawn_citadel() -> Dictionary:
+	if _citadel_populated or chunk_manager == null:
+		return {}
+	_citadel_populated = true
+	var bp := LavaCitadelGenerator.get_spawn_citadel_blueprint(chunk_manager.ctx)
+
+	# 1. Build Scenic 3D Minecart Track (Minehead -> Sloping Tunnel -> Lava Viaduct -> West Ore Gallery -> Sanctum!)
+	if minecart_sys != null:
+		var rpts: Array[Vector3] = bp["rail_points"]
+		var track_idx := minecart_sys.build_scenic_track(rpts, true, 42.0)
+		bp["track_idx"] = track_idx
+
+	# 2. Spawn Curated Non-Flooded Room-by-Room Citadel Mobs (8 total across 54x54 fortress!)
+	if pixel_enemies != null:
+		for m in (bp["mobs"] as Array):
+			var mt := String(m["type"])
+			var mp: Vector3 = m["pos"] as Vector3
+			var ph := float(m.get("phase", 0.0))
+			if mt == "cave_spider":
+				pixel_enemies.spawn_cave_spider_at(mp, true, ph)
+			else:
+				pixel_enemies.spawn_citadel_mob(mt, mp, ph)
+
+	# 3. Spawn Ornate Interactive Reward Chests & Breakable Terraria Pots!
+	for ch in (bp["chests"] as Array):
+		spawn_reward_chest_prop(String(ch["kind"]), ch["pos"] as Vector3, float(ch.get("rot_y", 0.0)))
+	for pt in (bp["pots"] as Array):
+		spawn_pot_prop(String(pt["kind"]), pt["pos"] as Vector3)
+
+	# 4. Spawn Demogu Torch Sconces & Strategic Shadow-Free Warm Amber Lava Glow Lights!
+	for tp in (bp["torches"] as Array):
+		spawn_demogu_torch_prop(tp as Vector3)
+	for lp in (bp["lava_lights"] as Array):
+		var l := OmniLight3D.new()
+		l.position = lp as Vector3
+		l.light_color = Color("#FF7C2E")
+		l.light_energy = 1.65
+		l.omni_range = 18.0
+		l.omni_attenuation = 1.45
+		l.shadow_enabled = false
+		add_child(l)
+		_citadel_lights.append(l)
+
+	# 5. Also sprinkle 3 surface Clay Pots + 1 Ruin Chest near starter meadow landmarks!
+	if hero != null:
+		var base_s := Vector3(WorldMath.PLAYER_SPAWN_XZ.x, 0.0, WorldMath.PLAYER_SPAWN_XZ.y)
+		for off: Vector2 in [Vector2(-7.5, -5.0), Vector2(-6.6, -5.4), Vector2(8.5, 4.5)]:
+			var px: float = base_s.x + off.x
+			var pz: float = base_s.z + off.y
+			spawn_pot_prop("clay_pot", Vector3(px, chunk_manager.sample_height_fast(px, pz), pz))
+	return bp
 
 func spawn_damage_number(world_pos: Vector3, text: String, col: Color) -> void:
 	var lbl: Label3D

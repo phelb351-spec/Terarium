@@ -23,6 +23,9 @@ signal mine_action_requested(origin: Vector3, forward: Vector3)
 signal player_damaged(amount: int, reason: String)
 signal camera_mode_changed(is_first_person: bool)
 signal use_action_requested(origin: Vector3, forward: Vector3)
+signal ranged_weapon_fired(weapon_id: String, origin: Vector3, forward: Vector3)
+signal shotgun_shells_ejected(origin: Vector3, right_dir: Vector3)
+signal cart_jump_requested()
 
 const HALF_SIZE := 0.0 # Feet sit flush at local Y = 0.0!
 const RADIUS := 0.36
@@ -46,9 +49,26 @@ var fp_arm: Node3D
 var fp_tool_holder: Node3D
 var _fp_slash_arc: MeshInstance3D
 var _fp_slash_mat: StandardMaterial3D
+# Articulated 1P Weapon Rig Sub-Nodes (Break-Action Shotgun, Crystal Staff, Elastic Slingshot!)
+var _fp_barrel_hinge: Node3D
+var _fp_shell_l: MeshInstance3D
+var _fp_shell_r: MeshInstance3D
+var _fp_load_shell: Node3D
+var _fp_muzzle_flash: Node3D
+var _fp_muzzle_light: OmniLight3D
+var _fp_muzzle_t := 0.0
+var _fp_staff_core: Node3D
+var _fp_sling_pouch: Node3D
+var _fp_sling_band_l: Node3D
+var _fp_sling_band_r: Node3D
+var _shotgun_ejected_flag := false
+var shotgun_ammo := 2
+var shotgun_max_ammo := 2
 var fp_swing_t := 0.0
 var fp_swing_dur := 0.30
-var fp_swing_kind := 0 # 0=idle, 1=slash_r, 2=slash_l, 3=slam, 4=tool_chop, 5=place, 6=heavy_lunge
+# 0=idle, 1=slash_r, 2=slash_l, 3=slam, 4=tool_chop, 5=place, 6=heavy_lunge,
+# 7=shotgun_fire, 8=shotgun_reload(break-open+eject+load2+snap!), 9=staff_cast, 10=slingshot_fire, 11=drink, 12=throw
+var fp_swing_kind := 0
 var _fp_hitstop_t := 0.0
 var fp_bob_phase := 0.0
 var _step_phase := 0.0
@@ -70,6 +90,7 @@ var sprint_held := false
 var crouch_held := false
 var block_held := false
 var is_sitting := false
+var riding_cart := false
 var first_person := true # Hytale-style First-Person default, toggleable to 3rd-person!
 var cam_yaw := -0.14
 var cam_pitch := -0.12
@@ -79,11 +100,13 @@ var auto_climb_enabled := true
 var fly_mode := false
 var controls_locked := false # Locked while inside Menu / Avatar Creator / Inventory
 
-# Player Vitals & Combat State (Hytale-style 3-hit combo, charged strike, block, i-frames, fall damage!)
+# Player Vitals, Active Potion/Food Buffs & Combat State
 var hp := 100.0
 var max_hp := 100.0
 var stamina := 100.0
 var max_stamina := 100.0
+var active_buffs: Dictionary = {} # buff_id -> remaining_seconds
+var _lava_burn_cd := 0.0
 var _stamina_regen_delay := 0.0
 var _invuln_t := 0.0
 var _cam_shake := 0.0
@@ -382,74 +405,233 @@ func _rebuild_fp_tool() -> void:
 		return
 	for ch in fp_tool_holder.get_children():
 		ch.queue_free()
+	_fp_barrel_hinge = null
+	_fp_shell_l = null
+	_fp_shell_r = null
+	_fp_load_shell = null
+	_fp_muzzle_flash = null
+	_fp_muzzle_light = null
+	_fp_staff_core = null
+	_fp_sling_pouch = null
+	_fp_sling_band_l = null
+	_fp_sling_band_r = null
+
 	var mid := _equipped_mesh_id
 	if mid.is_empty() or mid == "none":
 		return
+	var info: Dictionary = GameData.ITEMS.get(mid, {})
+	var kind := String(info.get("kind", ""))
 	var tier := HytaleAvatar._tier_color_for_item(mid)
 	var blade_c: Color = tier[0]
 	var edge_c: Color = blade_c.lightened(0.22)
 	var dark_c: Color = tier[1]
+	var glow_amt: float = float(tier[2])
 	var px := HytaleAvatar.PX
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
 	if mid.begins_with("sword_"):
-		# Pommel clearly peeks BELOW palm, leather handle runs STRAIGHT THROUGH palm, crossguard rises clearly ABOVE thumb!
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, -14.0 * px, 0.0), Vector3(5.2 * px, 4.6 * px, 5.2 * px), Vector3.ZERO, 1, 1, dark_c, 0.85, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, -1.0 * px, 0.0), Vector3(3.8 * px, 22.0 * px, 4.0 * px), Vector3.ZERO, 0, 1, Color.WHITE, 0.82, 0.98)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 11.2 * px, 0.0), Vector3(14.5 * px, 4.2 * px, 5.4 * px), Vector3.ZERO, 1, 1, dark_c.lightened(0.14), 0.86, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 11.2 * px, 0.0), Vector3(4.6 * px, 4.6 * px, 6.2 * px), Vector3(0.0, 0.0, PI * 0.25), 0, 0, edge_c.lightened(0.14), 0.95, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 28.5 * px, 0.0), Vector3(9.4 * px, 31.0 * px, 2.2 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 46.5 * px, 0.0), Vector3(6.4 * px, 7.2 * px, 1.9 * px), Vector3.ZERO, 0, 0, edge_c, 0.94, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 51.8 * px, 0.0), Vector3(3.4 * px, 5.0 * px, 1.6 * px), Vector3.ZERO, 0, 0, edge_c.lightened(0.12), 0.98, 1.0)
+		HytaleAvatar.build_distinct_sword_mesh(st, mid, blade_c, edge_c, dark_c, px)
 		fp_tool_holder.basis = Basis(Vector3.UP, -0.58) * Basis(Vector3.RIGHT, -0.18) * Basis(Vector3.FORWARD, 0.22)
 	elif mid.begins_with("pickaxe_"):
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 11.0 * px, 0.0), Vector3(3.8 * px, 46.0 * px, 4.0 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.86, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 32.0 * px, 0.0), Vector3(7.4 * px, 8.0 * px, 7.6 * px), Vector3.ZERO, 1, 1, dark_c, 0.88, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 31.5 * px,  11.5 * px), Vector3(4.6 * px, 6.2 * px, 13.5 * px), Vector3( 0.24, 0.0, 0.0), 0, 0, blade_c, 0.90, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 27.8 * px,  21.5 * px), Vector3(3.0 * px, 4.0 * px, 10.5 * px), Vector3( 0.52, 0.0, 0.0), 0, 0, edge_c, 0.96, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 31.5 * px, -11.5 * px), Vector3(4.6 * px, 6.2 * px, 13.5 * px), Vector3(-0.24, 0.0, 0.0), 0, 0, blade_c, 0.90, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 27.8 * px, -21.5 * px), Vector3(3.0 * px, 4.0 * px, 10.5 * px), Vector3(-0.52, 0.0, 0.0), 0, 0, edge_c, 0.96, 1.0)
+		HytaleAvatar.build_distinct_pickaxe_mesh(st, mid, blade_c, edge_c, dark_c, px)
 		fp_tool_holder.basis = Basis(Vector3.UP, -0.32) * Basis(Vector3.RIGHT, -0.22) * Basis(Vector3.FORWARD, 0.14)
 	elif mid.begins_with("axe_"):
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 10.0 * px, 0.0), Vector3(3.8 * px, 44.0 * px, 4.2 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.86, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 28.5 * px,  8.0 * px), Vector3(4.0 * px, 15.0 * px, 12.0 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 27.0 * px, 15.0 * px), Vector3(2.2 * px, 18.0 * px, 4.6 * px), Vector3.ZERO, 0, 0, edge_c, 0.96, 1.0)
+		HytaleAvatar.build_distinct_axe_mesh(st, mid, blade_c, edge_c, dark_c, px)
 		fp_tool_holder.basis = Basis(Vector3.UP, -0.28) * Basis(Vector3.RIGHT, -0.20) * Basis(Vector3.FORWARD, 0.12)
 	elif mid.begins_with("shovel_"):
 		HytaleAvatar._add_tool_box(st, Vector3(0.0, 14.0 * px, 0.0), Vector3(3.6 * px, 46.0 * px, 3.8 * px), Vector3.ZERO, 1, 0, Color.WHITE, 0.86, 1.0)
 		HytaleAvatar._add_tool_box(st, Vector3(0.0, 42.0 * px, 0.5 * px), Vector3(13.5 * px, 15.5 * px, 2.4 * px), Vector3.ZERO, 0, 0, blade_c, 0.90, 1.0)
 		fp_tool_holder.basis = Basis(Vector3.UP, -0.26) * Basis(Vector3.RIGHT, -0.32)
-	elif mid == "torch":
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 8.0 * px, 0.0), Vector3(4.4 * px, 30.0 * px, 4.4 * px), Vector3.ZERO, 1, 0, Color(0.92, 0.80, 0.68), 0.82, 1.0)
+	elif kind == "shotgun":
+		# TERRARIA x HYTALE DEMOGU TWIN-BARREL BREAK-ACTION SHOTGUN (Photos 1, 2, 4!)
+		# Receiver + Stock stay anchored in right hand; BarrelHinge pivots open cleanly during reload!
+		var sc_g := 0.62
+		var obs := Color("#2B2238")
+		var wood := Color("#8B5A32")
+		var steel := Color("#6E778B")
+		var mag := Color("#E838F4")
+		# 1) Sculpted oak stock + obsidian-iron receiver + brass top lever + glowing Demogu rail!
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, -3.5 * px, 18.0 * px), Vector3(6.0 * px, 9.5 * px, 24.0 * px), Vector3(-0.14, 0.0, 0.0), 1, 0, wood, 0.84, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 0.5 * px, 2.0 * px), Vector3(7.8 * px, 8.6 * px, 14.0 * px), Vector3.ZERO, 1, 1, obs, 0.88, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 5.4 * px, 3.0 * px), Vector3(4.2 * px, 2.0 * px, 8.5 * px), Vector3.ZERO, 0, 0, Color("#D8A642"), 0.94, 1.0) # break-open thumb lever
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, -4.8 * px, 2.5 * px), Vector3(2.4 * px, 3.2 * px, 7.0 * px), Vector3.ZERO, 1, 1, steel, 0.84, 1.0) # trigger guard
+		# 2) Hinged Twin-Barrel Assembly (pivots around Z = -5.5*px -> opens -0.96 rad revealing twin chambers!)
+		_fp_barrel_hinge = Node3D.new()
+		_fp_barrel_hinge.name = "BarrelHinge"
+		_fp_barrel_hinge.position = Vector3(0.0, -1.5 * px, -5.5 * px) * sc_g
+		fp_tool_holder.add_child(_fp_barrel_hinge)
+		var bst := SurfaceTool.new(); bst.begin(Mesh.PRIMITIVE_TRIANGLES)
+		# Left & Right side-by-side heavy Demogu-forged barrels
+		HytaleAvatar._add_tool_box(bst, Vector3(-2.3 * px, 4.2 * px, -18.5 * px), Vector3(3.8 * px, 4.0 * px, 37.0 * px), Vector3.ZERO, 1, 1, steel, 0.90, 1.0)
+		HytaleAvatar._add_tool_box(bst, Vector3( 2.3 * px, 4.2 * px, -18.5 * px), Vector3(3.8 * px, 4.0 * px, 37.0 * px), Vector3.ZERO, 1, 1, steel, 0.90, 1.0)
+		# Oak forend handguard underneath barrels + iron barrel band
+		HytaleAvatar._add_tool_box(bst, Vector3(0.0, 0.4 * px, -11.5 * px), Vector3(7.4 * px, 4.8 * px, 16.5 * px), Vector3.ZERO, 1, 0, wood.lightened(0.06), 0.86, 1.0)
+		HytaleAvatar._add_tool_box(bst, Vector3(0.0, 3.2 * px, -27.0 * px), Vector3(8.6 * px, 5.8 * px, 3.6 * px), Vector3.ZERO, 1, 1, obs, 0.90, 1.0)
+		# Glowing neon-magenta Demogu crystal top rib + glowing side vents + front iron sight bead!
+		HytaleAvatar._add_tool_box(bst, Vector3(0.0, 6.6 * px, -17.5 * px), Vector3(2.2 * px, 1.6 * px, 31.0 * px), Vector3.ZERO, 0, 0, mag, 1.0, 1.0)
+		HytaleAvatar._add_tool_box(bst, Vector3(-4.4 * px, 4.4 * px, -22.0 * px), Vector3(1.2 * px, 2.0 * px, 9.0 * px), Vector3.ZERO, 0, 0, Color("#FF88FF"), 1.0, 1.0)
+		HytaleAvatar._add_tool_box(bst, Vector3( 4.4 * px, 4.4 * px, -22.0 * px), Vector3(1.2 * px, 2.0 * px, 9.0 * px), Vector3.ZERO, 0, 0, Color("#FF88FF"), 1.0, 1.0)
+		HytaleAvatar._add_tool_box(bst, Vector3(0.0, 8.2 * px, -35.5 * px), Vector3(1.8 * px, 2.8 * px, 2.0 * px), Vector3.ZERO, 0, 0, Color("#FFE278"), 0.98, 1.0)
+		var bmi := MeshInstance3D.new()
+		bmi.mesh = bst.commit(); bmi.material_override = _fp_tools_mat; bmi.scale = Vector3.ONE * sc_g
+		bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fp_barrel_hinge.add_child(bmi)
+
+		# 3) Twin visible Brass/Crimson Shotgun Shells inside the open breech!
+		var sh_mat := StandardMaterial3D.new()
+		sh_mat.albedo_color = Color("#F2C242")
+		sh_mat.roughness = 0.35
+		sh_mat.emission_enabled = true; sh_mat.emission = Color("#FF4688"); sh_mat.emission_energy_multiplier = 0.35
+		var sh_cyl := CylinderMesh.new(); sh_cyl.top_radius = 0.014; sh_cyl.bottom_radius = 0.014; sh_cyl.height = 0.072; sh_cyl.radial_segments = 8
+		_fp_shell_l = MeshInstance3D.new(); _fp_shell_l.mesh = sh_cyl; _fp_shell_l.material_override = sh_mat
+		_fp_shell_l.rotation.x = PI * 0.5; _fp_shell_l.position = Vector3(-2.3 * px, 4.2 * px, -1.6 * px) * sc_g
+		_fp_shell_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fp_barrel_hinge.add_child(_fp_shell_l)
+		_fp_shell_r = MeshInstance3D.new(); _fp_shell_r.mesh = sh_cyl; _fp_shell_r.material_override = sh_mat
+		_fp_shell_r.rotation.x = PI * 0.5; _fp_shell_r.position = Vector3( 2.3 * px, 4.2 * px, -1.6 * px) * sc_g
+		_fp_shell_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fp_barrel_hinge.add_child(_fp_shell_r)
+
+		# 4) Animated Left-Hand Shell Loader (slides brass+crimson shell directly into L then R chamber!)
+		_fp_load_shell = Node3D.new(); _fp_load_shell.name = "LoadShell"; _fp_load_shell.visible = false
+		var ls_brass := MeshInstance3D.new(); ls_brass.mesh = sh_cyl; ls_brass.material_override = sh_mat; ls_brass.rotation.x = PI * 0.5
+		ls_brass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fp_load_shell.add_child(ls_brass)
+		var ls_hull := MeshInstance3D.new()
+		var hc := CylinderMesh.new(); hc.top_radius = 0.0135; hc.bottom_radius = 0.0135; hc.height = 0.052; hc.radial_segments = 8
+		var hm := StandardMaterial3D.new(); hm.albedo_color = Color("#D82848"); hm.emission_enabled = true; hm.emission = Color("#FF44AA"); hm.emission_energy_multiplier = 0.45
+		ls_hull.mesh = hc; ls_hull.material_override = hm; ls_hull.rotation.x = PI * 0.5; ls_hull.position = Vector3(0.0, 0.0, -0.025)
+		ls_hull.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fp_load_shell.add_child(ls_hull)
+		_fp_barrel_hinge.add_child(_fp_load_shell)
+
+		# 5) Stylized Spiky Hytale Muzzle Flash (Photos 2 & 4!)
+		_fp_muzzle_flash = Node3D.new(); _fp_muzzle_flash.name = "MuzzleFlash"
+		_fp_muzzle_flash.position = Vector3(0.0, 4.4 * px, -38.5 * px) * sc_g
+		_fp_muzzle_flash.visible = false
+		var mf_mat := StandardMaterial3D.new()
+		mf_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mf_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mf_mat.albedo_color = Color(1.0, 0.78, 0.24, 0.96)
+		var mf_core := StandardMaterial3D.new()
+		mf_core.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mf_core.albedo_color = Color(1.0, 0.96, 0.80, 1.0)
+		for fi in range(6):
+			var fm_mi := MeshInstance3D.new()
+			var fb := BoxMesh.new(); fb.size = Vector3(0.26, 0.042, 0.042) if fi < 4 else Vector3(0.056, 0.056, 0.28)
+			fm_mi.mesh = fb; fm_mi.material_override = mf_core if fi == 4 else mf_mat
+			fm_mi.rotation.z = float(fi) * (PI * 0.25)
+			fm_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_fp_muzzle_flash.add_child(fm_mi)
+		_fp_muzzle_light = OmniLight3D.new()
+		_fp_muzzle_light.light_color = Color("#FF9438"); _fp_muzzle_light.light_energy = 2.4; _fp_muzzle_light.omni_range = 7.5
+		_fp_muzzle_flash.add_child(_fp_muzzle_light)
+		_fp_barrel_hinge.add_child(_fp_muzzle_flash)
+
+		fp_tool_holder.basis = Basis(Vector3.UP, 0.08) * Basis(Vector3.RIGHT, 0.04)
+	elif kind == "staff":
+		# HYTALE x TERRARIA DEMOGU CRYSTAL STAFF (Photos 3 & 5 — dark obsidian/slate prongs + golden collar + radiant violet core!)
+		var obs := Color("#231D2E")
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 12.0 * px, 0.0), Vector3(4.2 * px, 48.0 * px, 4.2 * px), Vector3.ZERO, 1, 1, obs, 0.84, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 32.0 * px, 0.0), Vector3(6.8 * px, 4.4 * px, 6.8 * px), Vector3.ZERO, 0, 0, Color("#F6A428"), 0.96, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 37.0 * px, 0.0), Vector3(5.8 * px, 3.0 * px, 5.8 * px), Vector3.ZERO, 0, 0, Color("#E45E22"), 0.96, 1.0)
+		# Sculpted dark iron-slate prongs cradling the crystal (exact Photo 5 contrast!)
+		HytaleAvatar._add_tool_box(st, Vector3(-6.2 * px, 45.0 * px, 0.0), Vector3(4.4 * px, 15.0 * px, 5.0 * px), Vector3(0.0, 0.0,  0.28), 1, 1, Color("#3B4252"), 0.88, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3( 6.2 * px, 47.0 * px, 0.0), Vector3(4.0 * px, 18.0 * px, 4.8 * px), Vector3(0.0, 0.0, -0.24), 1, 1, Color("#3B4252"), 0.88, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 56.0 * px, 0.0), Vector3(3.2 * px, 9.0 * px, 3.8 * px), Vector3(0.12, 0.0, 0.0), 1, 1, Color("#485064"), 0.90, 1.0)
+		# Spinning luminous Demogu Abyssal Crystal Core cradled cleanly between prongs!
+		_fp_staff_core = Node3D.new(); _fp_staff_core.name = "StaffCore"
+		_fp_staff_core.position = Vector3(0.0, 45.5 * px, 0.0) * 0.54
+		var cst := SurfaceTool.new(); cst.begin(Mesh.PRIMITIVE_TRIANGLES)
+		HytaleAvatar._add_tool_box(cst, Vector3.ZERO, Vector3(8.0 * px, 11.2 * px, 8.0 * px), Vector3(0.24, PI * 0.25, 0.20), 0, 0, Color("#FF44FF"), 1.0, 1.0)
+		var cmat := StandardMaterial3D.new()
+		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cmat.albedo_color = Color("#FF64FF")
+		var cmi := MeshInstance3D.new(); cmi.mesh = cst.commit(); cmi.material_override = cmat; cmi.scale = Vector3.ONE * 0.54
+		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fp_staff_core.add_child(cmi)
+		var sl := OmniLight3D.new(); sl.light_color = Color("#D84EFF"); sl.light_energy = 0.65; sl.omni_range = 6.5; sl.position = Vector3(0.0, 0.02, -0.14)
+		_fp_staff_core.add_child(sl)
+		fp_tool_holder.add_child(_fp_staff_core)
+		fp_tool_holder.basis = Basis(Vector3.UP, -0.18) * Basis(Vector3.RIGHT, -0.14)
+	elif kind == "slingshot":
+		# COMPACT ARTICULATED ELASTIC SLINGSHOT (Wood or Demogu — 100% framed in 1P!)
+		var is_dm := mid.ends_with("_demogu")
+		var fc := Color("#2B2238") if is_dm else Color("#8C5A32")
+		var bc := Color("#F042FF") if is_dm else Color("#D8A866")
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 1.5 * px, 0.0), Vector3(3.8 * px, 12.0 * px, 3.8 * px), Vector3.ZERO, 1, 1 if is_dm else 0, fc, 0.85, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(-5.8 * px, 11.2 * px, 0.0), Vector3(3.2 * px, 12.5 * px, 3.2 * px), Vector3(0.0, 0.0,  0.48), 1, 1 if is_dm else 0, fc, 0.88, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3( 5.8 * px, 11.2 * px, 0.0), Vector3(3.2 * px, 12.5 * px, 3.2 * px), Vector3(0.0, 0.0, -0.48), 1, 1 if is_dm else 0, fc, 0.88, 1.0)
+		if is_dm:
+			HytaleAvatar._add_tool_box(st, Vector3(-9.0 * px, 16.5 * px, 0.0), Vector3(3.4 * px, 3.4 * px, 3.4 * px), Vector3(0.0, 0.0, PI * 0.25), 0, 0, bc, 1.0, 1.0)
+			HytaleAvatar._add_tool_box(st, Vector3( 9.0 * px, 16.5 * px, 0.0), Vector3(3.4 * px, 3.4 * px, 3.4 * px), Vector3(0.0, 0.0, PI * 0.25), 0, 0, bc, 1.0, 1.0)
+		var bmat := StandardMaterial3D.new(); bmat.albedo_color = bc
+		if is_dm:
+			bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var bmesh := BoxMesh.new(); bmesh.size = Vector3(0.011, 0.011, 0.14)
+		_fp_sling_band_l = Node3D.new(); _fp_sling_band_l.position = Vector3(-8.8 * px, 16.0 * px, 0.0) * 0.54
+		var blm := MeshInstance3D.new(); blm.mesh = bmesh; blm.material_override = bmat; blm.position = Vector3(0.0, 0.0, 0.07)
+		blm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fp_sling_band_l.add_child(blm); fp_tool_holder.add_child(_fp_sling_band_l)
+		_fp_sling_band_r = Node3D.new(); _fp_sling_band_r.position = Vector3( 8.8 * px, 16.0 * px, 0.0) * 0.54
+		var brm := MeshInstance3D.new(); brm.mesh = bmesh; brm.material_override = bmat; brm.position = Vector3(0.0, 0.0, 0.07)
+		brm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fp_sling_band_r.add_child(brm); fp_tool_holder.add_child(_fp_sling_band_r)
+		_fp_sling_pouch = Node3D.new(); _fp_sling_pouch.position = Vector3(0.0, 15.8 * px, 1.8 * px) * 0.54
+		var pm := MeshInstance3D.new()
+		var pb := BoxMesh.new(); pb.size = Vector3(0.042, 0.042, 0.042)
+		var pmat := StandardMaterial3D.new(); pmat.albedo_color = Color("#FF72FF") if is_dm else Color("#9AA4B2")
+		if is_dm: pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pm.mesh = pb; pm.material_override = pmat; pm.rotation = Vector3(0.4, 0.7, 0.3)
+		pm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_fp_sling_pouch.add_child(pm); fp_tool_holder.add_child(_fp_sling_pouch)
+		fp_tool_holder.basis = Basis(Vector3.UP, 0.24) * Basis(Vector3.RIGHT, 0.08)
+	elif mid == "torch" or mid == "demogu_torch":
+		var is_dm := (mid == "demogu_torch")
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 8.0 * px, 0.0), Vector3(4.4 * px, 30.0 * px, 4.4 * px), Vector3.ZERO, 1, 1 if is_dm else 0, Color("#3A2A4E") if is_dm else Color(0.92, 0.80, 0.68), 0.82, 1.0)
 		HytaleAvatar._add_tool_box(st, Vector3(0.0, 21.0 * px, 0.0), Vector3(5.6 * px, 4.2 * px, 5.6 * px), Vector3.ZERO, 1, 1, Color("#4E4A46"), 0.86, 1.0)
-		var fm := ShaderMaterial.new()
-		fm.shader = load("res://shaders/cozy_fire.gdshader")
-		fm.set_shader_parameter("pixel_steps", 12.0)
-		for ry in [0.0, PI * 0.5]:
-			var fq := QuadMesh.new(); fq.size = Vector2(11.0 * px, 15.0 * px)
-			var fmi := MeshInstance3D.new(); fmi.mesh = fq; fmi.material_override = fm; fmi.position = Vector3(0.0, 29.0 * px, 0.0); fmi.rotation.y = ry
-			fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			fp_tool_holder.add_child(fmi)
+		if is_dm:
+			HytaleAvatar._add_tool_box(st, Vector3(0.0, 28.0 * px, 0.0), Vector3(7.0 * px, 9.5 * px, 7.0 * px), Vector3(0.0, PI * 0.25, 0.0), 0, 0, Color("#F046FF"), 1.0, 1.0)
+		else:
+			var fm := ShaderMaterial.new()
+			fm.shader = load("res://shaders/cozy_fire.gdshader")
+			fm.set_shader_parameter("pixel_steps", 12.0)
+			for ry in [0.0, PI * 0.5]:
+				var fq := QuadMesh.new(); fq.size = Vector2(11.0 * px, 15.0 * px)
+				var fmi := MeshInstance3D.new(); fmi.mesh = fq; fmi.material_override = fm; fmi.position = Vector3(0.0, 29.0 * px, 0.0); fmi.rotation.y = ry
+				fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				fp_tool_holder.add_child(fmi)
 		var tl := OmniLight3D.new()
 		tl.position = Vector3(0.0, 30.0 * px, -4.0 * px)
-		tl.light_color = Color(1.0, 0.58, 0.22)
-		tl.light_energy = 1.65
-		tl.omni_range = 10.5
-		tl.omni_attenuation = 1.85
+		tl.light_color = Color("#C45CFF") if is_dm else Color(1.0, 0.58, 0.22)
+		tl.light_energy = 1.15 if is_dm else 1.65
+		tl.omni_range = 10.0
+		tl.omni_attenuation = 1.95
 		fp_tool_holder.add_child(tl)
 		fp_tool_holder.basis = Basis(Vector3.RIGHT, 0.14)
-	elif mid == "potion_hp":
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 4.0 * px, 0.0), Vector3(11.0 * px, 12.0 * px, 11.0 * px), Vector3.ZERO, 0, 0, Color("#E83C54"), 0.92, 1.0)
+	elif kind == "potion" or kind == "throwable":
+		# Colored faceted glass potion / throwable flask with wooden cork!
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 4.5 * px, 0.0), Vector3(11.0 * px, 12.0 * px, 11.0 * px), Vector3.ZERO, 0, 0, blade_c, 0.94, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 12.0 * px, 0.0), Vector3(5.6 * px, 5.2 * px, 5.6 * px), Vector3.ZERO, 1, 0, Color("#D8BA88"), 0.88, 1.0)
 		fp_tool_holder.basis = Basis.IDENTITY
+	elif kind == "food":
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 5.0 * px, 0.0), Vector3(13.0 * px, 7.2 * px, 10.5 * px), Vector3(0.12, 0.3, 0.0), 0, 0, blade_c, 0.90, 1.0)
+		fp_tool_holder.basis = Basis(Vector3.UP, 0.25)
 	else:
-		HytaleAvatar._add_tool_box(st, Vector3(0.0, 6.0 * px, 0.0), Vector3(14.0 * px, 14.0 * px, 14.0 * px), Vector3.ZERO, 1, 0 if mid in ["wood", "workbench", "chest", "dirt"] else 1, blade_c, 0.88, 1.0)
+		HytaleAvatar._add_tool_box(st, Vector3(0.0, 6.0 * px, 0.0), Vector3(14.0 * px, 14.0 * px, 14.0 * px), Vector3.ZERO, 1, 0 if mid in ["wood", "oak_planks", "workbench", "chest", "dirt"] else 1, blade_c, 0.88, 1.0)
 		fp_tool_holder.basis = Basis(Vector3.UP, 0.45)
 
 	var tool_mesh := st.commit()
 	var mi := MeshInstance3D.new()
 	mi.mesh = tool_mesh
-	mi.material_override = _fp_tools_mat
-	mi.scale = Vector3.ONE * 0.54
+	var mat_use := _fp_tools_mat
+	if glow_amt > 0.30 and kind != "staff" and kind != "shotgun" and kind != "slingshot" and _fp_tools_mat != null:
+		var gm := _fp_tools_mat.duplicate() as ShaderMaterial
+		gm.set_shader_parameter("preview_lit", maxf(0.45, glow_amt))
+		mat_use = gm
+	mi.material_override = mat_use
+	mi.scale = Vector3.ONE * (0.62 if kind == "shotgun" else 0.54)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fp_tool_holder.add_child(mi)
 	_add_fp_occluder(fp_tool_holder, tool_mesh, Vector3.ZERO, mi.scale)
@@ -519,6 +701,9 @@ func toggle_sit() -> void:
 func request_jump() -> void:
 	if controls_locked:
 		return
+	if riding_cart:
+		cart_jump_requested.emit()
+		return
 	if is_sitting:
 		is_sitting = false
 	if _climbing:
@@ -543,7 +728,29 @@ func request_dash() -> void:
 	dust_particles.emitting = true
 	dashed.emit(global_position)
 
+func apply_buff(buff_id: String, dur: float) -> void:
+	if buff_id.is_empty() or dur <= 0.0:
+		return
+	active_buffs[buff_id] = maxf(float(active_buffs.get(buff_id, 0.0)), dur)
+
+func has_buff(buff_id: String) -> bool:
+	return float(active_buffs.get(buff_id, 0.0)) > 0.0
+
+func get_buff_def_bonus() -> int:
+	var b := 0
+	if has_buff("ironskin"): b += 12
+	if has_buff("well_fed"): b += 4
+	return b
+
+func get_buff_speed_mult() -> float:
+	var m := 1.0
+	if has_buff("swiftness"): m *= 1.38
+	if has_buff("well_fed"):  m *= 1.12
+	return m
+
 func _get_sword_arc_color(kind: int) -> Color:
+	if _equipped_mesh_id.contains("demogu"):
+		return Color(0.95, 0.30, 1.0, 0.94)
 	if kind == 3 or kind == 6:
 		return Color(1.0, 0.85, 0.36, 0.90)
 	if _equipped_mesh_id.contains("demonite"):
@@ -558,9 +765,18 @@ func trigger_fp_swing(kind: int, dur := 0.30, arc_col := Color(-1.0, 0.0, 0.0, 0
 	fp_swing_kind = kind
 	fp_swing_dur = maxf(dur, 0.10)
 	fp_swing_t = fp_swing_dur
+	if kind == 8:
+		_shotgun_ejected_flag = false
 	if _fp_slash_mat != null:
 		var c := arc_col if arc_col.r >= 0.0 else _get_sword_arc_color(kind)
 		_fp_slash_mat.albedo_color = Color(c.r, c.g, c.b, 0.0)
+
+func start_shotgun_reload() -> void:
+	if fp_swing_kind == 8 and fp_swing_t > 0.0:
+		return
+	_shotgun_ejected_flag = false
+	trigger_fp_swing(8, 1.48)
+	_attack_cd = 1.48
 
 func trigger_hitstop(dur := 0.045) -> void:
 	_fp_hitstop_t = maxf(_fp_hitstop_t, dur)
@@ -571,6 +787,52 @@ func add_camera_punch(strength: float) -> void:
 func request_attack(continuous_mine := false) -> void:
 	if controls_locked or avatar == null or _attack_cd > 0.0:
 		return
+	var info: Dictionary = GameData.ITEMS.get(_equipped_mesh_id, {})
+	var wkind := String(info.get("kind", ""))
+	if wkind == "shotgun":
+		if fp_swing_kind == 8 and fp_swing_t > 0.0:
+			return
+		var aim_g := get_aim_origin_and_dir()
+		if shotgun_ammo <= 0:
+			start_shotgun_reload()
+			return
+		shotgun_ammo -= 1
+		_attack_cd = 0.42
+		_fp_muzzle_t = 0.09
+		_cam_shake = maxf(_cam_shake, 0.34)
+		trigger_fp_swing(7, 0.36)
+		avatar.trigger_attack(4, Color("#FF88FF"))
+		ranged_weapon_fired.emit(_equipped_mesh_id, aim_g[0] as Vector3, aim_g[1] as Vector3)
+		return
+	elif wkind == "staff":
+		var mcost := float(info.get("mana_cost", 16))
+		if stamina < mcost:
+			return
+		stamina = maxf(0.0, stamina - mcost)
+		_stamina_regen_delay = 0.55
+		_attack_cd = 0.42
+		var aim_s := get_aim_origin_and_dir()
+		_cam_shake = maxf(_cam_shake, 0.14)
+		trigger_fp_swing(9, 0.40)
+		avatar.trigger_attack(4, Color("#F046FF"))
+		ranged_weapon_fired.emit(_equipped_mesh_id, aim_s[0] as Vector3, aim_s[1] as Vector3)
+		return
+	elif wkind == "slingshot":
+		_attack_cd = 0.52
+		var aim_sl := get_aim_origin_and_dir()
+		_cam_shake = maxf(_cam_shake, 0.10)
+		trigger_fp_swing(10, 0.48)
+		avatar.trigger_attack(1, Color("#E848FF"))
+		ranged_weapon_fired.emit(_equipped_mesh_id, aim_sl[0] as Vector3, aim_sl[1] as Vector3)
+		return
+	elif wkind == "throwable":
+		_attack_cd = 0.48
+		var aim_th := get_aim_origin_and_dir()
+		trigger_fp_swing(12, 0.38)
+		avatar.trigger_attack(3, Color("#FF9844"))
+		ranged_weapon_fired.emit(_equipped_mesh_id, aim_th[0] as Vector3, aim_th[1] as Vector3)
+		return
+
 	var is_sword := _equipped_mesh_id.begins_with("sword_")
 	if continuous_mine and not is_sword:
 		_attack_cd = 0.25
@@ -592,7 +854,7 @@ func request_attack(continuous_mine := false) -> void:
 		_knock_vel += step_dir.normalized() * (3.2 if _combo_step == 3 else 1.5)
 	_cam_shake = maxf(_cam_shake, 0.22 if _combo_step == 3 else 0.10)
 	var mult := 1.8 if _combo_step == 3 else 1.0
-	var kb := 8.5 if _combo_step == 3 else 4.2
+	var kb := float(info.get("kb", 4.2)) * (1.85 if _combo_step == 3 else 1.0)
 	var trail_c := _get_sword_arc_color(_combo_step)
 	var sw_dur := 0.38 if _combo_step == 3 else (0.32 if _combo_step == 2 else 0.30)
 	trigger_fp_swing(_combo_step if is_sword else 4, sw_dur if is_sword else 0.26, trail_c)
@@ -600,15 +862,27 @@ func request_attack(continuous_mine := false) -> void:
 		avatar.trigger_attack(_combo_step, trail_c)
 	else:
 		avatar.trigger_mine_swing()
-	melee_attack_executed.emit(orig, fwd, mult, 3.6 if is_sword else 3.0, _combo_step, kb)
+	melee_attack_executed.emit(orig, fwd, mult, 4.1 if _equipped_mesh_id.ends_with("_demogu") else (3.6 if is_sword else 3.0), _combo_step, kb)
 	if not is_sword:
 		mine_action_requested.emit(orig, fwd)
 
 func request_use_place() -> void:
 	if controls_locked:
 		return
+	var info: Dictionary = GameData.ITEMS.get(_equipped_mesh_id, {})
+	var wkind := String(info.get("kind", ""))
+	if wkind == "shotgun" and shotgun_ammo < shotgun_max_ammo:
+		start_shotgun_reload()
+		return
 	var aim := get_aim_origin_and_dir()
-	trigger_fp_swing(5, 0.20)
+	if wkind == "potion" or wkind == "food":
+		trigger_fp_swing(11, 0.44)
+	elif wkind == "throwable":
+		trigger_fp_swing(12, 0.38)
+		ranged_weapon_fired.emit(_equipped_mesh_id, aim[0] as Vector3, aim[1] as Vector3)
+		return
+	else:
+		trigger_fp_swing(5, 0.20)
 	use_action_requested.emit(aim[0] as Vector3, aim[1] as Vector3)
 
 func toggle_crouch() -> void:
@@ -641,6 +915,13 @@ func _is_voxel_fluid_at(wx: int, wy: int, wz: int) -> bool:
 		return VoxelIds.is_fluid(int(world_ref.call("get_voxel_world", wx, wy, wz)))
 	return false
 
+func _is_in_lava_at(pos: Vector3) -> bool:
+	if world_ref != null and world_ref.has_method("get_voxel_world"):
+		var v0 := int(world_ref.call("get_voxel_world", floori(pos.x), floori(pos.y + 0.25), floori(pos.z)))
+		var v1 := int(world_ref.call("get_voxel_world", floori(pos.x), floori(pos.y - 0.15), floori(pos.z)))
+		return v0 == VoxelIds.LAVA or v1 == VoxelIds.LAVA
+	return false
+
 func _collides_voxel_aabb(pos: Vector3, r := 0.32, h := 1.72) -> bool:
 	var x0: int = floori(pos.x - r)
 	var x1: int = floori(pos.x + r)
@@ -659,6 +940,19 @@ func _physics_process(delta: float) -> void:
 	_roll_cd = maxf(0.0, _roll_cd - delta)
 	_jump_buf_t = maxf(0.0, _jump_buf_t - delta)
 	_stamina_regen_delay = maxf(0.0, _stamina_regen_delay - delta)
+	_lava_burn_cd = maxf(0.0, _lava_burn_cd - delta)
+
+	# Tick active potion & food buffs + passive Regen!
+	for bk in active_buffs.keys():
+		var rem := float(active_buffs[bk]) - delta
+		if rem <= 0.0:
+			active_buffs.erase(bk)
+		else:
+			active_buffs[bk] = rem
+	if has_buff("regen") and hp < max_hp:
+		hp = minf(max_hp, hp + delta * 5.2)
+	elif has_buff("well_fed") and hp < max_hp:
+		hp = minf(max_hp, hp + delta * 1.8)
 
 	# Damped landing dip spring (gives grounded physical touchdown without motion sickness!)
 	var spring_f := -180.0 * _land_dip - 22.0 * _land_dip_vel
@@ -669,6 +963,33 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		if avatar != null:
 			avatar.update_animation("preview", 0.0, delta)
+		return
+
+	# Lava hazard check (mitigated completely by Potion Anti-Lava!)
+	if not fly_mode and not riding_cart and _is_in_lava_at(position) and _lava_burn_cd <= 0.0:
+		_lava_burn_cd = 0.65
+		if not has_buff("fire_res"):
+			take_damage(12, "Lava Abissal", Vector3(0.0, 1.0, 0.0))
+
+	if riding_cart:
+		_invuln_t = maxf(0.0, _invuln_t - delta)
+		_attack_cd = maxf(0.0, _attack_cd - delta)
+		_cam_shake = maxf(0.0, _cam_shake - delta * 2.8)
+		if _combo_reset_t > 0.0:
+			_combo_reset_t -= delta
+			if _combo_reset_t <= 0.0:
+				_combo_step = 0
+		if _stamina_regen_delay <= 0.0 and stamina < max_stamina:
+			stamina = minf(max_stamina, stamina + 24.0 * delta)
+		if shadow_disc != null:
+			shadow_disc.visible = false
+		_apply_camera_visibility()
+		_update_fp_viewmodel(delta, velocity.length(), "sit")
+		_update_camera_transform()
+		if avatar != null:
+			avatar.set_blocking(block_held)
+			avatar.update_animation("sit", 0.0, delta)
+		vitals_changed.emit(hp, max_hp, stamina, max_stamina)
 		return
 
 	var kb := _read_keyboard_input()
@@ -732,7 +1053,7 @@ func _physics_process(delta: float) -> void:
 			velocity.z = _roll_dir.z * ROLL_SPEED
 			anim_state = "roll"
 		else:
-			var tgt_spd := CROUCH_SPEED if want_crouch else (SPRINT_SPEED if want_sprint else WALK_SPEED)
+			var tgt_spd := (CROUCH_SPEED if want_crouch else (SPRINT_SPEED if want_sprint else WALK_SPEED)) * get_buff_speed_mult()
 			if in_water:
 				tgt_spd = WALK_SPEED * 0.78
 			var has_wish := wish_dir.length() > 0.08
@@ -1067,11 +1388,180 @@ func _update_fp_viewmodel(delta: float, hspd: float, anim_state: String) -> void
 				var p := sin(u * PI)
 				sw_pos = Vector3(-0.06 * p, 0.08 * p, -0.14 * p)
 				sw_rot = Vector3(0.36 * p, 0.12 * p, 0.0)
+			7: # DEMOGU TWIN-BARREL SHOTGUN BLAST RECOIL (Photos 2 & 4!)
+				var kick := _ease_out_expo(minf(u / 0.16, 1.0)) if u < 0.16 else (1.0 - _ease_out_cubic((u - 0.16) / 0.84))
+				sw_pos = Vector3(0.01 * kick, 0.03 * kick, 0.11 * kick)
+				sw_rot = Vector3(0.26 * kick, -0.04 * kick, -0.06 * kick)
+				if fp_swing_t <= 0.001 and shotgun_ammo <= 0:
+					call_deferred("start_shotgun_reload")
+			8: # FLUID 4-STAGE BREAK-ACTION SHOTGUN RELOAD (Crack Open -> Eject 2 Shells -> Load L & R -> Snap Shut!)
+				var px := 1.0 / 32.0
+				var sc_g := 0.62
+				var ch_l := Vector3(-2.3 * px, 4.2 * px, -1.6 * px) * sc_g
+				var ch_r := Vector3( 2.3 * px, 4.2 * px, -1.6 * px) * sc_g
+				var hinge_ang := 0.0
+				var rel_pos := Vector3(-0.14, 0.03, -0.10)
+				var rel_rot := Vector3(0.18, 0.42, 0.22)
+				if u < 0.20:
+					# Stage 1: Tilt gun into clear view & crack barrels open!
+					var k := _ease_out_cubic(u / 0.20)
+					sw_pos = Vector3.ZERO.lerp(rel_pos, k)
+					sw_rot = Vector3.ZERO.lerp(rel_rot, k)
+					hinge_ang = lerpf(0.0, -0.74, k)
+					if _fp_load_shell != null: _fp_load_shell.visible = false
+				elif u < 0.36:
+					# Stage 2: Crisp wrist flick upward -> eject 2 spinning physical brass shells!
+					var k := (u - 0.20) / 0.16
+					var flick := sin(k * PI)
+					sw_pos = rel_pos + Vector3(0.0, flick * 0.06, flick * 0.02)
+					sw_rot = rel_rot + Vector3(flick * 0.18, 0.0, flick * 0.12)
+					hinge_ang = -0.74 - flick * 0.10
+					if not _shotgun_ejected_flag and k >= 0.22:
+						_shotgun_ejected_flag = true
+						if _fp_shell_l != null: _fp_shell_l.visible = false
+						if _fp_shell_r != null: _fp_shell_r.visible = false
+						if _fp_barrel_hinge != null and is_inside_tree():
+							var ej_orig := _fp_barrel_hinge.global_position - camera.global_basis.z * 0.22 + camera.global_basis.y * 0.08
+							shotgun_shells_ejected.emit(ej_orig, camera.global_basis.x, camera.global_basis.y)
+				elif u < 0.58:
+					# Stage 3a: Slide Shell #1 straight into Left breech chamber!
+					var k := _ease_out_cubic((u - 0.36) / 0.22)
+					sw_pos = rel_pos + Vector3(0.0, -sin(k * PI) * 0.014, 0.0)
+					sw_rot = rel_rot
+					hinge_ang = -0.76
+					if _fp_load_shell != null:
+						_fp_load_shell.visible = k < 0.90
+						_fp_load_shell.position = Vector3(-0.08, 0.08, 0.19).lerp(ch_l, k)
+						_fp_load_shell.rotation = Vector3(lerpf(-0.28, 0.0, k), lerpf(-0.18, 0.0, k), 0.0)
+					if _fp_shell_l != null and k >= 0.88:
+						_fp_shell_l.visible = true
+				elif u < 0.78:
+					# Stage 3b: Slide Shell #2 straight into Right breech chamber!
+					var k := _ease_out_cubic((u - 0.58) / 0.20)
+					sw_pos = rel_pos + Vector3(0.0, -sin(k * PI) * 0.014, 0.0)
+					sw_rot = rel_rot + Vector3(0.0, -0.04, -0.04)
+					hinge_ang = -0.76
+					if _fp_shell_l != null: _fp_shell_l.visible = true
+					if _fp_load_shell != null:
+						_fp_load_shell.visible = k < 0.90
+						_fp_load_shell.position = Vector3(0.08, 0.08, 0.19).lerp(ch_r, k)
+						_fp_load_shell.rotation = Vector3(lerpf(-0.28, 0.0, k), lerpf(0.18, 0.0, k), 0.0)
+					if _fp_shell_r != null and k >= 0.88:
+						_fp_shell_r.visible = true
+				else:
+					# Stage 4: Snap barrels forcefully shut with tactile wrist lock & refill ammo!
+					var k := _ease_out_expo((u - 0.78) / 0.22)
+					var snap_up := sin(k * PI) * 0.045
+					sw_pos = rel_pos.lerp(Vector3.ZERO, k) + Vector3(0.0, snap_up, 0.0)
+					sw_rot = rel_rot.lerp(Vector3.ZERO, k) + Vector3(snap_up * 3.8, 0.0, 0.0)
+					hinge_ang = lerpf(-0.76, 0.0, _ease_out_expo(minf(k * 1.35, 1.0)))
+					if _fp_load_shell != null: _fp_load_shell.visible = false
+					if _fp_shell_l != null: _fp_shell_l.visible = true
+					if _fp_shell_r != null: _fp_shell_r.visible = true
+					if u >= 0.95:
+						shotgun_ammo = shotgun_max_ammo
+				if _fp_barrel_hinge != null:
+					_fp_barrel_hinge.rotation.x = hinge_ang
+			9: # DEMOGU CRYSTAL STAFF SPELL CAST (Photo 5!)
+				var wp := Vector3(0.04, -0.05, 0.14);  var wr := Vector3(0.22, 0.14, -0.08)
+				var sp := Vector3(-0.08, 0.12, -0.22); var sr := Vector3(-0.48, -0.10, 0.06)
+				if u < 0.26:
+					var k := _ease_out_cubic(u / 0.26)
+					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k)
+				elif u < 0.56:
+					var k := _ease_out_expo((u - 0.26) / 0.30)
+					sw_pos = wp.lerp(sp, k); sw_rot = wr.lerp(sr, k)
+				else:
+					var k := _ease_out_cubic((u - 0.56) / 0.44)
+					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k)
+				if _fp_staff_core != null:
+					var pulse := 1.0 + sin(u * PI) * 0.52
+					_fp_staff_core.scale = Vector3.ONE * pulse
+					_fp_staff_core.rotate_y(delta * 14.0)
+			10: # ELASTIC SLINGSHOT PULLBACK & SNAP (stays 100% framed in 1P!)
+				var pull := 0.0
+				if u < 0.48:
+					pull = _ease_out_cubic(u / 0.48)
+					sw_pos = Vector3(-0.04 * pull, -0.01 * pull, -0.02 * pull)
+					sw_rot = Vector3(0.04 * pull, 0.14 * pull, 0.02 * pull)
+				elif u < 0.66:
+					var snap := (u - 0.48) / 0.18
+					pull = lerpf(1.0, -0.12, _ease_out_expo(snap))
+					sw_pos = Vector3(-0.04, -0.01, -0.05 * sin(snap * PI))
+					sw_rot = Vector3(-0.12 * sin(snap * PI), 0.0, 0.0)
+				else:
+					var rec := (u - 0.66) / 0.34
+					pull = lerpf(-0.12, 0.0, _ease_out_cubic(rec))
+				if _fp_sling_pouch != null:
+					var px := 1.0 / 32.0
+					_fp_sling_pouch.position = Vector3(-0.02 * pull, (15.8 * px - pull * 0.05) * 0.54, (1.8 * px + pull * 0.19) * 0.54)
+			11: # DRINK POTION / EAT FOOD TILT-TO-MOUTH!
+				var p := sin(u * PI)
+				sw_pos = Vector3(-0.22 * p, 0.14 * p, 0.14 * p)
+				sw_rot = Vector3(-0.55 * p, 0.45 * p, 0.72 * p)
+			12: # OVERHAND THROWABLE FLASK / BOMB TOSS!
+				if u < 0.32:
+					var k := _ease_out_cubic(u / 0.32)
+					sw_pos = Vector3(0.06 * k, 0.18 * k, 0.16 * k)
+					sw_rot = Vector3(0.75 * k, -0.15 * k, -0.15 * k)
+				elif u < 0.65:
+					var k := _ease_out_expo((u - 0.32) / 0.33)
+					sw_pos = Vector3(0.06, 0.18, 0.16).lerp(Vector3(-0.14, -0.12, -0.34), k)
+					sw_rot = Vector3(0.75, -0.15, -0.15).lerp(Vector3(-1.05, 0.15, 0.12), k)
+				else:
+					var k := _ease_out_cubic((u - 0.65) / 0.35)
+					sw_pos = Vector3(-0.14, -0.12, -0.34).lerp(Vector3.ZERO, k)
+					sw_rot = Vector3(-1.05, 0.15, 0.12).lerp(Vector3.ZERO, k)
+	else:
+		# Reset articulated pieces cleanly in idle!
+		if _fp_barrel_hinge != null:
+			_fp_barrel_hinge.rotation.x = lerpf(_fp_barrel_hinge.rotation.x, 0.0, 1.0 - exp(-14.0 * delta))
+		if _fp_load_shell != null:
+			_fp_load_shell.visible = false
+		if _fp_shell_l != null: _fp_shell_l.visible = shotgun_ammo >= 1
+		if _fp_shell_r != null: _fp_shell_r.visible = shotgun_ammo >= 2
+		if _fp_staff_core != null:
+			_fp_staff_core.scale = _fp_staff_core.scale.lerp(Vector3.ONE, 1.0 - exp(-8.0 * delta))
+		if _fp_sling_pouch != null:
+			var px := 1.0 / 32.0
+			_fp_sling_pouch.position = _fp_sling_pouch.position.lerp(Vector3(0.0, 15.8 * px * 0.54, 1.8 * px * 0.54), 1.0 - exp(-14.0 * delta))
+
+	# Continuous idle/active secondary animations on Staff Core, Shotgun Muzzle Flash & Slingshot Elastic Bands!
+	if _fp_staff_core != null:
+		_fp_staff_core.rotate_y(delta * 2.4)
+		_fp_staff_core.rotate_x(delta * 1.1)
+	if _fp_muzzle_flash != null:
+		if _fp_muzzle_t > 0.0:
+			_fp_muzzle_t = maxf(0.0, _fp_muzzle_t - delta)
+			_fp_muzzle_flash.visible = true
+			_fp_muzzle_flash.rotation.z += delta * 28.0
+			var ms := 0.85 + (_fp_muzzle_t / 0.09) * 0.45
+			_fp_muzzle_flash.scale = Vector3.ONE * ms
+		else:
+			_fp_muzzle_flash.visible = false
+	if _fp_sling_pouch != null and _fp_sling_band_l != null and _fp_sling_band_r != null:
+		for band in [_fp_sling_band_l, _fp_sling_band_r]:
+			var to_p: Vector3 = _fp_sling_pouch.position - band.position
+			var blen := to_p.length()
+			if blen > 0.005:
+				band.basis = Basis.looking_at(-to_p / blen, Vector3.UP)
+				band.scale = Vector3(1.0, 1.0, maxf(blen / 0.14, 0.08))
 
 	if _fp_slash_arc != null:
 		_fp_slash_arc.visible = show_arc and first_person and not controls_locked
 
-	var base_pos := Vector3(0.32 if _equipped_mesh_id == "torch" else 0.35, -0.22, -0.52)
+	var eq_kind := String((GameData.ITEMS.get(_equipped_mesh_id, {}) as Dictionary).get("kind", ""))
+	var base_pos := Vector3(0.35, -0.22, -0.52)
+	if _equipped_mesh_id == "torch" or _equipped_mesh_id == "demogu_torch":
+		base_pos = Vector3(0.32, -0.22, -0.52)
+	elif eq_kind == "shotgun":
+		base_pos = Vector3(0.24, -0.24, -0.46)
+	elif eq_kind == "staff":
+		base_pos = Vector3(0.33, -0.28, -0.54)
+	elif eq_kind == "slingshot":
+		base_pos = Vector3(0.24, -0.32, -0.58)
+	elif eq_kind == "potion" or eq_kind == "throwable" or eq_kind == "food":
+		base_pos = Vector3(0.30, -0.24, -0.48)
 	if anim_state == "sit":
 		base_pos.y -= 0.05
 		sw_rot += Vector3(-0.08, 0.06, 0.0)

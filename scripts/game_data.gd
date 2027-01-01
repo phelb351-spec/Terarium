@@ -42,19 +42,20 @@ static var RECIPES: Array = []
 static var _catalog_built := false
 
 const MATERIAL_TIERS: Array = [
-	# [id, pt_name, color_hex, rarity, atk_sword, pick_pow, mine_spd, ore_id, ore_qty]
-	["wood",     "Madeira",    "#B88952", "common",   10, 1, 1.0, "wood",         4],
-	["stone",    "Pedra",      "#9CA4AE", "common",   13, 1, 1.25,"stone",        4],
-	["copper",   "Cobre",      "#DF7D3E", "common",   16, 1, 1.5, "ore_copper",   4],
-	["tin",      "Estanho",    "#B5AD86", "common",   18, 1, 1.6, "ore_tin",      4],
-	["iron",     "Ferro",      "#C2C7CE", "uncommon", 22, 2, 1.9, "ore_iron",     5],
-	["lead",     "Chumbo",     "#6A7D94", "uncommon", 24, 2, 2.0, "ore_lead",     5],
-	["silver",   "Prata",      "#DCE6F2", "uncommon", 28, 2, 2.3, "ore_silver",   5],
-	["tungsten", "Tungstenio", "#8EBA9B", "rare",     31, 3, 2.5, "ore_tungsten", 5],
-	["gold",     "Ouro",       "#F6CE4B", "rare",     36, 3, 2.9, "ore_gold",     6],
-	["platinum", "Platina",    "#CBE2FA", "rare",     40, 3, 3.1, "ore_platinum", 6],
-	["demonite", "Demonita",   "#8A54F2", "epic",     48, 4, 3.7, "ore_demonite", 6],
-	["crimtane", "Carmim",     "#E83C4E", "epic",     52, 4, 3.9, "ore_crimtane", 6],
+	# [id, pt_name, color_hex, rarity, atk_sword, pick_pow, mine_spd, crit, kb, ore_id, ore_qty, style]
+	["wood",     "Madeira",    "#B88952", "common",    9, 1, 1.00, 0.04, 3.6, "wood",         4, "rustic"],
+	["stone",    "Pedra",      "#9CA4AE", "common",   12, 2, 1.25, 0.05, 4.0, "stone",        4, "chipped"],
+	["copper",   "Cobre",      "#DF7D3E", "common",   15, 2, 1.48, 0.06, 4.3, "ore_copper",   4, "leaf"],
+	["tin",      "Estanho",    "#B5AD86", "common",   17, 2, 1.60, 0.07, 4.5, "ore_tin",      4, "leaf"],
+	["iron",     "Ferro",      "#C2C7CE", "uncommon", 21, 3, 1.90, 0.08, 4.9, "ore_iron",     5, "broad"],
+	["lead",     "Chumbo",     "#6A7D94", "uncommon", 24, 3, 2.02, 0.09, 5.2, "ore_lead",     5, "broad"],
+	["silver",   "Prata",      "#DCE6F2", "uncommon", 28, 4, 2.32, 0.11, 5.4, "ore_silver",   5, "knight"],
+	["tungsten", "Tungstenio", "#8EBA9B", "rare",     31, 4, 2.52, 0.12, 5.7, "ore_tungsten", 5, "knight"],
+	["gold",     "Ouro",       "#F6CE4B", "rare",     36, 5, 2.90, 0.14, 6.0, "ore_gold",     6, "royal"],
+	["platinum", "Platina",    "#CBE2FA", "rare",     40, 5, 3.12, 0.16, 6.3, "ore_platinum", 6, "royal"],
+	["demonite", "Demonita",   "#8A54F2", "epic",     47, 6, 3.70, 0.19, 6.8, "ore_demonite", 6, "cursed"],
+	["crimtane", "Carmim",     "#E83C4E", "epic",     51, 6, 3.90, 0.20, 7.1, "ore_crimtane", 6, "cursed"],
+	["demogu",   "Demogu",     "#E838F4", "epic",     66, 7, 4.75, 0.26, 8.4, "ore_demogu",   7, "demogu"],
 ]
 
 static func ensure_catalog() -> void:
@@ -62,52 +63,129 @@ static func ensure_catalog() -> void:
 		return
 	_catalog_built = true
 	ITEMS = {
-		# Raw & gathered materials
-		"wood":         {"name": "Madeira",              "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#9E6E3B", "icon": "wood"},
-		"stick":        {"name": "Graveto",              "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#9B7344", "icon": "stick"},
-		"stone":        {"name": "Pedra",                "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#8A929C", "icon": "stone"},
-		"dirt":         {"name": "Terra",                "kind": "block",  "stack": 99, "rarity": "common",   "col": "#7C5A3C", "icon": "block"},
-		"sand":         {"name": "Areia",                "kind": "block",  "stack": 99, "rarity": "common",   "col": "#DEC68C", "icon": "block"},
-		"leaves":       {"name": "Folhagem",             "kind": "block",  "stack": 99, "rarity": "common",   "col": "#4A8C38", "icon": "fiber"},
-		"coal":         {"name": "Carvao",               "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#3C3E44", "icon": "coal"},
-		"fiber":        {"name": "Fibra Vegetal",        "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#8FB86A", "icon": "fiber"},
-		"gel":          {"name": "Gel de Slime",         "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#48C2E8", "icon": "gel"},
-		"mushroom":     {"name": "Cogumelo Vermelho",    "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D84238", "icon": "mushroom", "heal": 15},
-		"apple":        {"name": "Maca Silvestre",       "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D84838", "icon": "apple",    "heal": 20},
-		"bread":        {"name": "Pao Assado",           "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D8A252", "icon": "bread",    "heal": 30},
-		"potion_hp":    {"name": "Pocao de Vida",        "kind": "potion", "stack": 20, "rarity": "uncommon", "col": "#F04258", "icon": "potion",   "heal": 50},
-		# 10 Terraria Starter Ores
-		"ore_copper":   {"name": "Minerio de Cobre",     "kind": "ore",    "stack": 99, "rarity": "common",   "col": "#DF7D3E", "icon": "ore"},
-		"ore_tin":      {"name": "Minerio de Estanho",   "kind": "ore",    "stack": 99, "rarity": "common",   "col": "#B5AD86", "icon": "ore"},
-		"ore_iron":     {"name": "Minerio de Ferro",     "kind": "ore",    "stack": 99, "rarity": "uncommon", "col": "#C2C7CE", "icon": "ore"},
-		"ore_lead":     {"name": "Minerio de Chumbo",    "kind": "ore",    "stack": 99, "rarity": "uncommon", "col": "#6A7D94", "icon": "ore"},
-		"ore_silver":   {"name": "Minerio de Prata",     "kind": "ore",    "stack": 99, "rarity": "uncommon", "col": "#DCE6F2", "icon": "ore"},
-		"ore_tungsten": {"name": "Minerio de Tungstenio","kind": "ore",    "stack": 99, "rarity": "rare",     "col": "#8EBA9B", "icon": "ore"},
-		"ore_gold":     {"name": "Minerio de Ouro",      "kind": "ore",    "stack": 99, "rarity": "rare",     "col": "#F6CE4B", "icon": "ore"},
-		"ore_platinum": {"name": "Minerio de Platina",   "kind": "ore",    "stack": 99, "rarity": "rare",     "col": "#CBE2FA", "icon": "ore"},
-		"ore_demonite": {"name": "Minerio de Demonita",  "kind": "ore",    "stack": 99, "rarity": "epic",     "col": "#8A54F2", "icon": "ore"},
-		"ore_crimtane": {"name": "Minerio de Carmim",    "kind": "ore",    "stack": 99, "rarity": "epic",     "col": "#E83C4E", "icon": "ore"},
-		# Placeable survival stations & lighting
-		"torch":        {"name": "Tocha",                "kind": "torch",  "stack": 99, "rarity": "common",   "col": "#FF9E3A", "icon": "torch"},
-		"campfire":     {"name": "Fogueira",             "kind": "place",  "stack": 10, "rarity": "common",   "col": "#FF762C", "icon": "campfire"},
-		"workbench":    {"name": "Bancada de Trabalho",  "kind": "place",  "stack": 10, "rarity": "uncommon", "col": "#B67C42", "icon": "workbench"},
-		"furnace":      {"name": "Fornalha",             "kind": "place",  "stack": 10, "rarity": "uncommon", "col": "#7C828C", "icon": "furnace"},
-		"anvil":        {"name": "Bigorna",              "kind": "place",  "stack": 10, "rarity": "uncommon", "col": "#687280", "icon": "anvil"},
-		"chest":        {"name": "Bau de Madeira",       "kind": "place",  "stack": 10, "rarity": "common",   "col": "#A46E3C", "icon": "chest"},
+		# Raw, gathered & mob-drop materials
+		"wood":           {"name": "Madeira",               "kind": "block",  "stack": 99, "rarity": "common",   "col": "#9E6E3B", "icon": "wood"},
+		"oak_planks":     {"name": "Tabuas de Carvalho",    "kind": "block",  "stack": 99, "rarity": "common",   "col": "#B8844A", "icon": "planks"},
+		"stick":          {"name": "Graveto",               "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#9B7344", "icon": "stick"},
+		"stone":          {"name": "Pedra",                 "kind": "block",  "stack": 99, "rarity": "common",   "col": "#8A929C", "icon": "stone"},
+		"cobble_brick":   {"name": "Tijolo de Pedra",       "kind": "block",  "stack": 99, "rarity": "common",   "col": "#9AA2AE", "icon": "brick"},
+		"dirt":           {"name": "Terra",                 "kind": "block",  "stack": 99, "rarity": "common",   "col": "#7C5A3C", "icon": "block"},
+		"sand":           {"name": "Areia",                 "kind": "block",  "stack": 99, "rarity": "common",   "col": "#DEC68C", "icon": "block"},
+		"leaves":         {"name": "Folhagem",              "kind": "block",  "stack": 99, "rarity": "common",   "col": "#4A8C38", "icon": "fiber"},
+		"coal":           {"name": "Carvao",                "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#3C3E44", "icon": "coal"},
+		"fiber":          {"name": "Fibra Vegetal",         "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#8FB86A", "icon": "fiber"},
+		"gel":            {"name": "Gel de Slime",          "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#48C2E8", "icon": "gel"},
+		"leather":        {"name": "Couro Curtido",         "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#9C6238", "icon": "leather"},
+		"spider_silk":    {"name": "Teia de Aranha",        "kind": "mat",    "stack": 99, "rarity": "uncommon", "col": "#E6EEF8", "icon": "silk"},
+		"venom_gland":    {"name": "Glandula de Veneno",    "kind": "mat",    "stack": 99, "rarity": "uncommon", "col": "#68D848", "icon": "venom"},
+		"bone":           {"name": "Osso Antigo",           "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#ECE6D4", "icon": "bone"},
+		"feather":        {"name": "Pena Azul",             "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#58A8F2", "icon": "feather"},
+		"glass_bottle":   {"name": "Frasco de Vidro",       "kind": "mat",    "stack": 99, "rarity": "common",   "col": "#B8E4F8", "icon": "bottle"},
+		"demogu_shard":   {"name": "Estilhaco de Demogu",   "kind": "mat",    "stack": 99, "rarity": "epic",     "col": "#E838F4", "icon": "demogu_shard"},
+		"abyssal_core":   {"name": "Nucleo Abissal",        "kind": "mat",    "stack": 30, "rarity": "epic",     "col": "#FF48E8", "icon": "abyssal_core"},
+		"ammo_shell":     {"name": "Cartucho Abissal",      "kind": "ammo",   "stack": 99, "rarity": "rare",     "col": "#E8A63A", "icon": "shell"},
+		"gold_coin":      {"name": "Moeda de Ouro",         "kind": "mat",    "stack": 999,"rarity": "uncommon", "col": "#F6CE4B", "icon": "coin"},
+		"ruby_gem":       {"name": "Rubi Bruto",            "kind": "mat",    "stack": 99, "rarity": "rare",     "col": "#F03854", "icon": "gem"},
+		"amethyst_gem":   {"name": "Ametista Luminosa",     "kind": "mat",    "stack": 99, "rarity": "rare",     "col": "#B858F8", "icon": "gem"},
+		# New Citadel & Construction Blocks
+		"demogu_brick":   {"name": "Tijolo de Demogu",      "kind": "block",  "stack": 99, "rarity": "epic",     "col": "#56386E", "icon": "demogu_brick"},
+		"demogu_wall":    {"name": "Muro Abissal",          "kind": "block",  "stack": 99, "rarity": "epic",     "col": "#482B5E", "icon": "demogu_brick"},
+		"magma_stone":    {"name": "Rocha de Magma",        "kind": "block",  "stack": 99, "rarity": "rare",     "col": "#F86C24", "icon": "magma_stone"},
+		"citadel_pillar": {"name": "Pilar da Cidadela",     "kind": "block",  "stack": 99, "rarity": "epic",     "col": "#7C3CA8", "icon": "demogu_brick"},
+		# Foods (Raw + Cooked via Furnace/Campfire!)
+		"mushroom":       {"name": "Cogumelo Vermelho",     "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D84238", "icon": "mushroom", "heal": 14},
+		"apple":          {"name": "Maca Silvestre",        "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D84838", "icon": "apple",    "heal": 18},
+		"raw_beef":       {"name": "Carne Crua de Vaca",    "kind": "food",   "stack": 30, "rarity": "common",   "col": "#C8484A", "icon": "meat_raw", "heal": 10},
+		"cooked_steak":   {"name": "Bife Assado",           "kind": "food",   "stack": 30, "rarity": "uncommon", "col": "#9C4E28", "icon": "steak",    "heal": 46, "stamina": 35, "buff": "well_fed", "buff_dur": 40.0},
+		"raw_poultry":    {"name": "Ave Crua",              "kind": "food",   "stack": 30, "rarity": "common",   "col": "#E4A898", "icon": "meat_raw", "heal": 8},
+		"roasted_bird":   {"name": "Ave Assada",            "kind": "food",   "stack": 30, "rarity": "common",   "col": "#C47634", "icon": "steak",    "heal": 32, "stamina": 25},
+		"bread":          {"name": "Pao Assado",            "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D8A252", "icon": "bread",    "heal": 28, "stamina": 20},
+		"berry_jam":      {"name": "Geleia de Frutas",      "kind": "food",   "stack": 30, "rarity": "uncommon", "col": "#C82858", "icon": "jam",      "heal": 26, "stamina": 45},
+		"hearty_stew":    {"name": "Ensopado do Explorador","kind": "food",   "stack": 20, "rarity": "rare",     "col": "#D47832", "icon": "stew",     "heal": 68, "stamina": 60, "buff": "regen", "buff_dur": 22.0},
+		"golden_apple":   {"name": "Maca Dourada",          "kind": "food",   "stack": 16, "rarity": "epic",     "col": "#F8D246", "icon": "golden_apple", "heal": 85, "stamina": 80, "buff": "ironskin", "buff_dur": 25.0},
+		# Drinkable Potions (1P Drinking animation + Buffs!)
+		"potion_hp":      {"name": "Pocao de Vida",         "kind": "potion", "stack": 20, "rarity": "uncommon", "col": "#F03E58", "icon": "potion",   "heal": 55},
+		"potion_swift":   {"name": "Pocao de Velocidade",   "kind": "potion", "stack": 20, "rarity": "uncommon", "col": "#38D4F8", "icon": "potion",   "buff": "swiftness", "buff_dur": 28.0},
+		"potion_iron":    {"name": "Pocao Pele de Ferro",   "kind": "potion", "stack": 20, "rarity": "rare",     "col": "#E6C24C", "icon": "potion",   "buff": "ironskin",  "buff_dur": 38.0},
+		"potion_fire_res":{"name": "Pocao Anti-Lava",       "kind": "potion", "stack": 20, "rarity": "rare",     "col": "#FF7828", "icon": "potion",   "buff": "fire_res",  "buff_dur": 50.0},
+		"potion_mana":    {"name": "Pocao Arcana",          "kind": "potion", "stack": 20, "rarity": "uncommon", "col": "#6E58FF", "icon": "potion",   "stamina": 90},
+		# Throwable Splash Potions & Terraria Mining Bombs!
+		"splash_fire":    {"name": "Frasco de Fogo",        "kind": "throwable", "stack": 20, "rarity": "rare",     "col": "#FF5E1C", "icon": "splash", "atk": 32, "effect": "burn",   "radius": 3.4},
+		"splash_poison":  {"name": "Frasco de Veneno",      "kind": "throwable", "stack": 20, "rarity": "uncommon", "col": "#5AE038", "icon": "splash", "atk": 22, "effect": "poison", "radius": 3.6},
+		"splash_heal":    {"name": "Pocao Curativa Jogavel","kind": "throwable", "stack": 20, "rarity": "rare",     "col": "#FF6A92", "icon": "splash", "heal": 45, "atk": 34, "effect": "holy_heal", "radius": 3.6},
+		"bomb_demogu":    {"name": "Bomba de Mineracao",    "kind": "throwable", "stack": 25, "rarity": "rare",     "col": "#38364A", "icon": "bomb",   "atk": 52, "effect": "bomb",   "radius": 2.6},
+		# Signature Ranged & Magic Weapons (Terraria x Hytale!)
+		"slingshot_wood":   {"name": "Estilingue de Madeira",     "kind": "slingshot", "stack": 1, "rarity": "common", "col": "#A67642", "icon": "slingshot", "atk": 18, "speed": 1.25, "crit": 0.14},
+		"slingshot_demogu": {"name": "Estilingue de Demogu",      "kind": "slingshot", "stack": 1, "rarity": "epic",   "col": "#E838F4", "icon": "slingshot", "atk": 46, "speed": 1.65, "crit": 0.30},
+		"staff_demogu":     {"name": "Cajado Abissal de Demogu",  "kind": "staff",     "stack": 1, "rarity": "epic",   "col": "#F042FF", "icon": "staff",     "atk": 48, "speed": 1.50, "crit": 0.22, "mana_cost": 16},
+		"shotgun_demogu":   {"name": "Escopeta Abissal de Demogu","kind": "shotgun",   "stack": 1, "rarity": "epic",   "col": "#D842E8", "icon": "shotgun",   "atk": 18, "pellets": 6, "mag": 2, "speed": 1.20, "crit": 0.20},
+		# 10 Terraria Starter Ores + Deep Abyssal DEMOGU ORE!
+		"ore_copper":     {"name": "Minerio de Cobre",      "kind": "ore",    "stack": 99, "rarity": "common",   "col": "#DF7D3E", "icon": "ore"},
+		"ore_tin":        {"name": "Minerio de Estanho",    "kind": "ore",    "stack": 99, "rarity": "common",   "col": "#B5AD86", "icon": "ore"},
+		"ore_iron":       {"name": "Minerio de Ferro",      "kind": "ore",    "stack": 99, "rarity": "uncommon", "col": "#C2C7CE", "icon": "ore"},
+		"ore_lead":       {"name": "Minerio de Chumbo",     "kind": "ore",    "stack": 99, "rarity": "uncommon", "col": "#6A7D94", "icon": "ore"},
+		"ore_silver":     {"name": "Minerio de Prata",      "kind": "ore",    "stack": 99, "rarity": "uncommon", "col": "#DCE6F2", "icon": "ore"},
+		"ore_tungsten":   {"name": "Minerio de Tungstenio", "kind": "ore",    "stack": 99, "rarity": "rare",     "col": "#8EBA9B", "icon": "ore"},
+		"ore_gold":       {"name": "Minerio de Ouro",       "kind": "ore",    "stack": 99, "rarity": "rare",     "col": "#F6CE4B", "icon": "ore"},
+		"ore_platinum":   {"name": "Minerio de Platina",    "kind": "ore",    "stack": 99, "rarity": "rare",     "col": "#CBE2FA", "icon": "ore"},
+		"ore_demonite":   {"name": "Minerio de Demonita",   "kind": "ore",    "stack": 99, "rarity": "epic",     "col": "#8A54F2", "icon": "ore"},
+		"ore_crimtane":   {"name": "Minerio de Carmim",     "kind": "ore",    "stack": 99, "rarity": "epic",     "col": "#E83C4E", "icon": "ore"},
+		"ore_demogu":     {"name": "Minerio de Demogu",     "kind": "ore",    "stack": 99, "rarity": "epic",     "col": "#E838F4", "icon": "demogu_ore"},
+		# Placeable Survival Stations, Lighting & 3D Minecart Rails!
+		"torch":          {"name": "Tocha",                 "kind": "torch",  "stack": 99, "rarity": "common",   "col": "#FF9E3A", "icon": "torch"},
+		"demogu_torch":   {"name": "Tocha de Demogu",       "kind": "torch",  "stack": 99, "rarity": "epic",     "col": "#E848FF", "icon": "demogu_torch"},
+		"campfire":       {"name": "Fogueira",              "kind": "place",  "stack": 10, "rarity": "common",   "col": "#FF762C", "icon": "campfire"},
+		"workbench":      {"name": "Bancada de Trabalho",   "kind": "place",  "stack": 10, "rarity": "uncommon", "col": "#B67C42", "icon": "workbench"},
+		"furnace":        {"name": "Fornalha",              "kind": "place",  "stack": 10, "rarity": "uncommon", "col": "#7C828C", "icon": "furnace"},
+		"anvil":          {"name": "Bigorna",               "kind": "place",  "stack": 10, "rarity": "uncommon", "col": "#687280", "icon": "anvil"},
+		"alchemy_table":  {"name": "Mesa de Alquimia",      "kind": "place",  "stack": 10, "rarity": "rare",     "col": "#9858E8", "icon": "alchemy_table"},
+		"chest":          {"name": "Bau de Madeira",        "kind": "place",  "stack": 10, "rarity": "common",   "col": "#A46E3C", "icon": "chest"},
+		"rail_item":      {"name": "Trilho de Mina",        "kind": "place",  "stack": 99, "rarity": "uncommon", "col": "#8A96A8", "icon": "rail"},
+		"minecart_item":  {"name": "Carrinho de Mina",      "kind": "place",  "stack": 5,  "rarity": "rare",     "col": "#768292", "icon": "minecart"},
 	}
 
-	# Survival, Stations, Lighting & Consumables recipes
+	# Survival, Cooking, Alchemy, Stations, Building & Special Weapon Recipes (station-gated!)
 	RECIPES = [
-		{"out": "stick",     "qty": 4, "cat": "sobrev", "req": {"wood": 1}},
-		{"out": "torch",     "qty": 4, "cat": "sobrev", "req": {"stick": 1, "coal": 1}},
-		{"out": "torch",     "qty": 3, "cat": "sobrev", "req": {"stick": 1, "gel": 1}},
-		{"out": "campfire",  "qty": 1, "cat": "sobrev", "req": {"wood": 4, "stone": 3, "coal": 2}},
-		{"out": "bread",     "qty": 1, "cat": "sobrev", "req": {"fiber": 3}},
-		{"out": "potion_hp", "qty": 1, "cat": "sobrev", "req": {"gel": 2, "mushroom": 1}},
-		{"out": "workbench", "qty": 1, "cat": "bancada", "req": {"wood": 6, "stick": 4}},
-		{"out": "furnace",   "qty": 1, "cat": "bancada", "req": {"stone": 8, "coal": 2, "wood": 2}},
-		{"out": "anvil",     "qty": 1, "cat": "bancada", "req": {"ingot_iron": 5}},
-		{"out": "chest",     "qty": 1, "cat": "bancada", "req": {"wood": 8, "ingot_iron": 1}},
+		# Basic Survival (Hand / Workbench)
+		{"out": "stick",          "qty": 4, "cat": "sobrev",   "station": "",          "req": {"wood": 1}},
+		{"out": "oak_planks",     "qty": 4, "cat": "blocos",   "station": "",          "req": {"wood": 1}},
+		{"out": "cobble_brick",   "qty": 4, "cat": "blocos",   "station": "workbench", "req": {"stone": 2}},
+		{"out": "demogu_brick",   "qty": 4, "cat": "blocos",   "station": "furnace",   "req": {"stone": 4, "demogu_shard": 1}},
+		{"out": "torch",          "qty": 4, "cat": "sobrev",   "station": "",          "req": {"stick": 1, "coal": 1}},
+		{"out": "torch",          "qty": 3, "cat": "sobrev",   "station": "",          "req": {"stick": 1, "gel": 1}},
+		{"out": "demogu_torch",   "qty": 4, "cat": "sobrev",   "station": "",          "req": {"stick": 1, "demogu_shard": 1}},
+		{"out": "campfire",       "qty": 1, "cat": "sobrev",   "station": "",          "req": {"wood": 4, "stone": 3, "coal": 2}},
+		{"out": "glass_bottle",   "qty": 3, "cat": "sobrev",   "station": "furnace",   "req": {"sand": 3, "coal": 1}},
+		{"out": "rail_item",      "qty": 8, "cat": "blocos",   "station": "anvil",     "req": {"ingot_iron": 2, "wood": 2}},
+		{"out": "minecart_item",  "qty": 1, "cat": "blocos",   "station": "anvil",     "req": {"ingot_iron": 5, "wood": 3}},
+		# Stations (Progression Gates!)
+		{"out": "workbench",      "qty": 1, "cat": "blocos",   "station": "",          "req": {"wood": 5, "stick": 4}},
+		{"out": "furnace",        "qty": 1, "cat": "blocos",   "station": "workbench", "req": {"stone": 10, "coal": 2, "wood": 2}},
+		{"out": "anvil",          "qty": 1, "cat": "blocos",   "station": "workbench", "req": {"ingot_iron": 5}},
+		{"out": "alchemy_table",  "qty": 1, "cat": "blocos",   "station": "workbench", "req": {"wood": 6, "glass_bottle": 3, "amethyst_gem": 1}},
+		{"out": "chest",          "qty": 1, "cat": "blocos",   "station": "workbench", "req": {"oak_planks": 8, "ingot_iron": 1}},
+		# Cooking & Alchemy (Furnace / Campfire / Alchemy Table)
+		{"out": "cooked_steak",   "qty": 1, "cat": "alquimia", "station": "cook",      "req": {"raw_beef": 1, "coal": 1}},
+		{"out": "roasted_bird",   "qty": 1, "cat": "alquimia", "station": "cook",      "req": {"raw_poultry": 1}},
+		{"out": "bread",          "qty": 1, "cat": "alquimia", "station": "cook",      "req": {"fiber": 3}},
+		{"out": "berry_jam",      "qty": 2, "cat": "alquimia", "station": "cook",      "req": {"apple": 2, "glass_bottle": 1}},
+		{"out": "hearty_stew",    "qty": 1, "cat": "alquimia", "station": "cook",      "req": {"cooked_steak": 1, "mushroom": 2, "apple": 1}},
+		{"out": "golden_apple",   "qty": 1, "cat": "alquimia", "station": "anvil",     "req": {"apple": 1, "ingot_gold": 3}},
+		{"out": "potion_hp",      "qty": 2, "cat": "alquimia", "station": "alchemy",   "req": {"glass_bottle": 1, "gel": 2, "mushroom": 2}},
+		{"out": "potion_swift",   "qty": 2, "cat": "alquimia", "station": "alchemy",   "req": {"glass_bottle": 1, "feather": 2, "fiber": 2}},
+		{"out": "potion_iron",    "qty": 2, "cat": "alquimia", "station": "alchemy",   "req": {"glass_bottle": 1, "ore_iron": 2, "mushroom": 1}},
+		{"out": "potion_fire_res","qty": 2, "cat": "alquimia", "station": "alchemy",   "req": {"glass_bottle": 1, "magma_stone": 1, "gel": 2}},
+		{"out": "potion_mana",    "qty": 2, "cat": "alquimia", "station": "alchemy",   "req": {"glass_bottle": 1, "amethyst_gem": 1, "gel": 1}},
+		{"out": "splash_fire",    "qty": 3, "cat": "alquimia", "station": "alchemy",   "req": {"glass_bottle": 1, "coal": 3, "gel": 2}},
+		{"out": "splash_poison",  "qty": 3, "cat": "alquimia", "station": "alchemy",   "req": {"glass_bottle": 1, "venom_gland": 2, "spider_silk": 1}},
+		{"out": "splash_heal",    "qty": 2, "cat": "alquimia", "station": "alchemy",   "req": {"potion_hp": 1, "amethyst_gem": 1}},
+		{"out": "bomb_demogu",    "qty": 3, "cat": "armas",    "station": "anvil",     "req": {"ingot_iron": 2, "coal": 3, "gel": 2}},
+		# Special Ranged, Magic & Demogu Arsenal!
+		{"out": "slingshot_wood",   "qty": 1,  "cat": "armas", "station": "workbench", "req": {"wood": 4, "fiber": 4, "leather": 1}},
+		{"out": "ammo_shell",       "qty": 12, "cat": "armas", "station": "anvil",     "req": {"ingot_copper": 1, "coal": 2, "demogu_shard": 1}},
+		{"out": "slingshot_demogu", "qty": 1,  "cat": "armas", "station": "anvil",     "req": {"ingot_demogu": 4, "spider_silk": 4, "demogu_shard": 3}},
+		{"out": "staff_demogu",     "qty": 1,  "cat": "armas", "station": "anvil",     "req": {"ingot_demogu": 5, "abyssal_core": 2, "amethyst_gem": 2}},
+		{"out": "shotgun_demogu",   "qty": 1,  "cat": "armas", "station": "anvil",     "req": {"ingot_demogu": 6, "ingot_iron": 4, "abyssal_core": 2, "wood": 3}},
 	]
 
 	for t in MATERIAL_TIERS:
@@ -118,14 +196,19 @@ static func ensure_catalog() -> void:
 		var atk: int = t[4]
 		var ppow: int = t[5]
 		var mspd: float = t[6]
-		var mat_id: String = t[7]
-		var mqty: int = t[8]
+		var crit_c: float = t[7]
+		var kb_v: float = t[8]
+		var mat_id: String = t[9]
+		var mqty: int = t[10]
+		var mstyle: String = t[11]
 
 		var craft_mat := mat_id
 		if tid != "wood" and tid != "stone":
 			var ing_id := "ingot_" + tid
-			ITEMS[ing_id] = {"name": "Barra de " + tname, "kind": "ingot", "stack": 99, "rarity": rar, "col": col, "icon": "ingot"}
-			RECIPES.append({"out": ing_id, "qty": 1, "cat": "barras", "req": {mat_id: 2, "coal": 1}})
+			var ing_icon := "demogu_ingot" if tid == "demogu" else "ingot"
+			ITEMS[ing_id] = {"name": "Barra de " + tname, "kind": "ingot", "stack": 99, "rarity": rar, "col": col, "icon": ing_icon}
+			var smelt_req := {mat_id: (3 if tid == "demogu" else 2), "coal": (2 if ppow >= 6 else 1)}
+			RECIPES.append({"out": ing_id, "qty": 1, "cat": "barras", "station": "furnace", "req": smelt_req})
 			craft_mat = ing_id
 
 		var sw_id := "sword_" + tid
@@ -133,10 +216,11 @@ static func ensure_catalog() -> void:
 		var ax_id := "axe_" + tid
 		var sh_id := "shovel_" + tid
 
-		ITEMS[sw_id] = {"name": "Espada de " + tname,   "kind": "sword",   "stack": 1, "rarity": rar, "col": col, "icon": "sword",   "atk": atk,              "power": ppow, "speed": mspd}
-		ITEMS[pk_id] = {"name": "Picareta de " + tname, "kind": "pickaxe", "stack": 1, "rarity": rar, "col": col, "icon": "pickaxe", "atk": int(atk * 0.55),  "power": ppow, "speed": mspd}
-		ITEMS[ax_id] = {"name": "Machado de " + tname,  "kind": "axe",     "stack": 1, "rarity": rar, "col": col, "icon": "axe",     "atk": int(atk * 0.80),  "power": ppow, "speed": mspd}
-		ITEMS[sh_id] = {"name": "Pa de " + tname,       "kind": "shovel",  "stack": 1, "rarity": rar, "col": col, "icon": "shovel",  "atk": int(atk * 0.45),  "power": ppow, "speed": mspd}
+		var sw_title := "Montante de " + tname if tid == "demogu" else ("Espada de " + tname)
+		ITEMS[sw_id] = {"name": sw_title,              "kind": "sword",   "stack": 1, "rarity": rar, "col": col, "icon": "sword",   "atk": atk,              "power": ppow, "speed": mspd, "crit": crit_c, "kb": kb_v, "style": mstyle}
+		ITEMS[pk_id] = {"name": "Picareta de " + tname,"kind": "pickaxe", "stack": 1, "rarity": rar, "col": col, "icon": "pickaxe", "atk": int(atk * 0.55),  "power": ppow, "speed": mspd, "crit": crit_c * 0.5, "kb": kb_v * 0.7, "style": mstyle}
+		ITEMS[ax_id] = {"name": "Machado de " + tname, "kind": "axe",     "stack": 1, "rarity": rar, "col": col, "icon": "axe",     "atk": int(atk * 0.82),  "power": ppow, "speed": mspd, "crit": crit_c * 0.75, "kb": kb_v * 0.9, "style": mstyle}
+		ITEMS[sh_id] = {"name": "Pa de " + tname,      "kind": "shovel",  "stack": 1, "rarity": rar, "col": col, "icon": "shovel",  "atk": int(atk * 0.45),  "power": ppow, "speed": mspd, "crit": crit_c * 0.4, "kb": kb_v * 0.6, "style": mstyle}
 
 		var bar_sw := mqty if (tid == "wood" or tid == "stone") else maxi(2, mqty - 1)
 		var bar_pk := mqty if (tid == "wood" or tid == "stone") else maxi(3, mqty - 1)
@@ -147,25 +231,29 @@ static func ensure_catalog() -> void:
 		var req_pk := {craft_mat: bar_pk, "stick": 3}
 		var req_ax := {craft_mat: bar_ax, "stick": 3}
 		var req_sh := {craft_mat: bar_sh, "stick": 2}
-		if ppow >= 3:
-			req_sw["fiber"] = 2
+		if ppow >= 4:
+			req_sw["leather"] = 1
 			req_pk["fiber"] = 2
+		if tid == "demogu":
+			req_sw["abyssal_core"] = 1
+			req_pk["demogu_shard"] = 3
 
-		RECIPES.append({"out": sw_id, "qty": 1, "cat": "espada",   "req": req_sw})
-		RECIPES.append({"out": pk_id, "qty": 1, "cat": "picareta", "req": req_pk})
-		RECIPES.append({"out": ax_id, "qty": 1, "cat": "machado",  "req": req_ax})
-		RECIPES.append({"out": sh_id, "qty": 1, "cat": "pa",       "req": req_sh})
+		var st_req := "workbench" if ppow <= 2 else "anvil"
+		RECIPES.append({"out": sw_id, "qty": 1, "cat": "espada",   "station": st_req, "req": req_sw})
+		RECIPES.append({"out": pk_id, "qty": 1, "cat": "picareta", "station": st_req, "req": req_pk})
+		RECIPES.append({"out": ax_id, "qty": 1, "cat": "machado",  "station": st_req, "req": req_ax})
+		RECIPES.append({"out": sh_id, "qty": 1, "cat": "pa",       "station": st_req, "req": req_sh})
 
-	# Terraria-inspired full Armor Sets (Helmet, Chestplate, Leggings, Boots) with real DEF stats!
+	# Terraria-inspired full Armor Sets (Wood -> Copper -> Iron -> Silver -> Gold -> Demonite -> Crimtane -> DEMOGU!)
 	var armor_tiers: Array = [
-		# [tid, pt_name, col, rar, mat_id, base_def]
-		["wood",     "Madeira",  "#B88952", "common",   "wood",           1],
-		["copper",   "Cobre",    "#DF7D3E", "common",   "ingot_copper",   3],
-		["iron",     "Ferro",    "#C2C7CE", "uncommon", "ingot_iron",     5],
-		["silver",   "Prata",    "#DCE6F2", "uncommon", "ingot_silver",   7],
-		["gold",     "Ouro",     "#F6CE4B", "rare",     "ingot_gold",     9],
-		["demonite", "Demonita", "#8A54F2", "epic",     "ingot_demonite", 13],
-		["crimtane", "Carmim",   "#E83C4E", "epic",     "ingot_crimtane", 15],
+		["wood",     "Madeira",  "#B88952", "common",   "wood",           1, "workbench"],
+		["copper",   "Cobre",    "#DF7D3E", "common",   "ingot_copper",   3, "workbench"],
+		["iron",     "Ferro",    "#C2C7CE", "uncommon", "ingot_iron",     5, "anvil"],
+		["silver",   "Prata",    "#DCE6F2", "uncommon", "ingot_silver",   7, "anvil"],
+		["gold",     "Ouro",     "#F6CE4B", "rare",     "ingot_gold",    10, "anvil"],
+		["demonite", "Demonita", "#8A54F2", "epic",     "ingot_demonite",14, "anvil"],
+		["crimtane", "Carmim",   "#E83C4E", "epic",     "ingot_crimtane",16, "anvil"],
+		["demogu",   "Demogu",   "#E838F4", "epic",     "ingot_demogu",  21, "anvil"],
 	]
 	for at in armor_tiers:
 		var tid: String = at[0]
@@ -174,6 +262,7 @@ static func ensure_catalog() -> void:
 		var rar: String = at[3]
 		var mat_id: String = at[4]
 		var bdef: int = at[5]
+		var ast: String = at[6]
 		var q_mul: int = 2 if tid == "wood" else 1
 
 		var helm_id := "helmet_" + tid
@@ -181,10 +270,10 @@ static func ensure_catalog() -> void:
 		var legs_id := "legs_" + tid
 		var boots_id := "boots_" + tid
 
-		ITEMS[helm_id]  = {"name": "Elmo de " + tname,     "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "helmet",     "def": bdef,                "armor_slot": 0}
+		ITEMS[helm_id]  = {"name": "Elmo de " + tname,     "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "helmet",     "def": bdef,                   "armor_slot": 0}
 		ITEMS[chest_id] = {"name": "Peitoral de " + tname, "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "chestplate", "def": bdef + maxi(1, bdef >> 1), "armor_slot": 1}
-		ITEMS[legs_id]  = {"name": "Grevas de " + tname,   "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "leggings",   "def": bdef,                "armor_slot": 2}
-		ITEMS[boots_id] = {"name": "Botas de " + tname,    "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "boots",      "def": maxi(1, bdef - 1),   "armor_slot": 3}
+		ITEMS[legs_id]  = {"name": "Grevas de " + tname,   "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "leggings",   "def": bdef,                   "armor_slot": 2}
+		ITEMS[boots_id] = {"name": "Botas de " + tname,    "kind": "armor", "stack": 1, "rarity": rar, "col": col, "icon": "boots",      "def": maxi(1, bdef - 1),      "armor_slot": 3}
 
 		var req_h := {mat_id: 4 * q_mul}
 		var req_c := {mat_id: 7 * q_mul}
@@ -194,10 +283,13 @@ static func ensure_catalog() -> void:
 			req_c["fiber"] = 3
 		elif tid == "demonite" or tid == "crimtane":
 			req_c["gel"] = 4
-		RECIPES.append({"out": helm_id,  "qty": 1, "cat": "armadura", "req": req_h})
-		RECIPES.append({"out": chest_id, "qty": 1, "cat": "armadura", "req": req_c})
-		RECIPES.append({"out": legs_id,  "qty": 1, "cat": "armadura", "req": req_l})
-		RECIPES.append({"out": boots_id, "qty": 1, "cat": "armadura", "req": req_b})
+		elif tid == "demogu":
+			req_c["abyssal_core"] = 2
+			req_h["demogu_shard"] = 2
+		RECIPES.append({"out": helm_id,  "qty": 1, "cat": "armadura", "station": ast, "req": req_h})
+		RECIPES.append({"out": chest_id, "qty": 1, "cat": "armadura", "station": ast, "req": req_c})
+		RECIPES.append({"out": legs_id,  "qty": 1, "cat": "armadura", "station": ast, "req": req_l})
+		RECIPES.append({"out": boots_id, "qty": 1, "cat": "armadura", "station": ast, "req": req_b})
 
 var account: Dictionary = {}
 var avatar: Dictionary = {}
@@ -294,30 +386,24 @@ func _init_defaults() -> void:
 
 func _init_starter_inventory() -> void:
 	ensure_catalog()
-	# Starter Terraria/Hytale adventurer kit: Tools + TORCHES for dark nights + Workbench + survival mats!
+	# Authentic Terraria survival start: humble wooden tools + torches + food — earn your Copper, Furnace, Iron, Gold & Demogu!
 	hotbar = [
-		{"id": "sword_copper",   "qty": 1},
-		{"id": "pickaxe_copper", "qty": 1},
-		{"id": "axe_copper",     "qty": 1},
-		{"id": "shovel_copper",  "qty": 1},
-		{"id": "torch",          "qty": 12},
-		{"id": "workbench",      "qty": 1},
-		{"id": "potion_hp",      "qty": 3},
-		{"id": "dirt",           "qty": 32},
-		{"id": "wood",           "qty": 24},
+		{"id": "sword_wood",   "qty": 1},
+		{"id": "pickaxe_wood", "qty": 1},
+		{"id": "axe_wood",     "qty": 1},
+		{"id": "shovel_wood",  "qty": 1},
+		{"id": "torch",        "qty": 8},
+		{"id": "apple",        "qty": 3},
+		{"id": "potion_hp",    "qty": 2},
+		{"id": "wood",         "qty": 6},
+		{"id": "stone",        "qty": 4},
 	]
 	backpack.clear()
 	for _i in range(27):
 		backpack.append(null)
-	backpack[0] = {"id": "stone",    "qty": 24}
-	backpack[1] = {"id": "stick",    "qty": 12}
-	backpack[2] = {"id": "sand",     "qty": 16}
-	backpack[3] = {"id": "coal",     "qty": 10}
-	backpack[4] = {"id": "fiber",    "qty": 8}
-	backpack[5] = {"id": "gel",      "qty": 6}
-	backpack[6] = {"id": "mushroom", "qty": 4}
-	backpack[7] = {"id": "ore_iron", "qty": 8}
-	backpack[8] = {"id": "ore_gold", "qty": 6}
+	backpack[0] = {"id": "stick",  "qty": 4}
+	backpack[1] = {"id": "coal",   "qty": 2}
+	backpack[2] = {"id": "fiber",  "qty": 4}
 	armor = [null, null, null, null]
 
 static func default_avatar() -> Dictionary:
@@ -412,15 +498,36 @@ func count_item(item_id: String) -> int:
 				total += int((s as Dictionary).get("qty", 0))
 	return total
 
-func can_craft(recipe: Dictionary) -> bool:
+static func get_station_label(st: String) -> String:
+	match st:
+		"workbench": return "Bancada"
+		"furnace":   return "Fornalha"
+		"anvil":     return "Bigorna"
+		"alchemy":   return "Mesa de Alquimia ou Bancada"
+		"cook":      return "Fornalha ou Fogueira"
+		_:           return "Maos"
+
+func has_station(st_req: String, nearby_stations: Array[String] = []) -> bool:
+	if st_req == "" or nearby_stations.has("all"):
+		return true
+	if st_req == "cook":
+		return nearby_stations.has("furnace") or nearby_stations.has("campfire")
+	if st_req == "alchemy":
+		return nearby_stations.has("alchemy_table") or nearby_stations.has("workbench")
+	return nearby_stations.has(st_req)
+
+func can_craft(recipe: Dictionary, nearby_stations: Array[String] = []) -> bool:
+	var st_req := String(recipe.get("station", ""))
+	if st_req != "" and not has_station(st_req, nearby_stations):
+		return false
 	var req: Dictionary = recipe["req"]
 	for k in req.keys():
 		if count_item(String(k)) < int(req[k]):
 			return false
 	return true
 
-func craft_recipe(recipe: Dictionary) -> bool:
-	if not can_craft(recipe):
+func craft_recipe(recipe: Dictionary, nearby_stations: Array[String] = []) -> bool:
+	if not can_craft(recipe, nearby_stations):
 		return false
 	var req: Dictionary = recipe["req"]
 	for k in req.keys():
