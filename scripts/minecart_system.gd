@@ -37,15 +37,20 @@ func setup(p_hero: RockHero, p_cm: ChunkManager, p_hud: GameHUD) -> void:
 	chunk_manager = p_cm
 	hud = p_hud
 
+	var props_tex: Texture2D = load("res://assets/textures/hytale_props_atlas.png")
 	_rail_mat = StandardMaterial3D.new()
+	_rail_mat.albedo_texture = props_tex
+	_rail_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_rail_mat.vertex_color_use_as_albedo = true
-	_rail_mat.roughness = 0.52
-	_rail_mat.metallic = 0.35
+	_rail_mat.roughness = 0.78
+	_rail_mat.metallic = 0.08
 
 	_cart_mat = StandardMaterial3D.new()
+	_cart_mat.albedo_texture = props_tex
+	_cart_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_cart_mat.vertex_color_use_as_albedo = true
-	_cart_mat.roughness = 0.62
-	_cart_mat.metallic = 0.28
+	_cart_mat.roughness = 0.82
+	_cart_mat.metallic = 0.06
 
 	_glow_mat = StandardMaterial3D.new()
 	_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -259,35 +264,35 @@ func _build_minecart_node() -> Dictionary:
 	body_pivot.name = "BodyPivot"
 	root.add_child(body_pivot)
 
-	# Sculpted Riveted Iron + Oak 3D Terraria Minecart Tub!
+	# Sculpted Riveted Iron + Honey Oak 3D Terraria Minecart Tub mapped onto hytale_props_atlas.png!
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var iron_dark := Color("#464E5C")
-	var iron_rim := Color("#8894A8")
-	var oak_side := Color("#7C5230")
-	var brass := Color("#E8B848")
+	var iron_dark := Color(0.86, 0.90, 0.96)
+	var iron_rim := Color(1.04, 1.08, 1.14)
+	var oak_side := Color(1.02, 0.96, 0.90)
+	var brass := Color(1.08, 0.96, 0.72)
 
 	# Heavy undercarriage chassis frame + floor deck
-	_add_box_st(st, Vector3(0.0, 0.28, 0.0), Vector3(0.96, 0.12, 1.44), iron_dark)
-	_add_box_st(st, Vector3(0.0, 0.35, 0.0), Vector3(0.92, 0.06, 1.38), oak_side)
+	_add_box_st(st, Vector3(0.0, 0.28, 0.0), Vector3(0.96, 0.12, 1.44), iron_dark, 1, 0)
+	_add_box_st(st, Vector3(0.0, 0.35, 0.0), Vector3(0.92, 0.06, 1.38), oak_side, 2, 0)
 	# Hollow 4-sided cart tub walls (player sits comfortably INSIDE!)
-	_add_box_st(st, Vector3(-0.46, 0.64, 0.0), Vector3(0.10, 0.56, 1.42), oak_side)
-	_add_box_st(st, Vector3( 0.46, 0.64, 0.0), Vector3(0.10, 0.56, 1.42), oak_side)
-	_add_box_st(st, Vector3(0.0, 0.64, -0.68), Vector3(0.98, 0.56, 0.10), oak_side) # Front nose
-	_add_box_st(st, Vector3(0.0, 0.64,  0.68), Vector3(0.98, 0.56, 0.10), oak_side) # Back wall
+	_add_box_st(st, Vector3(-0.46, 0.64, 0.0), Vector3(0.10, 0.56, 1.42), oak_side, 2, 0)
+	_add_box_st(st, Vector3( 0.46, 0.64, 0.0), Vector3(0.10, 0.56, 1.42), oak_side, 2, 0)
+	_add_box_st(st, Vector3(0.0, 0.64, -0.68), Vector3(0.98, 0.56, 0.10), oak_side, 2, 0) # Front nose
+	_add_box_st(st, Vector3(0.0, 0.64,  0.68), Vector3(0.98, 0.56, 0.10), oak_side, 2, 0) # Back wall
 	# Reinforced iron top lip & corner straps + brass rivets!
-	_add_box_st(st, Vector3(-0.48, 0.94, 0.0), Vector3(0.14, 0.08, 1.50), iron_rim)
-	_add_box_st(st, Vector3( 0.48, 0.94, 0.0), Vector3(0.14, 0.08, 1.50), iron_rim)
-	_add_box_st(st, Vector3(0.0, 0.94, -0.70), Vector3(1.06, 0.08, 0.14), iron_rim)
-	_add_box_st(st, Vector3(0.0, 0.94,  0.70), Vector3(1.06, 0.08, 0.14), iron_rim)
+	_add_box_st(st, Vector3(-0.48, 0.94, 0.0), Vector3(0.14, 0.08, 1.50), iron_rim, 1, 0)
+	_add_box_st(st, Vector3( 0.48, 0.94, 0.0), Vector3(0.14, 0.08, 1.50), iron_rim, 1, 0)
+	_add_box_st(st, Vector3(0.0, 0.94, -0.70), Vector3(1.06, 0.08, 0.14), iron_rim, 1, 0)
+	_add_box_st(st, Vector3(0.0, 0.94,  0.70), Vector3(1.06, 0.08, 0.14), iron_rim, 1, 0)
 	for cx in [-0.47, 0.47]:
 		for cz in [-0.66, 0.0, 0.66]:
-			_add_box_st(st, Vector3(cx, 0.64, cz), Vector3(0.13, 0.58, 0.09), iron_dark)
+			_add_box_st(st, Vector3(cx, 0.64, cz), Vector3(0.13, 0.58, 0.09), iron_dark, 1, 0)
 	# Front iron bumper & brass headlamp housing!
-	_add_box_st(st, Vector3(0.0, 0.34, -0.78), Vector3(0.86, 0.14, 0.12), iron_rim)
-	_add_box_st(st, Vector3(0.0, 0.78, -0.76), Vector3(0.24, 0.22, 0.16), brass)
-	# Internal padded leather seat bench
-	_add_box_st(st, Vector3(0.0, 0.45, 0.14), Vector3(0.76, 0.14, 0.44), Color("#5E3824"))
+	_add_box_st(st, Vector3(0.0, 0.34, -0.78), Vector3(0.86, 0.14, 0.12), iron_rim, 1, 0)
+	_add_box_st(st, Vector3(0.0, 0.78, -0.76), Vector3(0.24, 0.22, 0.16), brass, 1, 1)
+	# Internal dark walnut bench seat
+	_add_box_st(st, Vector3(0.0, 0.45, 0.14), Vector3(0.76, 0.14, 0.44), Color(0.96, 0.88, 0.80), 3, 0)
 
 	var bmi := MeshInstance3D.new()
 	bmi.mesh = st.commit()
@@ -616,10 +621,26 @@ static func _sample_track_arrays(pts: Array[Vector3], cum: Array[float], total: 
 	var up := right.cross(fwd).normalized()
 	return {"pos": pos, "fwd": fwd, "up": up}
 
-static func _add_box_st(st: SurfaceTool, c: Vector3, sz: Vector3, col: Color) -> void:
-	_add_oriented_box(st, c, Vector3.RIGHT, Vector3.UP, Vector3.FORWARD, sz, col)
+static func _add_box_st(st: SurfaceTool, c: Vector3, sz: Vector3, col: Color, acol := 1, arow := 0) -> void:
+	_add_oriented_box(st, c, Vector3.RIGHT, Vector3.UP, Vector3.FORWARD, sz, col, acol, arow)
 
-static func _add_oriented_box(st: SurfaceTool, c: Vector3, rx: Vector3, ry: Vector3, rz: Vector3, sz: Vector3, col: Color) -> void:
+static func _add_oriented_box(st: SurfaceTool, c: Vector3, rx: Vector3, ry: Vector3, rz: Vector3, sz: Vector3, col: Color, acol := -1, arow := 0) -> void:
+	var tc := acol
+	var tr := arow
+	if tc < 0:
+		# Auto-pick Honey Oak (2,0) for warm wood tints, Forged Iron (1,0) for steel/grey, Terracotta/Brass (1,1) for gold/red
+		if col.r > col.b + 0.14 and col.g > 0.28 and col.g < 0.72:
+			tc = 2; tr = 0
+		elif col.r > 0.75 and col.g > 0.62 and col.b < 0.45:
+			tc = 1; tr = 1
+		else:
+			tc = 1; tr = 0
+	var pad_u := 1.5 / 512.0
+	var pad_v := 1.5 / 256.0
+	var u0 := float(tc) * 0.25 + pad_u
+	var u1 := float(tc + 1) * 0.25 - pad_u
+	var v0 := float(tr) * 0.50 + pad_v
+	var v1 := float(tr + 1) * 0.50 - pad_v
 	var hx := sz.x * 0.5; var hy := sz.y * 0.5; var hz := sz.z * 0.5
 	var b := Basis(rx, ry, rz)
 	var faces := [
@@ -637,8 +658,16 @@ static func _add_oriented_box(st: SurfaceTool, c: Vector3, rx: Vector3, ry: Vect
 		var p0 := c + b * (f[1] as Vector3); var p1 := c + b * (f[2] as Vector3)
 		var p2 := c + b * (f[3] as Vector3); var p3 := c + b * (f[4] as Vector3)
 		if (p1 - p0).cross(p2 - p0).dot(n) <= 0.0:
-			st.add_vertex(p0); st.add_vertex(p1); st.add_vertex(p2)
-			st.add_vertex(p0); st.add_vertex(p2); st.add_vertex(p3)
+			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
+			st.set_uv(Vector2(u1, v1)); st.add_vertex(p1)
+			st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
+			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
+			st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
+			st.set_uv(Vector2(u0, v0)); st.add_vertex(p3)
 		else:
-			st.add_vertex(p0); st.add_vertex(p2); st.add_vertex(p1)
-			st.add_vertex(p0); st.add_vertex(p3); st.add_vertex(p2)
+			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
+			st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
+			st.set_uv(Vector2(u1, v1)); st.add_vertex(p1)
+			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
+			st.set_uv(Vector2(u0, v0)); st.add_vertex(p3)
+			st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)

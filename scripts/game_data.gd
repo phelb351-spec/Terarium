@@ -85,6 +85,8 @@ static func ensure_catalog() -> void:
 		"abyssal_core":   {"name": "Nucleo Abissal",        "kind": "mat",    "stack": 30, "rarity": "epic",     "col": "#FF48E8", "icon": "abyssal_core"},
 		"ammo_shell":     {"name": "Cartucho Abissal",      "kind": "ammo",   "stack": 99, "rarity": "rare",     "col": "#E8A63A", "icon": "shell"},
 		"gold_coin":      {"name": "Moeda de Ouro",         "kind": "mat",    "stack": 999,"rarity": "uncommon", "col": "#F6CE4B", "icon": "coin"},
+		"coin_silver":    {"name": "Moeda de Prata",        "kind": "mat",    "stack": 999,"rarity": "common",   "col": "#D8E4F0", "icon": "coin"},
+		"coin_copper":    {"name": "Moeda de Cobre",        "kind": "mat",    "stack": 999,"rarity": "common",   "col": "#DF8648", "icon": "coin"},
 		"ruby_gem":       {"name": "Rubi Bruto",            "kind": "mat",    "stack": 99, "rarity": "rare",     "col": "#F03854", "icon": "gem"},
 		"amethyst_gem":   {"name": "Ametista Luminosa",     "kind": "mat",    "stack": 99, "rarity": "rare",     "col": "#B858F8", "icon": "gem"},
 		# New Citadel & Construction Blocks
@@ -93,16 +95,16 @@ static func ensure_catalog() -> void:
 		"magma_stone":    {"name": "Rocha de Magma",        "kind": "block",  "stack": 99, "rarity": "rare",     "col": "#F86C24", "icon": "magma_stone"},
 		"citadel_pillar": {"name": "Pilar da Cidadela",     "kind": "block",  "stack": 99, "rarity": "epic",     "col": "#7C3CA8", "icon": "demogu_brick"},
 		# Foods (Raw + Cooked via Furnace/Campfire!)
-		"mushroom":       {"name": "Cogumelo Vermelho",     "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D84238", "icon": "mushroom", "heal": 14},
-		"apple":          {"name": "Maca Silvestre",        "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D84838", "icon": "apple",    "heal": 18},
-		"raw_beef":       {"name": "Carne Crua de Vaca",    "kind": "food",   "stack": 30, "rarity": "common",   "col": "#C8484A", "icon": "meat_raw", "heal": 10},
-		"cooked_steak":   {"name": "Bife Assado",           "kind": "food",   "stack": 30, "rarity": "uncommon", "col": "#9C4E28", "icon": "steak",    "heal": 46, "stamina": 35, "buff": "well_fed", "buff_dur": 40.0},
-		"raw_poultry":    {"name": "Ave Crua",              "kind": "food",   "stack": 30, "rarity": "common",   "col": "#E4A898", "icon": "meat_raw", "heal": 8},
-		"roasted_bird":   {"name": "Ave Assada",            "kind": "food",   "stack": 30, "rarity": "common",   "col": "#C47634", "icon": "steak",    "heal": 32, "stamina": 25},
-		"bread":          {"name": "Pao Assado",            "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D8A252", "icon": "bread",    "heal": 28, "stamina": 20},
-		"berry_jam":      {"name": "Geleia de Frutas",      "kind": "food",   "stack": 30, "rarity": "uncommon", "col": "#C82858", "icon": "jam",      "heal": 26, "stamina": 45},
-		"hearty_stew":    {"name": "Ensopado do Explorador","kind": "food",   "stack": 20, "rarity": "rare",     "col": "#D47832", "icon": "stew",     "heal": 68, "stamina": 60, "buff": "regen", "buff_dur": 22.0},
-		"golden_apple":   {"name": "Maca Dourada",          "kind": "food",   "stack": 16, "rarity": "epic",     "col": "#F8D246", "icon": "golden_apple", "heal": 85, "stamina": 80, "buff": "ironskin", "buff_dur": 25.0},
+		"mushroom":       {"name": "Cogumelo Vermelho",     "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D84238", "icon": "mushroom", "heal": 14, "hunger": 14},
+		"apple":          {"name": "Maca Silvestre",        "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D84838", "icon": "apple",    "heal": 18, "hunger": 20},
+		"raw_beef":       {"name": "Carne Crua de Vaca",    "kind": "food",   "stack": 30, "rarity": "common",   "col": "#C8484A", "icon": "meat_raw", "heal": 10, "hunger": 16},
+		"cooked_steak":   {"name": "Bife Assado",           "kind": "food",   "stack": 30, "rarity": "uncommon", "col": "#9C4E28", "icon": "steak",    "heal": 46, "hunger": 50, "stamina": 35, "buff": "well_fed", "buff_dur": 45.0},
+		"raw_poultry":    {"name": "Ave Crua",              "kind": "food",   "stack": 30, "rarity": "common",   "col": "#E4A898", "icon": "meat_raw", "heal": 8,  "hunger": 14},
+		"roasted_bird":   {"name": "Ave Assada",            "kind": "food",   "stack": 30, "rarity": "common",   "col": "#C47634", "icon": "steak",    "heal": 32, "hunger": 40, "stamina": 25},
+		"bread":          {"name": "Pao Assado",            "kind": "food",   "stack": 30, "rarity": "common",   "col": "#D8A252", "icon": "bread",    "heal": 28, "hunger": 34, "stamina": 20},
+		"berry_jam":      {"name": "Geleia de Frutas",      "kind": "food",   "stack": 30, "rarity": "uncommon", "col": "#C82858", "icon": "jam",      "heal": 26, "hunger": 28, "stamina": 45},
+		"hearty_stew":    {"name": "Ensopado do Explorador","kind": "food",   "stack": 20, "rarity": "rare",     "col": "#D47832", "icon": "stew",     "heal": 68, "hunger": 70, "stamina": 60, "buff": "regen", "buff_dur": 22.0},
+		"golden_apple":   {"name": "Maca Dourada",          "kind": "food",   "stack": 16, "rarity": "epic",     "col": "#F8D246", "icon": "golden_apple", "heal": 85, "hunger": 85, "stamina": 80, "buff": "ironskin", "buff_dur": 25.0},
 		# Drinkable Potions (1P Drinking animation + Buffs!)
 		"potion_hp":      {"name": "Pocao de Vida",         "kind": "potion", "stack": 20, "rarity": "uncommon", "col": "#F03E58", "icon": "potion",   "heal": 55},
 		"potion_swift":   {"name": "Pocao de Velocidade",   "kind": "potion", "stack": 20, "rarity": "uncommon", "col": "#38D4F8", "icon": "potion",   "buff": "swiftness", "buff_dur": 28.0},
@@ -370,8 +372,8 @@ func _init_defaults() -> void:
 	]
 	active_world_id = "w_default_1"
 	settings = {
-		"shadows": true,
-		"render_dist": 5,
+		"shadows": not OS.has_feature("mobile"),
+		"render_dist": 3,
 		"fov": 60.0,
 		"sensitivity": 1.0,
 		"auto_climb": true,

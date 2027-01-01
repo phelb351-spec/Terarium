@@ -75,7 +75,7 @@ func run(ctx: WorldGenContext, chunk: ChunkData, col: ColumnCache, caves: Stage1
 			var h_n: float = col.get_surface_y(lx, maxi(lz - 1, 0))
 			var h_s: float = col.get_surface_y(lx, mini(lz + 1, 15))
 			var slope: float = maxf(absf(h_r - h_l), absf(h_s - h_n)) * 0.5
-			var steep_cliff: bool = slope > 1.85
+			var steep_cliff: bool = slope > 1.32
 
 			# Scan top-to-bottom within chunk to track SpaceAndDepth cleanly!
 			var depth_into_floor: int = 0

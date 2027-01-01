@@ -17,6 +17,9 @@ extends CharacterBody3D
 
 signal dashed(world_pos: Vector3)
 signal vitals_changed(hp: float, max_hp: float, stamina: float, max_stamina: float)
+signal hunger_changed(hunger: float, max_hunger: float)
+signal hero_died(reason: String)
+signal underwater_changed(is_underwater: bool)
 signal state_label_changed(state_text: String)
 signal melee_attack_executed(origin: Vector3, forward: Vector3, dmg_mult: float, reach: float, combo_step: int, knockback: float)
 signal mine_action_requested(origin: Vector3, forward: Vector3)
@@ -70,6 +73,8 @@ var fp_swing_dur := 0.30
 # 7=shotgun_fire, 8=shotgun_reload(break-open+eject+load2+snap!), 9=staff_cast, 10=slingshot_fire, 11=drink, 12=throw
 var fp_swing_kind := 0
 var _fp_hitstop_t := 0.0
+var qa_freeze_swing := false
+var _fp_tool_base_basis := Basis.IDENTITY
 var fp_bob_phase := 0.0
 var _step_phase := 0.0
 var _land_dip := 0.0
@@ -100,11 +105,19 @@ var auto_climb_enabled := true
 var fly_mode := false
 var controls_locked := false # Locked while inside Menu / Avatar Creator / Inventory
 
-# Player Vitals, Active Potion/Food Buffs & Combat State
+# Player Vitals, Survival Hunger, Campfire Respawn & Synced Melee State
 var hp := 100.0
 var max_hp := 100.0
 var stamina := 100.0
 var max_stamina := 100.0
+var hunger := 100.0
+var max_hunger := 100.0
+var is_dead := false
+var has_campfire_respawn := false
+var respawn_pos := Vector3.ZERO
+var _starve_tick_t := 0.0
+var _was_underwater := false
+var _pending_melee: Dictionary = {} # Fires melee hit on EXACT active swing frame (u >= 0.28)!
 var active_buffs: Dictionary = {} # buff_id -> remaining_seconds
 var _lava_burn_cd := 0.0
 var _stamina_regen_delay := 0.0
@@ -635,6 +648,7 @@ func _rebuild_fp_tool() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fp_tool_holder.add_child(mi)
 	_add_fp_occluder(fp_tool_holder, tool_mesh, Vector3.ZERO, mi.scale)
+	_fp_tool_base_basis = fp_tool_holder.basis
 
 func _build_particles() -> void:
 	var dm := StandardMaterial3D.new()
@@ -843,28 +857,54 @@ func request_attack(continuous_mine := false) -> void:
 		return
 	_combo_step = (_combo_step % 3) + 1
 	_combo_reset_t = 0.96
-	_attack_cd = 0.36 if _combo_step == 3 else 0.25
+	_attack_cd = 0.38 if _combo_step == 3 else 0.27
 	var aim := get_aim_origin_and_dir()
 	var orig: Vector3 = aim[0]
 	var fwd: Vector3 = aim[1]
 	if not first_person:
 		_facing_yaw = atan2(fwd.x, fwd.z)
+	# Subtle grounded footwork step on Hit 3 only — NEVER shoves player awkwardly past mobs!
 	var step_dir := Vector3(fwd.x, 0.0, fwd.z)
-	if step_dir.length_squared() > 0.001 and is_sword:
-		_knock_vel += step_dir.normalized() * (3.2 if _combo_step == 3 else 1.5)
-	_cam_shake = maxf(_cam_shake, 0.22 if _combo_step == 3 else 0.10)
-	var mult := 1.8 if _combo_step == 3 else 1.0
-	var kb := float(info.get("kb", 4.2)) * (1.85 if _combo_step == 3 else 1.0)
+	if step_dir.length_squared() > 0.001 and is_sword and _combo_step == 3:
+		_knock_vel += step_dir.normalized() * 0.85
+	hunger = maxf(0.0, hunger - (0.35 if is_sword else 0.20))
+	_cam_shake = maxf(_cam_shake, 0.16 if _combo_step == 3 else 0.07)
+	var mult := 1.75 if _combo_step == 3 else 1.0
+	var kb := float(info.get("kb", 4.2)) * (1.75 if _combo_step == 3 else 1.0)
 	var trail_c := _get_sword_arc_color(_combo_step)
-	var sw_dur := 0.38 if _combo_step == 3 else (0.32 if _combo_step == 2 else 0.30)
+	var sw_dur := 0.42 if _combo_step == 3 else (0.34 if _combo_step == 2 else 0.32)
 	trigger_fp_swing(_combo_step if is_sword else 4, sw_dur if is_sword else 0.26, trail_c)
 	if is_sword:
 		avatar.trigger_attack(_combo_step, trail_c)
 	else:
 		avatar.trigger_mine_swing()
-	melee_attack_executed.emit(orig, fwd, mult, 4.1 if _equipped_mesh_id.ends_with("_demogu") else (3.6 if is_sword else 3.0), _combo_step, kb)
+	# Arm hit detection to fire right when the blade sweeps across the crosshair (u >= 0.28 / 0.34)!
+	_pending_melee = {
+		"armed": true,
+		"trigger_u": 0.34 if _combo_step == 3 else 0.28,
+		"fallback_t": sw_dur * (0.34 if _combo_step == 3 else 0.28),
+		"mult": mult,
+		"reach": 4.2 if _equipped_mesh_id.ends_with("_demogu") else (3.7 if is_sword else 3.0),
+		"combo": _combo_step,
+		"kb": kb,
+		"is_sword": is_sword,
+	}
 	if not is_sword:
 		mine_action_requested.emit(orig, fwd)
+
+func _fire_pending_melee() -> void:
+	if not bool(_pending_melee.get("armed", false)):
+		return
+	_pending_melee["armed"] = false
+	var aim := get_aim_origin_and_dir()
+	melee_attack_executed.emit(
+		aim[0] as Vector3,
+		aim[1] as Vector3,
+		float(_pending_melee.get("mult", 1.0)),
+		float(_pending_melee.get("reach", 3.6)),
+		int(_pending_melee.get("combo", 1)),
+		float(_pending_melee.get("kb", 4.0))
+	)
 
 func request_use_place() -> void:
 	if controls_locked:
@@ -915,6 +955,11 @@ func _is_voxel_fluid_at(wx: int, wy: int, wz: int) -> bool:
 		return VoxelIds.is_fluid(int(world_ref.call("get_voxel_world", wx, wy, wz)))
 	return false
 
+func _is_voxel_water_at(wx: int, wy: int, wz: int) -> bool:
+	if world_ref != null and world_ref.has_method("get_voxel_world"):
+		return int(world_ref.call("get_voxel_world", wx, wy, wz)) == VoxelIds.WATER
+	return false
+
 func _is_in_lava_at(pos: Vector3) -> bool:
 	if world_ref != null and world_ref.has_method("get_voxel_world"):
 		var v0 := int(world_ref.call("get_voxel_world", floori(pos.x), floori(pos.y + 0.25), floori(pos.z)))
@@ -959,11 +1004,36 @@ func _physics_process(delta: float) -> void:
 	_land_dip_vel += spring_f * delta
 	_land_dip = clampf(_land_dip + _land_dip_vel * delta, -0.22, 0.06)
 
-	if controls_locked:
+	if controls_locked or is_dead:
 		velocity = Vector3.ZERO
-		if avatar != null:
+		if avatar != null and not is_dead:
 			avatar.update_animation("preview", 0.0, delta)
 		return
+
+	# Fire synced melee hit in 3rd-person (or fallback if 1P swing ended)
+	if bool(_pending_melee.get("armed", false)):
+		_pending_melee["fallback_t"] = float(_pending_melee.get("fallback_t", 0.0)) - delta
+		if (not first_person or fp_swing_t <= 0.0) and float(_pending_melee["fallback_t"]) <= 0.0:
+			_fire_pending_melee()
+
+	# Survival Hunger tick (only during active survival gameplay, gentle fair drain!)
+	if not fly_mode:
+		var h_spd_cur := Vector2(velocity.x, velocity.z).length()
+		var h_drain := 0.035
+		if h_spd_cur > 5.8:
+			h_drain = 0.28
+		elif h_spd_cur > 0.35:
+			h_drain = 0.11
+		hunger = maxf(0.0, hunger - h_drain * delta)
+		if hunger >= 80.0 and hp < max_hp and not has_buff("regen"):
+			hp = minf(max_hp, hp + delta * 1.15)
+		elif hunger <= 0.0:
+			_starve_tick_t += delta
+			if _starve_tick_t >= 2.2:
+				_starve_tick_t = 0.0
+				take_damage(3, "Fome")
+		else:
+			_starve_tick_t = 0.0
 
 	# Lava hazard check (mitigated completely by Potion Anti-Lava!)
 	if not fly_mode and not riding_cart and _is_in_lava_at(position) and _lava_burn_cd <= 0.0:
@@ -990,11 +1060,12 @@ func _physics_process(delta: float) -> void:
 			avatar.set_blocking(block_held)
 			avatar.update_animation("sit", 0.0, delta)
 		vitals_changed.emit(hp, max_hp, stamina, max_stamina)
+		hunger_changed.emit(hunger, max_hunger)
 		return
 
 	var kb := _read_keyboard_input()
 	var inp := move_input if move_input.length() > 0.05 else kb
-	var want_sprint := (sprint_held or Input.is_key_pressed(KEY_SHIFT) or move_input.length() > 0.86) and not crouch_held and stamina > 4.0
+	var want_sprint := (sprint_held or Input.is_key_pressed(KEY_SHIFT) or move_input.length() > 0.86) and not crouch_held and stamina > 4.0 and hunger > 12.0
 	var want_crouch := crouch_held or Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL)
 	var sea := float(WorldGenContext.SEA_LEVEL)
 
@@ -1038,7 +1109,13 @@ func _physics_process(delta: float) -> void:
 	# --- 3. TRUE 3D VOXEL GROUND / AIR / CAVE / SWIM / ROLL MOVEMENT ---
 	else:
 		_climbing = false
-		var in_water := _is_voxel_fluid_at(floori(position.x), floori(position.y + 0.55), floori(position.z))
+		var feet_water := _is_voxel_water_at(floori(position.x), floori(position.y + 0.18), floori(position.z))
+		var waist_water := _is_voxel_water_at(floori(position.x), floori(position.y + 0.65), floori(position.z))
+		var head_water := _is_voxel_water_at(floori(position.x), floori(position.y + 1.52), floori(position.z))
+		var in_water := waist_water or (feet_water and head_water)
+		if head_water != _was_underwater:
+			_was_underwater = head_water
+			underwater_changed.emit(head_water)
 		var on_ground := (not in_water) and is_on_floor_voxel()
 
 		if on_ground:
@@ -1055,10 +1132,11 @@ func _physics_process(delta: float) -> void:
 		else:
 			var tgt_spd := (CROUCH_SPEED if want_crouch else (SPRINT_SPEED if want_sprint else WALK_SPEED)) * get_buff_speed_mult()
 			if in_water:
-				tgt_spd = WALK_SPEED * 0.78
+				tgt_spd = (WALK_SPEED * 0.92 if want_sprint else WALK_SPEED * 0.72) * get_buff_speed_mult()
+			elif feet_water:
+				tgt_spd *= 0.86
 			var has_wish := wish_dir.length() > 0.08
-			# Crisp grounded acceleration (24) & high stop friction (38) -> ZERO icy sliding!
-			var accel := (24.0 if has_wish else 38.0) if on_ground else 6.5
+			var accel := (24.0 if has_wish else 38.0) if on_ground else (9.5 if in_water else 6.5)
 			var ak := 1.0 - exp(-accel * delta)
 			velocity.x = lerpf(velocity.x, wish_dir.x * tgt_spd, ak)
 			velocity.z = lerpf(velocity.z, wish_dir.z * tgt_spd, ak)
@@ -1100,7 +1178,6 @@ func _physics_process(delta: float) -> void:
 			position.z = pushed.z
 
 		# Intentional Jump-Mantle ONLY: requires Jump pressed + forward push + NOT looking steeply down!
-		# Never hijacks mining/digging holes straight down!
 		var want_mantle := (_jump_buf_t > 0.0 or Input.is_key_pressed(KEY_SPACE)) and cam_pitch > -0.58
 		if blocked_xz and not in_water and auto_climb_enabled and want_mantle and wish_dir.length() > 0.35 and _roll_t <= 0.0:
 			var probe_n := wish_dir.normalized()
@@ -1120,16 +1197,32 @@ func _physics_process(delta: float) -> void:
 					_jump_buf_t = 0.0
 					_start_mantle(Vector3(float(px_i) + 0.5, float(ledge_y), float(pz_i) + 0.5))
 
-		# Vertical physics with true voxel floor & ceiling collision!
+		# Vertical physics with true voxel floor & ceiling collision (WORKS IN AIR AND CRYSTAL WATER!)
 		if not _mantling:
 			if in_water:
-				velocity.y = lerpf(velocity.y, 0.0, 1.0 - exp(-8.0 * delta))
-				if Input.is_key_pressed(KEY_SPACE) or _jump_buf_t > 0.0:
+				_was_airborne = false
+				var jump_pressed_w := Input.is_key_pressed(KEY_SPACE) or _jump_buf_t > 0.0
+				var near_surface := (not head_water) and (position.y >= sea - 1.35)
+				if jump_pressed_w:
 					_jump_buf_t = 0.0
-					velocity.y = 4.2
-				elif position.y < sea - 1.1:
-					position.y = lerpf(position.y, sea - 0.8, 1.0 - exp(-4.0 * delta))
-				position.y += velocity.y * delta
+					if near_surface and (blocked_xz or not _is_voxel_water_at(floori(position.x), floori(position.y + 1.25), floori(position.z))):
+						# Effortless shore-vault hop cleanly onto 1-block riverbanks!
+						velocity.y = 8.4
+					else:
+						velocity.y = lerpf(velocity.y, 4.8, 1.0 - exp(-10.0 * delta))
+				elif want_crouch or (wish_dir.length() > 0.25 and cam_pitch < -0.42):
+					# Free 3D underwater diving!
+					velocity.y = lerpf(velocity.y, -4.0, 1.0 - exp(-9.0 * delta))
+				else:
+					# Gentle natural buoyancy keeping head above ripples when relaxing at surface
+					var target_vy := -0.45 if head_water else (0.55 if position.y < sea - 0.92 else -0.35)
+					velocity.y = lerpf(velocity.y, target_vy, 1.0 - exp(-6.0 * delta))
+				var dy_w := velocity.y * delta
+				var try_yw := Vector3(position.x, position.y + dy_w, position.z)
+				if not _collides_voxel_aabb(try_yw):
+					position.y = try_yw.y
+				else:
+					velocity.y = 0.0
 				anim_state = "swim"
 			else:
 				if _jump_buf_t > 0.0 and _coyote_t > 0.0:
@@ -1164,7 +1257,7 @@ func _physics_process(delta: float) -> void:
 								avatar.trigger_land_squash(clampf(drop / 4.2, 0.35, 1.0))
 							if drop > 1.3 and dust_particles != null:
 								dust_particles.emitting = true
-							if drop > 5.0:
+							if drop > 5.0 and not feet_water:
 								var fall_dmg := int(round((drop - 4.4) * 8.0))
 								if _roll_t > 0.0:
 									fall_dmg = int(round(fall_dmg * 0.45))
@@ -1218,9 +1311,9 @@ func _physics_process(delta: float) -> void:
 
 		var hspd_now := Vector2(velocity.x, velocity.z).length()
 		dust_particles.emitting = (anim_state == "sprint" or anim_state == "roll") and not in_water
-		splash_particles.emitting = in_water and hspd_now > 1.0
+		splash_particles.emitting = (in_water or feet_water) and hspd_now > 0.85
 
-	# Combat timers & stamina regeneration
+	# Combat timers & stamina regeneration (halved when starving!)
 	_invuln_t = maxf(0.0, _invuln_t - delta)
 	_attack_cd = maxf(0.0, _attack_cd - delta)
 	_cam_shake = maxf(0.0, _cam_shake - delta * 2.8)
@@ -1229,7 +1322,8 @@ func _physics_process(delta: float) -> void:
 		if _combo_reset_t <= 0.0:
 			_combo_step = 0
 	if _stamina_regen_delay <= 0.0 and not block_held and stamina < max_stamina:
-		stamina = minf(max_stamina, stamina + 24.0 * delta)
+		var st_rate := 11.0 if hunger <= 15.0 else 24.0
+		stamina = minf(max_stamina, stamina + st_rate * delta)
 
 	# Update visual pivot, HytaleAvatar animations, shadow disc & camera!
 	visual_pivot.rotation.y = _facing_yaw
@@ -1248,6 +1342,7 @@ func _physics_process(delta: float) -> void:
 	_update_fp_viewmodel(delta, Vector2(velocity.x, velocity.z).length(), anim_state)
 	_update_camera_transform()
 	vitals_changed.emit(hp, max_hp, stamina, max_stamina)
+	hunger_changed.emit(hunger, max_hunger)
 	if anim_state != _last_state:
 		_last_state = anim_state
 		state_label_changed.emit(anim_state)
@@ -1282,57 +1377,71 @@ func _update_fp_viewmodel(delta: float, hspd: float, anim_state: String) -> void
 
 	var sw_pos := Vector3.ZERO
 	var sw_rot := Vector3.ZERO
+	var wrist_rot := Vector3.ZERO
 	var show_arc := false
 
 	if fp_swing_t > 0.0:
-		if _fp_hitstop_t > 0.0:
-			_fp_hitstop_t = maxf(0.0, _fp_hitstop_t - delta)
-		else:
-			fp_swing_t = maxf(0.0, fp_swing_t - delta)
+		if not qa_freeze_swing:
+			if _fp_hitstop_t > 0.0:
+				_fp_hitstop_t = maxf(0.0, _fp_hitstop_t - delta)
+			else:
+				fp_swing_t = maxf(0.0, fp_swing_t - delta)
 		var u := clampf(1.0 - (fp_swing_t / maxf(fp_swing_dur, 0.01)), 0.0, 1.0)
 
+		# Fire synced melee hit EXACTLY as the blade cuts through the crosshair!
+		if bool(_pending_melee.get("armed", false)) and u >= float(_pending_melee.get("trigger_u", 0.28)):
+			_fire_pending_melee()
+
 		match fp_swing_kind:
-			1: # Hytale Hit 1: Right-High Windup -> Explosive Horizontal R->L Cleave -> Follow-Through!
-				var wp := Vector3(0.16, 0.08, 0.04);  var wr := Vector3(-0.10, -0.52, -0.42)
-				var sp := Vector3(-0.62, -0.09, -0.24); var sr := Vector3(-0.48, 1.38, -1.28)
-				if u < 0.20:
-					var k := _ease_out_cubic(u / 0.20)
-					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k)
+			1: # TRUE HYTALE HIT 1: Forearm stays grounded down-right, Wrist lays blade flat horizontal & sweeps R->L across crosshair!
+				var wp := Vector3(0.22, 0.04, 0.06);    var wr := Vector3(0.06, -0.44, 0.16);   var ww := Vector3(-0.78, -0.30, 0.96)
+				var mp := Vector3(-0.18, 0.04, -0.22);  var mr := Vector3(-0.10, 0.18, 0.24);   var mw := Vector3(-0.92, 0.28, 1.12)
+				var sp := Vector3(-0.62, -0.04, -0.08); var sr := Vector3(-0.12, 0.78, 0.30);   var sw := Vector3(-0.96, 0.84, 1.18)
+				if u < 0.22:
+					var k := _ease_out_cubic(u / 0.22)
+					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k); wrist_rot = Vector3.ZERO.lerp(ww, k)
+				elif u < 0.36:
+					var k := _ease_out_cubic((u - 0.22) / 0.14)
+					sw_pos = wp.lerp(mp, k); sw_rot = wr.lerp(mr, k); wrist_rot = ww.lerp(mw, k)
 				elif u < 0.56:
-					var k := _ease_out_expo((u - 0.20) / 0.36)
-					sw_pos = wp.lerp(sp, k); sw_rot = wr.lerp(sr, k)
+					var k := _ease_out_expo((u - 0.36) / 0.20)
+					sw_pos = mp.lerp(sp, k); sw_rot = mr.lerp(sr, k); wrist_rot = mw.lerp(sw, k)
 				else:
 					var k := _ease_out_cubic((u - 0.56) / 0.44)
-					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k)
-				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.18 and u <= 0.78:
+					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k); wrist_rot = sw.lerp(Vector3.ZERO, k)
+				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.20 and u <= 0.72:
 					show_arc = true
-					var su := clampf((u - 0.18) / 0.60, 0.0, 1.0)
-					_fp_slash_arc.position = Vector3(0.0, -0.05, -0.24)
-					_fp_slash_arc.scale = Vector3(1.18, 1.0, 1.10)
-					_fp_slash_arc.rotation = Vector3(0.50, lerpf(-0.55, 0.55, _ease_out_expo(su)), -0.18)
-					_fp_slash_mat.albedo_color.a = sin(su * PI) * 0.95
-			2: # Hytale Hit 2: Low-Left Draw -> Explosive Reverse L->R Upward Diagonal Slash!
-				var wp := Vector3(-0.48, -0.18, -0.04); var wr := Vector3(-0.32, 1.04, -1.04)
-				var sp := Vector3(0.26, 0.20, -0.22);   var sr := Vector3(-0.26, -0.60, 0.78)
-				if u < 0.20:
-					var k := _ease_out_cubic(u / 0.20)
-					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k)
+					var su := clampf((u - 0.20) / 0.52, 0.0, 1.0)
+					_fp_slash_arc.position = Vector3(-0.02, -0.14, -0.44)
+					_fp_slash_arc.scale = Vector3(1.16, 1.0, 0.92)
+					_fp_slash_arc.rotation = Vector3(0.18, lerpf(-0.62, 0.62, _ease_out_expo(su)), -0.08)
+					_fp_slash_mat.albedo_color.a = sin(su * PI) * 0.92
+			2: # TRUE HYTALE HIT 2: Low-Left Backhand Coil -> Rising Diagonal L->R Slash Across Crosshair!
+				var wp := Vector3(-0.54, -0.12, 0.02);  var wr := Vector3(-0.08, 0.72, 0.32);   var ww := Vector3(-0.84, 0.78, 1.12)
+				var mp := Vector3(-0.10, 0.05, -0.22);  var mr := Vector3(-0.06, 0.06, 0.08);   var mw := Vector3(-0.86, 0.02, 0.28)
+				var sp := Vector3(0.24, 0.16, -0.08);   var sr := Vector3(0.08, -0.58, -0.26);  var sw := Vector3(-0.74, -0.78, -0.72)
+				if u < 0.22:
+					var k := _ease_out_cubic(u / 0.22)
+					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k); wrist_rot = Vector3.ZERO.lerp(ww, k)
+				elif u < 0.36:
+					var k := _ease_out_cubic((u - 0.22) / 0.14)
+					sw_pos = wp.lerp(mp, k); sw_rot = wr.lerp(mr, k); wrist_rot = ww.lerp(mw, k)
 				elif u < 0.56:
-					var k := _ease_out_expo((u - 0.20) / 0.36)
-					sw_pos = wp.lerp(sp, k); sw_rot = wr.lerp(sr, k)
+					var k := _ease_out_expo((u - 0.36) / 0.20)
+					sw_pos = mp.lerp(sp, k); sw_rot = mr.lerp(sr, k); wrist_rot = mw.lerp(sw, k)
 				else:
 					var k := _ease_out_cubic((u - 0.56) / 0.44)
-					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k)
-				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.18 and u <= 0.78:
+					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k); wrist_rot = sw.lerp(Vector3.ZERO, k)
+				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.20 and u <= 0.72:
 					show_arc = true
-					var su := clampf((u - 0.18) / 0.60, 0.0, 1.0)
-					_fp_slash_arc.position = Vector3(0.0, -0.03, -0.24)
-					_fp_slash_arc.scale = Vector3(1.18, 1.0, 1.10)
-					_fp_slash_arc.rotation = Vector3(0.50, lerpf(0.55, -0.55, _ease_out_expo(su)), 0.34)
-					_fp_slash_mat.albedo_color.a = sin(su * PI) * 0.95
-			3: # Hytale Hit 3: High Overhead Windup -> Heavy Vertical Finisher Slam!
-				var wp := Vector3(-0.06, 0.28, 0.08);   var wr := Vector3(0.76, 0.14, -0.12)
-				var sp := Vector3(-0.20, -0.34, -0.30); var sr := Vector3(-1.62, 0.26, 0.20)
+					var su := clampf((u - 0.20) / 0.52, 0.0, 1.0)
+					_fp_slash_arc.position = Vector3(-0.02, -0.10, -0.44)
+					_fp_slash_arc.scale = Vector3(1.16, 1.0, 0.92)
+					_fp_slash_arc.rotation = Vector3(0.18, lerpf(0.62, -0.62, _ease_out_expo(su)), 0.26)
+					_fp_slash_mat.albedo_color.a = sin(su * PI) * 0.92
+			3: # TRUE HYTALE HIT 3: High Overhead Hoist -> Heavy Vertical Cleave Finisher Through Center!
+				var wp := Vector3(-0.14, 0.34, 0.08);   var wr := Vector3(0.72, 0.14, 0.12)
+				var sp := Vector3(-0.22, -0.34, -0.30); var sr := Vector3(-1.74, 0.24, 0.18)
 				if u < 0.28:
 					var k := _ease_out_cubic(u / 0.28)
 					sw_pos = Vector3.ZERO.lerp(wp, k); sw_rot = Vector3.ZERO.lerp(wr, k)
@@ -1342,12 +1451,12 @@ func _update_fp_viewmodel(delta: float, hspd: float, anim_state: String) -> void
 				else:
 					var k := _ease_out_cubic((u - 0.58) / 0.42)
 					sw_pos = sp.lerp(Vector3.ZERO, k); sw_rot = sr.lerp(Vector3.ZERO, k)
-				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.25 and u <= 0.80:
+				if _fp_slash_arc != null and _fp_slash_mat != null and u >= 0.26 and u <= 0.78:
 					show_arc = true
-					var su := clampf((u - 0.25) / 0.55, 0.0, 1.0)
-					_fp_slash_arc.position = Vector3(-0.02, -0.02, -0.22)
-					_fp_slash_arc.scale = Vector3(1.24, 1.0, 1.18)
-					_fp_slash_arc.rotation = Vector3(lerpf(-0.48, 0.56, _ease_out_expo(su)), 0.0, PI * 0.5)
+					var su := clampf((u - 0.26) / 0.52, 0.0, 1.0)
+					_fp_slash_arc.position = Vector3(-0.02, -0.02, -0.30)
+					_fp_slash_arc.scale = Vector3(1.30, 1.0, 1.22)
+					_fp_slash_arc.rotation = Vector3(lerpf(-0.52, 0.58, _ease_out_expo(su)), 0.0, PI * 0.5)
 					_fp_slash_mat.albedo_color.a = sin(su * PI) * 0.96
 			6: # Hytale Heavy Charged Dash-Lunge Pierce!
 				var wp := Vector3(0.10, -0.04, 0.18);   var wr := Vector3(0.24, -0.35, -0.28)
@@ -1571,6 +1680,8 @@ func _update_fp_viewmodel(delta: float, hspd: float, anim_state: String) -> void
 	var sway_off := Vector3(_fp_sway_curr.x * 0.45, _fp_sway_curr.y * 0.38, 0.0)
 	fp_root.position = base_pos + Vector3(bob_x, bob_y + _land_dip * 0.35, 0.0) + sway_off + sw_pos
 	fp_arm.rotation = sw_rot
+	if fp_tool_holder != null:
+		fp_tool_holder.basis = Basis.from_euler(wrist_rot) * _fp_tool_base_basis
 
 func set_day_night_lighting(sun_t: Color, amb_t: Color) -> void:
 	if avatar != null:
@@ -1614,11 +1725,35 @@ func request_heavy_attack() -> void:
 func set_blocking(active: bool) -> void:
 	block_held = active and stamina > 4.0
 
+func set_campfire_respawn(pos: Vector3) -> void:
+	has_campfire_respawn = true
+	respawn_pos = pos + Vector3(1.15, 0.25, 0.0)
+
+func respawn_at_checkpoint() -> void:
+	is_dead = false
+	controls_locked = false
+	hp = max_hp
+	stamina = max_stamina
+	hunger = maxf(80.0, hunger)
+	_invuln_t = 2.0
+	_knock_vel = Vector3.ZERO
+	velocity = Vector3.ZERO
+	_was_airborne = false
+	if has_campfire_respawn:
+		position = respawn_pos
+	else:
+		var sx := WorldMath.PLAYER_SPAWN_XZ.x
+		var sz := WorldMath.PLAYER_SPAWN_XZ.y
+		position = Vector3(sx, _sample_h(sx, sz) + 0.5, sz)
+	vitals_changed.emit(hp, max_hp, stamina, max_stamina)
+	hunger_changed.emit(hunger, max_hunger)
+	player_damaged.emit(0, "Renascido na Fogueira!" if has_campfire_respawn else "Renascido no Vale!")
+
 func take_damage(amount: int, reason := "Ataque", knock_dir := Vector3.ZERO) -> void:
-	if amount <= 0 or _invuln_t > 0.0 or _roll_t > 0.0:
+	if amount <= 0 or _invuln_t > 0.0 or _roll_t > 0.0 or is_dead:
 		return
 	var eff := amount
-	if block_held and reason != "Queda" and stamina >= 8.0:
+	if block_held and reason != "Queda" and reason != "Fome" and stamina >= 8.0:
 		eff = maxi(1, int(round(amount * 0.25)))
 		stamina = maxf(0.0, stamina - 12.0)
 		_stamina_regen_delay = 0.9
@@ -1632,15 +1767,10 @@ func take_damage(amount: int, reason := "Ataque", knock_dir := Vector3.ZERO) -> 
 		avatar.trigger_hit_flash()
 	player_damaged.emit(eff, reason)
 	if hp <= 0.0:
-		# Clean respawn at world origin with full vitals!
-		hp = max_hp
-		stamina = max_stamina
-		var sx := WorldMath.PLAYER_SPAWN_XZ.x
-		var sz := WorldMath.PLAYER_SPAWN_XZ.y
-		position = Vector3(sx, _sample_h(sx, sz) + 0.5, sz)
+		is_dead = true
+		controls_locked = true
 		velocity = Vector3.ZERO
-		_was_airborne = false
-		player_damaged.emit(0, "Renascido no Vale!")
+		hero_died.emit(reason)
 
 func _start_mantle(target_pos: Vector3) -> void:
 	_mantling = true

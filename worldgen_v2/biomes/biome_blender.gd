@@ -83,25 +83,62 @@ func evaluate_column_point(x: float, z: float) -> Dictionary:
 	var river: float = float(c0["river"])
 	var det: float = _n_detail.get_noise_2d(x, z)
 
-	# Hytale terraced plateau shaping: broad playable plains + dramatic stepped highlands!
-	var hill: float = (cont * 0.55 + det * 0.45) * amp * (1.0 - clampf(eros, -0.4, 0.7) * 0.42)
-	var ridge: float = pow(pv, 1.45) * amp * 1.15 * _smoothstep(-0.10, 0.45, cont - eros * 0.35)
+	# Hytale V2 terraced plateau shaping: dramatic stepped limestone bluffs + sweeping lush valleys!
+	var hill: float = (cont * 0.55 + det * 0.45) * amp * (1.0 - clampf(eros, -0.4, 0.7) * 0.36)
+	var ridge: float = pow(pv, 1.38) * amp * 1.28 * _smoothstep(-0.14, 0.42, cont - eros * 0.30)
 	var raw_h: float = base_h + hill + ridge
 
-	# Quantize gently into broad Hytale Zone-1/Zone-2 plateau steps where erosion is moderate
-	var terraced: float = _terrace(raw_h, 4.5, 0.56)
-	var h: float = lerpf(raw_h, terraced, 0.52)
+	# Quantize strongly into iconic Hytale Zone-1 stepped cliffs & emerald terraces!
+	var terraced: float = _terrace(raw_h, 4.2, 0.48)
+	var h: float = lerpf(raw_h, terraced, 0.64)
 
 	# Carve clean navigable rivers below SEA_LEVEL (32)
 	if river > 0.01:
-		var allow: float = 1.0 - _smoothstep(48.0, 62.0, h)
-		h = lerpf(h, float(WorldGenContext.SEA_LEVEL) - 3.2, river * allow)
+		var allow: float = 1.0 - _smoothstep(50.0, 66.0, h)
+		h = lerpf(h, float(WorldGenContext.SEA_LEVEL) - 3.8, clampf(river * 1.25, 0.0, 1.0) * allow)
 
-	# Scenic Sanctuary Vista near spawn (-18, 56): crisp flat meadow terrace overlooking lake & cliffs!
+	# =========================================================================
+	# ICONIC HYTALE WORLDGEN V2 SPAWN VALLEY VISTA (Spawn at -18, 56 looking -Z!)
+	# - Small 11m playable starter clearing (NOT a 116m flat pancake!)
+	# - Winding Crystal Turquoise River & Sandy Beach 16-24m north of spawn!
+	# - Dramatic Stepped Emerald & Limestone Cliffs (y=46..56) framing the valley!
+	# - Leaves Citadel Surface Minehead at (-48, 96) high & dry!
+	# =========================================================================
 	var d_spawn: float = Vector2(x + 18.0, z - 56.0).length()
-	if d_spawn < 58.0:
-		var calm: float = 1.0 - _smoothstep(14.0, 58.0, d_spawn)
-		h = lerpf(h, 35.0 + det * 1.4, calm * 0.72)
+	if d_spawn < 76.0:
+		# 1. Dramatic Stepped Hytale Zone-1 Limestone Cliffs & Overhang Bluffs framing the north valley!
+		var d_cliff_nw: float = Vector2((x + 34.0) * 0.85, (z - 10.0) * 1.15).length()
+		if d_cliff_nw < 24.0:
+			var ct: float = 1.0 - _smoothstep(5.5, 24.0, d_cliff_nw)
+			var bluff_raw: float = 35.0 + ct * 22.0 + det * 3.2
+			h = maxf(h, _terrace(bluff_raw, 4.0, 0.42))
+
+		var d_cliff_ne: float = Vector2((x - 10.0) * 0.90, (z - 16.0) * 1.10).length()
+		if d_cliff_ne < 22.0:
+			var ct2: float = 1.0 - _smoothstep(5.0, 22.0, d_cliff_ne)
+			var bluff_raw2: float = 35.0 + ct2 * 19.0 + det * 2.8
+			h = maxf(h, _terrace(bluff_raw2, 4.0, 0.44))
+
+		# 2. Rolling terraced hillside east of the meadow so spawn feels nestled in a real valley!
+		var d_hill_e: float = Vector2((x - 15.0) * 0.9, (z - 58.0) * 0.85).length()
+		if d_hill_e < 22.0:
+			var ht: float = 1.0 - _smoothstep(5.0, 22.0, d_hill_e)
+			h = maxf(h, _terrace(35.0 + ht * 13.0 + det * 2.2, 3.8, 0.46))
+
+		# 3. Scenic Turquoise Valley River carved LAST so cliffs NEVER pave over the channel (z ~= 36.5, width ~13m)!
+		if x > -64.0 and x < 36.0:
+			var r_center_z: float = 36.5 + sin((x + 18.0) * 0.080) * 4.2 + det * 1.8
+			var d_river: float = absf(z - r_center_z)
+			var river_fade: float = 1.0 - _smoothstep(34.0, 48.0, absf(x + 16.0))
+			if d_river < 12.5:
+				var r_t: float = (1.0 - _smoothstep(4.2, 12.5, d_river)) * river_fade
+				var bed_y: float = 27.4 + det * 0.7 + _smoothstep(2.6, 8.2, d_river) * 5.0
+				h = lerpf(h, bed_y, r_t)
+
+		# 4. Crisp, cozy 11m Spawn Meadow Glade ONLY right around the Workbench & Spawn!
+		if d_spawn < 13.5:
+			var calm: float = 1.0 - _smoothstep(5.5, 13.5, d_spawn)
+			h = lerpf(h, 35.2 + det * 0.65, calm * 0.92)
 
 	return {
 		"surface_y": h,

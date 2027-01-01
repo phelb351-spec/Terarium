@@ -37,7 +37,7 @@ static func get_all() -> Array[BiomeDef]:
 
 	var b0 := BiomeDef.new()
 	b0.id = ZONE1_EMERALD; b0.display_name = "Zona 1: Prado Esmeralda"; b0.zone = 1
-	b0.base_height = 35.5; b0.height_amp = 9.0; b0.overhang_strength = 0.28
+	b0.base_height = 35.5; b0.height_amp = 14.5; b0.overhang_strength = 0.44
 	b0.surface_block = VoxelIds.EMERALD_GRASS; b0.subsurface_block = VoxelIds.DIRT
 	b0.cliff_block = VoxelIds.LIMESTONE; b0.deep_block = VoxelIds.DARK_SLATE
 	b0.subsurface_depth = 3; b0.grass_tint = Color(1.0, 1.0, 1.0)
@@ -46,7 +46,7 @@ static func get_all() -> Array[BiomeDef]:
 
 	var b1 := BiomeDef.new()
 	b1.id = ZONE1_AUTUMN; b1.display_name = "Zona 1: Bosque de Outono"; b1.zone = 1
-	b1.base_height = 37.5; b1.height_amp = 11.0; b1.overhang_strength = 0.34
+	b1.base_height = 38.0; b1.height_amp = 16.5; b1.overhang_strength = 0.50
 	b1.surface_block = VoxelIds.AUTUMN_GRASS; b1.subsurface_block = VoxelIds.DIRT
 	b1.cliff_block = VoxelIds.LIMESTONE; b1.deep_block = VoxelIds.DARK_SLATE
 	b1.subsurface_depth = 3; b1.grass_tint = Color(1.02, 0.96, 0.90)
@@ -55,7 +55,7 @@ static func get_all() -> Array[BiomeDef]:
 
 	var b2 := BiomeDef.new()
 	b2.id = ZONE2_DESERT; b2.display_name = "Zona 2: Canion do Deserto"; b2.zone = 2
-	b2.base_height = 38.0; b2.height_amp = 18.0; b2.overhang_strength = 0.52
+	b2.base_height = 38.5; b2.height_amp = 21.0; b2.overhang_strength = 0.58
 	b2.surface_block = VoxelIds.SAND; b2.subsurface_block = VoxelIds.SANDSTONE
 	b2.cliff_block = VoxelIds.SANDSTONE; b2.deep_block = VoxelIds.DARK_SLATE
 	b2.subsurface_depth = 4; b2.grass_tint = Color(1.0, 0.98, 0.92)

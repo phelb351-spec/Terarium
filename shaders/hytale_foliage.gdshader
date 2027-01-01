@@ -12,11 +12,11 @@ uniform sampler2D atlas_tex : source_color, filter_nearest, repeat_disable;
 uniform vec3 hero_pos = vec3(0.0, -999.0, 0.0);
 uniform float wind_strength = 0.055;
 uniform float hero_push = 0.0;
-uniform float fade_start = 24.0;
-uniform float fade_end = 36.0;
-uniform vec3 fog_color : source_color = vec3(0.68, 0.84, 0.93);
-uniform float fog_start = 36.0;
-uniform float fog_end = 82.0;
+uniform float fade_start = 18.0;
+uniform float fade_end = 28.0;
+uniform vec3 fog_color : source_color = vec3(0.58, 0.74, 0.86);
+uniform float fog_start = 34.0;
+uniform float fog_end = 64.0;
 uniform float emissive_boost = 0.0;
 
 varying vec3 v_world_pos;
@@ -71,24 +71,24 @@ void fragment() {
 	ALPHA = tex.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.44;
 
-	v_fog_t = clamp(smoothstep(fog_start, fog_end, dist) * 0.92, 0.0, 0.92);
+	v_fog_t = clamp(smoothstep(fog_start, fog_end, dist) * 0.84, 0.0, 0.84);
 	vec3 base = tex.rgb * v_tint;
 	float g_excess = max(0.0, base.g - max(base.r, base.b));
 	float luma = dot(base, vec3(0.299, 0.587, 0.114));
-	base = mix(base, vec3(luma * 0.88, luma * 1.03, luma * 0.95), clamp(g_excess * 0.92, 0.0, 0.36));
-	float yg = max(0.0, min(base.r, base.g) - base.b * 1.15);
-	base.r -= yg * 0.11;
-	base.g -= yg * 0.05;
-	base.b += yg * 0.07;
-	base = clamp(base, vec3(0.01), vec3(0.96));
+	base = mix(base, vec3(luma * 0.86, luma * 1.01, luma * 0.94), clamp(g_excess * 1.05, 0.0, 0.42));
+	float yg = max(0.0, min(base.r, base.g) - base.b * 1.12);
+	base.r -= yg * 0.13;
+	base.g -= yg * 0.06;
+	base.b += yg * 0.06;
+	base = clamp(base, vec3(0.01), vec3(0.92));
 	ALBEDO = base;
 	EMISSION = fog_color * v_fog_t + base * emissive_boost * (1.0 - v_fog_t);
 	ROUGHNESS = 0.96;
 	SPECULAR = 0.0;
 }
 
-uniform vec3 tod_light : source_color = vec3(0.95, 0.92, 0.84);
-uniform vec3 tod_shadow : source_color = vec3(0.37, 0.42, 0.56);
+uniform vec3 tod_light : source_color = vec3(0.90, 0.87, 0.80);
+uniform vec3 tod_shadow : source_color = vec3(0.33, 0.39, 0.53);
 
 void light() {
 	if (LIGHT_IS_DIRECTIONAL) {

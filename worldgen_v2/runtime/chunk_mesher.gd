@@ -144,6 +144,8 @@ static func build_mesh_data(chunk: ChunkData, neighbors: Dictionary = {}) -> Dic
 	# Mask arrays for 2D Greedy Meshing per 16x16 slice (value = packed key, 0 = empty)
 	var mask := PackedInt32Array()
 	mask.resize(256)
+	var fluid_mask := PackedInt32Array()
+	fluid_mask.resize(256)
 
 	for dir_cfg in DIRS:
 		var face_id: int = int(dir_cfg[0])
@@ -159,7 +161,9 @@ static func build_mesh_data(chunk: ChunkData, neighbors: Dictionary = {}) -> Dic
 
 		for d in range(16):
 			mask.fill(0)
-			# 1) Populate 16x16 slice mask for OPAQUE greedy merging; emit CUTOUT & FLUID immediately
+			fluid_mask.fill(0)
+			var has_fluid_slice := false
+			# 1) Populate 16x16 slice masks for OPAQUE & FLUID greedy merging; emit CUTOUT immediately
 			for v in range(16):
 				for u in range(16):
 					pos_i[ad] = d; pos_i[au] = u; pos_i[av] = v
@@ -183,7 +187,8 @@ static func build_mesh_data(chunk: ChunkData, neighbors: Dictionary = {}) -> Dic
 						if nvid == vid or npass == VoxelIds.PASS_OPAQUE:
 							continue
 					elif rpass == VoxelIds.PASS_FLUID:
-						if nvid == vid or npass == VoxelIds.PASS_OPAQUE:
+						# Skip internal fluid faces, opaque contacts, and wasteful -Y bottom fluid faces!
+						if face_id == 1 or nvid == vid or npass == VoxelIds.PASS_OPAQUE:
 							continue
 					else:
 						continue
@@ -207,9 +212,8 @@ static func build_mesh_data(chunk: ChunkData, neighbors: Dictionary = {}) -> Dic
 						_emit_slice_quad(cutout, ad, au, av, d, sgn, u, v, 1, 1, ox, oy, oz, nvec, tvec, float(layer), float(em), _ao_to_float(ao0), _ao_to_float(ao1), _ao_to_float(ao2), _ao_to_float(ao3), 0.0)
 						quad_count += 1
 					else:
-						var drop_y: float = 0.14 if face_id == 0 else 0.0
-						_emit_slice_quad(fluid, ad, au, av, d, sgn, u, v, 1, 1, ox, oy, oz, nvec, tvec, float(layer), float(em), 1.0, 1.0, 1.0, 1.0, drop_y)
-						quad_count += 1
+						fluid_mask[v * 16 + u] = ((layer + 1) << 1) | em
+						has_fluid_slice = true
 
 			# 2) TRUE 2D GREEDY MESHING OVER OPAQUE SLICE MASK!
 			for v in range(16):
@@ -249,6 +253,39 @@ static func build_mesh_data(chunk: ChunkData, neighbors: Dictionary = {}) -> Dic
 					_emit_slice_quad(opaque, ad, au, av, d, sgn, u, v, w, h, ox, oy, oz, nvec, tvec, layer, em, a0, a1, a2, a3, 0.0)
 					quad_count += 1
 					u += w
+
+			# 3) TRUE 2D GREEDY MESHING OVER FLUID SLICE MASK (256 water/lava quads -> 1 quad!)
+			if has_fluid_slice:
+				var drop_y: float = 0.14 if face_id == 0 else 0.0
+				for v in range(16):
+					var u: int = 0
+					while u < 16:
+						var fkey: int = fluid_mask[v * 16 + u]
+						if fkey == 0:
+							u += 1
+							continue
+						var w: int = 1
+						while (u + w) < 16 and fluid_mask[v * 16 + (u + w)] == fkey:
+							w += 1
+						var h: int = 1
+						var done_f: bool = false
+						while (v + h) < 16 and not done_f:
+							var row_off: int = (v + h) * 16
+							for k in range(w):
+								if fluid_mask[row_off + u + k] != fkey:
+									done_f = true
+									break
+							if not done_f:
+								h += 1
+						for hv in range(h):
+							var row_off: int = (v + hv) * 16
+							for ku in range(w):
+								fluid_mask[row_off + u + ku] = 0
+						var flayer: float = float((fkey >> 1) - 1)
+						var fem: float = float(fkey & 1)
+						_emit_slice_quad(fluid, ad, au, av, d, sgn, u, v, w, h, ox, oy, oz, nvec, tvec, flayer, fem, 1.0, 1.0, 1.0, 1.0, drop_y)
+						quad_count += 1
+						u += w
 
 	return {"opaque": opaque, "cutout": cutout, "fluid": fluid, "quad_count": quad_count}
 

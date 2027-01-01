@@ -67,6 +67,8 @@ func _ready() -> void:
 			call_deferred("_run_phase2_qa")
 		elif _qa_mode == "phase3":
 			call_deferred("_run_phase3_qa")
+		elif _qa_mode == "v23":
+			call_deferred("_run_v23_overhaul_qa")
 		else:
 			call_deferred("_run_v20_ui_avatar_qa")
 
@@ -84,7 +86,7 @@ func _setup_direct_world_and_enemy_viewport() -> void:
 
 	enemy_pixel_viewport = SubViewport.new()
 	enemy_pixel_viewport.name = "EnemyPixelViewport"
-	enemy_pixel_viewport.size = Vector2i(640, 360)
+	enemy_pixel_viewport.size = Vector2i(320, 180)
 	enemy_pixel_viewport.transparent_bg = true
 	enemy_pixel_viewport.handle_input_locally = false
 	enemy_pixel_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -96,7 +98,7 @@ func _setup_direct_world_and_enemy_viewport() -> void:
 	enemy_pixel_camera.name = "EnemyPixelCamera"
 	enemy_pixel_camera.cull_mask = 2 | 4
 	enemy_pixel_camera.near = 0.15
-	enemy_pixel_camera.far = 220.0
+	enemy_pixel_camera.far = 64.0
 	var px_env := Environment.new()
 	px_env.background_mode = Environment.BG_CLEAR_COLOR
 	px_env.fog_enabled = false
@@ -160,7 +162,7 @@ func _setup_cameras() -> void:
 	menu_cam.name = "MenuScenicCamera"
 	menu_cam.fov = 54.0
 	menu_cam.near = 0.15
-	menu_cam.far = 360.0
+	menu_cam.far = 260.0
 	menu_cam.cull_mask = 1
 	world_root.add_child(menu_cam)
 
@@ -168,7 +170,7 @@ func _setup_cameras() -> void:
 	avatar_stage_cam.name = "AvatarTurntableCamera"
 	avatar_stage_cam.fov = 38.0
 	avatar_stage_cam.near = 0.10
-	avatar_stage_cam.far = 260.0
+	avatar_stage_cam.far = 180.0
 	avatar_stage_cam.cull_mask = 1
 	world_root.add_child(avatar_stage_cam)
 
@@ -194,8 +196,17 @@ func _setup_ui_stack() -> void:
 	hud.map_toggled.connect(_on_toggle_map)
 	hud.avatar_shortcut_pressed.connect(func(): _enter_menu("avatar", _has_started_play))
 	hud.menu_pressed.connect(func(): _enter_menu("aventura", _has_started_play))
+	hud.respawn_requested.connect(func():
+		hero.respawn_at_checkpoint()
+		if gameplay_sys != null and chunk_manager != null:
+			chunk_manager.flush_all_pending_sync(hero.position, 2)
+		_refresh_hud()
+	)
 
 	hero.vitals_changed.connect(hud.update_vitals)
+	hero.hunger_changed.connect(hud.update_hunger)
+	hero.underwater_changed.connect(hud.set_underwater)
+	hero.hero_died.connect(func(reason: String): hud.show_death_screen(reason, hero.has_campfire_respawn))
 	hero.state_label_changed.connect(hud.update_state_pill)
 	hero.camera_mode_changed.connect(hud.set_camera_mode_label)
 	day_night.time_updated.connect(hud.update_clock)
@@ -246,6 +257,8 @@ func _setup_ui_stack() -> void:
 # MODE TRANSITIONS: MENU <-> AVATAR CREATOR <-> INVENTORY <-> GAMEPLAY
 # =========================================================================
 func _enter_menu(tab := "aventura", in_game := false) -> void:
+	if in_game and game_data != null:
+		game_data.save_profile()
 	hero.controls_locked = true
 	hero.move_input = Vector2.ZERO
 	hud.visible = false
@@ -358,6 +371,8 @@ func _on_toggle_inventory() -> void:
 		inventory_ui.open_inventory("", near)
 
 func _on_inventory_closed() -> void:
+	if game_data != null:
+		game_data.save_profile()
 	if not menu_ui.visible:
 		hud.visible = true
 		hero.controls_locked = false
@@ -541,12 +556,18 @@ func _process(delta: float) -> void:
 		dynamic_grass.update_center(hero.global_position, active_cam)
 
 	# Dynamically gate EnemyPixelViewport: ZERO SubViewport render cost when no pixel-art mobs are in view!
+	# On mobile, render at 156px & half-rate (30fps retro pixel art while 3D world runs 60fps -> -65% GPU cost!)
 	var allow_enemies := (not _avatar_stage_active) and (inventory_ui == null or not inventory_ui.visible)
-	var show_enemies := allow_enemies and (enemies == null or enemies.has_visible_nearby(active_cam, 52.0))
+	var show_enemies := allow_enemies and (enemies == null or enemies.has_visible_nearby(active_cam, 34.0))
 	if enemy_overlay_rect != null:
 		enemy_overlay_rect.visible = show_enemies
 	if enemy_pixel_viewport != null:
-		enemy_pixel_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if show_enemies else SubViewport.UPDATE_DISABLED
+		if not show_enemies:
+			enemy_pixel_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		elif OS.has_feature("mobile") and _capture_dir == "":
+			enemy_pixel_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE if (Engine.get_process_frames() % 2) == 0 else SubViewport.UPDATE_DISABLED
+		else:
+			enemy_pixel_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
 	if show_enemies and enemy_pixel_camera != null and active_cam != null:
 		enemy_pixel_camera.global_transform = active_cam.global_transform
@@ -554,8 +575,8 @@ func _process(delta: float) -> void:
 
 		var vp_sz := get_viewport().get_visible_rect().size
 		if vp_sz.y > 0.0:
-			var target_h := 200
-			var target_w := maxi(240, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
+			var target_h := 156 if OS.has_feature("mobile") else 184
+			var target_w := maxi(220, int(round(float(target_h) * (vp_sz.x / vp_sz.y))))
 			target_w = target_w - (target_w % 2)
 			if enemy_pixel_viewport.size != Vector2i(target_w, target_h):
 				enemy_pixel_viewport.size = Vector2i(target_w, target_h)
@@ -565,11 +586,32 @@ func _process(delta: float) -> void:
 		_status_timer = 0.0
 		_refresh_hud()
 
+func _compute_survival_objective() -> String:
+	if game_data == null:
+		return ""
+	if _active_world_mode == "Criativo":
+		return "Modo Criativo · [F] Voar · [M] Mapa"
+	var has_demogu_wpn := game_data.count_item("sword_demogu") > 0 or game_data.count_item("shotgun_demogu") > 0 or game_data.count_item("staff_demogu") > 0 or game_data.count_item("slingshot_demogu") > 0
+	if has_demogu_wpn:
+		return "Mestre Abissal: Explore a Cidadela & Biomas!"
+	if game_data.count_item("ingot_demogu") > 0 or game_data.count_item("ore_demogu") > 0 or game_data.count_item("demogu_shard") > 0:
+		return "Objetivo: Forje uma Arma Demogu na Bigorna!"
+	var has_high_pick := game_data.count_item("pickaxe_demonite") > 0 or game_data.count_item("pickaxe_crimtane") > 0 or game_data.count_item("pickaxe_gold") > 0 or game_data.count_item("pickaxe_platinum") > 0
+	if has_high_pick:
+		return "Objetivo: Va a Mina da Cidadela (Mapa [M]) e minere Demogu!"
+	var has_furnace := game_data.count_item("furnace") > 0 or (gameplay_sys != null and gameplay_sys.get_nearby_stations(40.0).has("furnace"))
+	if not has_furnace and game_data.count_item("ingot_copper") == 0 and game_data.count_item("ingot_iron") == 0:
+		if game_data.count_item("stone") < 12 or game_data.count_item("wood") < 6:
+			return "Objetivo: Corte arvores e minere pedra (12)"
+		return "Objetivo: Crie e coloque uma Fornalha [I]"
+	return "Objetivo: Derreta minerios na Fornalha e forje Picareta melhor"
+
 func _refresh_hud() -> void:
 	if hud == null or hero == null or not hud.visible:
 		return
 	var biome := chunk_manager.get_biome_name_at(hero.global_position)
 	hud.update_navigation(hero.cam_yaw, biome, int(Engine.get_frames_per_second()), hero.global_position)
+	hud.update_objective(_compute_survival_objective())
 
 # =========================================================================
 # AUTOMATED v21 VISUAL & SYSTEMS QA SUITE — VERIFIES ALL FIXES LIVE IN GODOT 4.3!
@@ -1284,6 +1326,273 @@ func _run_phase3_qa() -> void:
 
 	print("PHASE3_QA_RESULT: ore_demogu=%d lava=%d biome=%s cart_moved=%.2f pot_shattered=%s chest_opened=%s" % [
 		ore_demogu_cnt, lava_cnt, biome_str, cart_moved, str(pot_shattered), str(chest_opened)
+	])
+	chunk_manager.scheduler.shutdown()
+	get_tree().quit(0)
+
+func _run_v23_overhaul_qa() -> void:
+	DirAccess.make_dir_recursive_absolute(_capture_dir)
+	_qa_manual_streaming = true
+	menu_ui.visible = false
+	inventory_ui.visible = false
+	hud.visible = false
+	hero.controls_locked = false
+	day_night.paused = true
+	day_night.set_hour(10.8)
+
+	var sx := WorldMath.PLAYER_SPAWN_XZ.x
+	var sz := WorldMath.PLAYER_SPAWN_XZ.y
+	hero.position = Vector3(sx, 36.0, sz)
+	chunk_manager.flush_all_pending_sync(hero.position, ChunkManager.HORIZ_RADIUS)
+	var sy0 := chunk_manager.sample_height_fast(sx, sz)
+	hero.position = Vector3(sx, sy0, sz)
+	dynamic_grass.update_center(hero.global_position, hero.camera, true)
+	enemies.showcase_freeze = true
+
+	# Measure real mobile (shadows OFF) vs desktop (shadows ON) draw calls right at spawn!
+	hero.set_first_person(true)
+	hero.cam_yaw = 0.0
+	hero.cam_pitch = -0.10
+	hero._update_camera_transform()
+	chunk_manager.force_cull_now(hero.camera)
+	chunk_manager.set_shadows_enabled(true)
+	for _df in range(6):
+		await get_tree().process_frame
+	var dc_desktop := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+	var tris_desktop := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+	chunk_manager.set_shadows_enabled(false)
+	for _mf in range(6):
+		await get_tree().process_frame
+	var dc_mobile := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+	var tris_mobile := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+	chunk_manager.set_shadows_enabled(true)
+
+	# =========================================================================
+	# SHOT 1: PRO HYTALE 3D STATIONS + ALL 7 GEMINI-TEXTURED BLOCKS CLOSE-UP!
+	# =========================================================================
+	var base_p := Vector3(sx, sy0, sz - 4.0)
+	# Clear tall grass cleanly in our showcase area
+	if dynamic_grass != null:
+		dynamic_grass.add_clearing(base_p, 6.0)
+	# Flatten a neat 9x5 stone-free meadow display strip
+	var bx0 := floori(base_p.x)
+	var bz0 := floori(base_p.z)
+	var by0 := floori(sy0)
+	# Build a clean architectural display wall of ALL 7 Gemini-textured blocks behind the stations!
+	var blocks_7 := [
+		VoxelIds.ORE_DEMOGU, VoxelIds.DEMOGU_BRICK, VoxelIds.DEMOGU_WALL,
+		VoxelIds.MAGMA_STONE, VoxelIds.CITADEL_PILLAR, VoxelIds.COBBLESTONE_BRICK, VoxelIds.OAK_PLANKS
+	]
+	for bi in range(blocks_7.size()):
+		var wx := bx0 - 3 + bi
+		var wz := bz0 - 3
+		for dy in range(3):
+			chunk_manager.set_voxel_world(wx, by0 + dy, wz, blocks_7[bi])
+		chunk_manager.set_voxel_world(wx, by0 - 1, wz, VoxelIds.COBBLESTONE_BRICK)
+
+	# Spawn our newly rebuilt Hytale 3D Stations cleanly in front of the Gemini block wall!
+	var furn_p := Vector3(float(bx0) - 2.3, float(by0), float(bz0) - 0.6)
+	var anv_p  := Vector3(float(bx0) - 0.1, float(by0), float(bz0) - 0.6)
+	var alch_p := Vector3(float(bx0) + 2.2, float(by0), float(bz0) - 0.6)
+	gameplay_sys.spawn_station_prop("furnace", furn_p)
+	gameplay_sys.spawn_station_prop("anvil", anv_p)
+	gameplay_sys.spawn_station_prop("alchemy_table", alch_p)
+	gameplay_sys.spawn_demogu_torch_prop(Vector3(float(bx0) - 3.6, float(by0), float(bz0) - 0.4))
+	gameplay_sys.spawn_pot_prop("clay_pot", Vector3(float(bx0) + 3.5, float(by0), float(bz0) - 0.1))
+	gameplay_sys.spawn_pot_prop("demogu_pot", Vector3(float(bx0) + 3.6, float(by0), float(bz0) - 1.1))
+	# Tick furnace flames & smoke so they are roaring in the capture!
+	for _ft in range(20):
+		gameplay_sys._process(0.032)
+
+	# Move ambient Seelie & mobs away from the station showcase & hide crosshair wireframe!
+	hero.controls_locked = true
+	if gameplay_sys._sel_box != null:
+		gameplay_sys._sel_box.visible = false
+	if enemies != null:
+		for e in enemies.enemies:
+			var r: Node3D = e.get("root") as Node3D
+			if r != null and r.position.distance_to(base_p) < 12.0:
+				r.position += Vector3(24.0, 0.0, 24.0)
+
+	hero.visible = false
+	_tour_cam = Camera3D.new()
+	_tour_cam.fov = 50.0; _tour_cam.near = 0.12; _tour_cam.far = 160.0; _tour_cam.cull_mask = 1
+	world_root.add_child(_tour_cam)
+	_tour_cam.make_current()
+	_tour_cam.position = Vector3(float(bx0) + 0.55, float(by0) + 2.45, float(bz0) + 5.15)
+	_tour_cam.look_at(Vector3(float(bx0) + 0.30, float(by0) + 0.98, float(bz0) - 1.0), Vector3.UP)
+	chunk_manager.force_cull_now(_tour_cam)
+	await _snap_current("v23_01_hytale_stations_and_pro_blocks")
+
+	# =========================================================================
+	# SHOT 2: HYTALE V2 VALLEY VISTA (CRYSTAL TURQUOISE RIVER + CLIFFS + 3D ITEM DROPS!)
+	# =========================================================================
+	var bank_x := sx + 1.0
+	var bank_z := 44.5
+	var bank_y := chunk_manager.sample_height_fast(bank_x, bank_z)
+	if dynamic_grass != null:
+		dynamic_grass.add_clearing(Vector3(bank_x, bank_y, bank_z - 1.5), 5.0)
+	# Spawn 6 varied 3D textured drops right along the golden riverbank overlooking the river!
+	var drop_showcase := ["cooked_steak", "potion_hp", "demogu_shard", "gold_coin", "apple", "sword_iron"]
+	for di in range(drop_showcase.size()):
+		var dx := bank_x - 2.0 + float(di) * 0.80
+		var dz := bank_z - 2.6 - (0.35 if (di % 2) == 1 else 0.0)
+		var dy := chunk_manager.sample_height_fast(dx, dz)
+		gameplay_sys.spawn_ground_drop(Vector3(dx, dy + 0.05, dz), drop_showcase[di], 1)
+		var gd_last: Dictionary = gameplay_sys._ground_drops[gameplay_sys._ground_drops.size() - 1]
+		gd_last["vel"] = Vector3.ZERO
+		gd_last["grounded"] = true
+		gd_last["ground_y"] = dy
+		(gd_last["node"] as Node3D).position = Vector3(dx, dy + 0.34, dz)
+	for _dt in range(8):
+		gameplay_sys._process(0.032)
+
+	# Place vista camera cleanly above the southern meadow bank framing foreground drops -> river -> limestone cliffs!
+	var cam2_y := maxf(bank_y, chunk_manager.sample_height_fast(bank_x + 0.4, bank_z + 2.2)) + 2.85
+	_tour_cam.position = Vector3(bank_x + 0.4, cam2_y, bank_z + 2.2)
+	_tour_cam.look_at(Vector3(bank_x - 0.6, 33.4, 33.0), Vector3.UP)
+	chunk_manager.force_cull_now(_tour_cam)
+	dynamic_grass.update_center(_tour_cam.position, _tour_cam, true)
+	await _snap_current("v23_02_hytale_v2_river_and_drops")
+
+	# Programmatic Crystal Water Swimming & Shore-Vault Check right inside unobstructed valley river!
+	hero.controls_locked = false
+	hero.visible = true
+	_tour_cam.queue_free()
+	_tour_cam = null
+	var river_x := sx
+	var river_z := 36.5
+	hero.position = Vector3(river_x, 31.1, river_z)
+	hero.velocity = Vector3.ZERO
+	hero.set_first_person(true)
+	hero.camera.make_current()
+	var saw_swim := false
+	for _sw in range(15):
+		hero._physics_process(0.032)
+		if hero._last_state == "swim":
+			saw_swim = true
+	hero.request_jump()
+	hero._physics_process(0.032)
+	var shore_vault_vy := hero.velocity.y
+
+	# =========================================================================
+	# SHOT 3: TRUE HORIZONTAL HYTALE SWORD SWING + SYNCED HIT + SURVIVAL HUD!
+	# =========================================================================
+	hud.visible = true
+	hero.position = Vector3(sx - 1.5, sy0, sz + 1.5)
+	hero.velocity = Vector3.ZERO
+	hero.cam_yaw = 0.0
+	hero.cam_pitch = -0.06
+	hero.hunger = 68.0
+	game_data.hotbar[0] = {"id": "sword_demogu", "qty": 1}
+	game_data.hotbar[5] = {"id": "cooked_steak", "qty": 4}
+	game_data.selected_hotbar = 0
+	hero.set_equipped_mesh("sword_demogu")
+	hud.refresh_hotbar()
+	# Place a target mob cleanly in front of hero to verify synced mid-swing melee hit!
+	var mob_hit_ok := false
+	if enemies != null and not enemies.enemies.is_empty():
+		var target_e: Dictionary = enemies.enemies[0]
+		var tr: Node3D = target_e.get("root") as Node3D
+		if tr != null:
+			tr.visible = true
+			tr.position = hero.position + Vector3(0.0, 0.0, -2.35)
+			var eid := tr.get_instance_id()
+			hero.request_attack(false)
+			# Verify hit has NOT fired yet on frame 0!
+			var early_hp_set := gameplay_sys._mob_hp.has(eid)
+			# Advance swing straight into mid-cleave impact (u ~= 0.36)!
+			for _sf in range(7):
+				hero._physics_process(0.018)
+				gameplay_sys._process(0.018)
+			mob_hit_ok = (not early_hp_set) and gameplay_sys._mob_hp.has(eid)
+	# Hold the horizontal mid-cleave swing frame cleanly during llvmpipe frame capture!
+	hero.qa_freeze_swing = true
+	hero.fp_swing_kind = 1
+	hero.fp_swing_dur = 0.34
+	hero.fp_swing_t = 0.34 * (1.0 - 0.36)
+	hero._update_fp_viewmodel(0.016, 0.0, "idle")
+	_refresh_hud()
+	hero.vitals_changed.emit(hero.hp, hero.max_hp, hero.stamina, hero.max_stamina)
+	hero.hunger_changed.emit(hero.hunger, hero.max_hunger)
+	chunk_manager.force_cull_now(hero.camera)
+	await _snap_current("v23_03_sword_swing_and_survival")
+	# Measure mobile HUD-ON draw calls (shadows OFF) right in this heavy combat+stations scene!
+	chunk_manager.set_shadows_enabled(false)
+	for _mh in range(4):
+		await get_tree().process_frame
+	var dc_mobile_combat := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+	var tris_mobile_combat := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+	chunk_manager.set_shadows_enabled(true)
+	hero.qa_freeze_swing = false
+
+	# Programmatic Survival Eat + Campfire Death/Respawn Check!
+	var h_before := hero.hunger
+	game_data.selected_hotbar = 5
+	hero.set_equipped_mesh("cooked_steak")
+	gameplay_sys._on_use_or_place(hero.position + Vector3(0, 1.5, 0), Vector3.FORWARD)
+	var hunger_eat_ok := hero.hunger > h_before + 15.0
+	var cf_pos := Vector3(sx + 4.0, sy0, sz + 2.0)
+	hero.set_campfire_respawn(cf_pos)
+	hero.hp = 5.0
+	hero._invuln_t = 0.0
+	hero.take_damage(20, "Zumbi")
+	var death_ok := hero.is_dead
+	hero.respawn_at_checkpoint()
+	var respawn_ok := (not hero.is_dead) and hero.hp >= hero.max_hp and hero.position.distance_to(cf_pos) < 2.2
+
+	# =========================================================================
+	# SHOTS 4 & 5: RE-TEXTURED DEEP LAVA CITADEL, SELECTIVE DEMOGU GLOW, MINECART & LOOT DROPS!
+	# =========================================================================
+	var c := LavaCitadelGenerator.SPAWN_CITADEL_CENTER
+	var citadel_pos := Vector3(float(c.x), float(LavaCitadelGenerator.FLOOR_Y + 1), float(c.z))
+	hero.position = citadel_pos + Vector3(0.0, 0.0, 18.0)
+	chunk_manager.flush_all_pending_sync(citadel_pos, 3)
+	gameplay_sys.populate_spawn_citadel()
+
+	# Shot 4: Textured Minecart on Lava Viaduct surrounded by Gemini Demogu Ore & Bricks!
+	hud.visible = false
+	var cart_idx := 1 if minecart_sys._carts.size() > 1 else 0
+	var c_dict: Dictionary = minecart_sys._carts[cart_idx]
+	c_dict["dist"] = 46.0
+	minecart_sys.mount_cart(cart_idx)
+	c_dict["speed"] = 7.2
+	for _mf2 in range(12):
+		minecart_sys._advance_cart(c_dict, 0.032, 0.8)
+		minecart_sys._sync_hero_to_cart(c_dict, 0.032)
+		hero._physics_process(0.032)
+	hero.set_first_person(false)
+	hero.cam_yaw = hero._facing_yaw - 0.56
+	hero.cam_pitch = -0.20
+	hero.cam_distance = 4.8
+	hero._update_camera_transform()
+	chunk_manager.force_cull_now(hero.camera)
+	await _snap_current("v23_04_pro_citadel_and_minecart")
+	minecart_sys.dismount_cart()
+
+	# Shot 5: Inner Sanctum with Pro Demogu Chest open spilling 3D ItemIcon drops + Terracotta/Demogu Pots!
+	hero.visible = false
+	_tour_cam = Camera3D.new()
+	_tour_cam.fov = 52.0; _tour_cam.near = 0.12; _tour_cam.far = 160.0; _tour_cam.cull_mask = 1
+	world_root.add_child(_tour_cam)
+	_tour_cam.make_current()
+	var sanctum_c := citadel_pos + Vector3(0.0, 2.0, -20.5)
+	for pi in range(gameplay_sys._placed_props.size()):
+		var pr: Dictionary = gameplay_sys._placed_props[pi]
+		var pk := String(pr.get("kind", ""))
+		var pp: Vector3 = pr["pos"] as Vector3
+		if pk == "citadel_chest" and pp.distance_to(sanctum_c + Vector3(-3.0, 0.0, -0.5)) < 2.2:
+			gameplay_sys.open_reward_chest(pr)
+			break
+	for _cf4 in range(32):
+		gameplay_sys._process(0.032)
+	_tour_cam.position = sanctum_c + Vector3(-0.4, 2.35, 5.8)
+	_tour_cam.look_at(sanctum_c + Vector3(-0.6, 0.85, -0.6), Vector3.UP)
+	chunk_manager.force_cull_now(_tour_cam)
+	await _snap_current("v23_05_pro_sanctum_chests_drops")
+
+	print("V23_OVERHAUL_QA_RESULT: dc_desktop=%d tris_desktop=%d dc_mobile=%d tris_mobile=%d dc_mobile_combat=%d tris_mobile_combat=%d swim=%s vault_vy=%.2f synced_sword_hit=%s hunger_eat=%s death_respawn=%s" % [
+		dc_desktop, tris_desktop, dc_mobile, tris_mobile, dc_mobile_combat, tris_mobile_combat, str(saw_swim), shore_vault_vy, str(mob_hit_ok), str(hunger_eat_ok), str(death_ok and respawn_ok)
 	])
 	chunk_manager.scheduler.shutdown()
 	get_tree().quit(0)

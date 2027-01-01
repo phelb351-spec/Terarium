@@ -11,7 +11,7 @@ extends Node3D
 
 signal voxel_changed(wx: int, wy: int, wz: int, old_id: int, new_id: int)
 
-const HORIZ_RADIUS := 4 # 9x9 = 81 columns (144m x 144m — pairs cleanly with atmospheric fog & mobile GPU budget!)
+const HORIZ_RADIUS := 3 # 7x7 = 49 columns (-40% chunks/RAM/draw calls, blends cleanly into 34..64m horizon fog!)
 const MIN_CY := 0       # Y = 0..80 (5 cubic vertical layers: deep caves -> sky peaks!)
 const MAX_CY := 4
 const MAX_UPLOADS_PER_FRAME := 4
@@ -306,10 +306,10 @@ func _setup_sky_and_lighting() -> void:
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.56, 0.72, 0.86)
-	env.ambient_light_energy = 0.45
+	env.ambient_light_color = Color(0.54, 0.68, 0.82)
+	env.ambient_light_energy = 0.40
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.88
+	env.tonemap_exposure = 0.84
 	env.fog_enabled = false
 
 	var we := WorldEnvironment.new()
@@ -319,12 +319,12 @@ func _setup_sky_and_lighting() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "SunLight"
-	sun.light_color = Color(0.96, 0.93, 0.86)
-	sun.light_energy = 1.05
-	sun.shadow_enabled = true
+	sun.light_color = Color(0.94, 0.90, 0.82)
+	sun.light_energy = 1.00
+	sun.shadow_enabled = not OS.has_feature("mobile")
 	# Single orthogonal shadow map pass (2x faster than 2-split PSSM on mobile GL Compatibility!)
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 44.0
+	sun.directional_shadow_max_distance = 34.0
 	sun.directional_shadow_fade_start = 0.72
 	sun.shadow_bias = 0.035
 	sun.shadow_normal_bias = 1.45
@@ -353,9 +353,9 @@ func _setup_materials() -> void:
 	_mat_tree_wood.shader = load("res://shaders/hytale_voxel.gdshader")
 	_mat_tree_wood.set_shader_parameter("atlas_tex", atlas)
 	_mat_tree_wood.set_shader_parameter("macro_wash", macro)
-	_mat_tree_wood.set_shader_parameter("fog_color", Color(0.68, 0.84, 0.93))
-	_mat_tree_wood.set_shader_parameter("fog_start", 36.0)
-	_mat_tree_wood.set_shader_parameter("fog_end", 82.0)
+	_mat_tree_wood.set_shader_parameter("fog_color", Color(0.58, 0.74, 0.86))
+	_mat_tree_wood.set_shader_parameter("fog_start", 34.0)
+	_mat_tree_wood.set_shader_parameter("fog_end", 64.0)
 
 	var frond_tex := load("res://assets/textures/hytale_leaf_frond.png")
 
@@ -366,9 +366,9 @@ func _setup_materials() -> void:
 	_mat_tree_leaves.set_shader_parameter("hero_push", 0.0)
 	_mat_tree_leaves.set_shader_parameter("fade_start", 0.0)
 	_mat_tree_leaves.set_shader_parameter("fade_end", 0.0)
-	_mat_tree_leaves.set_shader_parameter("fog_color", Color(0.68, 0.84, 0.93))
-	_mat_tree_leaves.set_shader_parameter("fog_start", 36.0)
-	_mat_tree_leaves.set_shader_parameter("fog_end", 82.0)
+	_mat_tree_leaves.set_shader_parameter("fog_color", Color(0.58, 0.74, 0.86))
+	_mat_tree_leaves.set_shader_parameter("fog_start", 34.0)
+	_mat_tree_leaves.set_shader_parameter("fog_end", 64.0)
 	_mat_tree_leaves.set_shader_parameter("emissive_boost", 0.0)
 
 	_mat_ash_leaves = ShaderMaterial.new()
@@ -378,9 +378,9 @@ func _setup_materials() -> void:
 	_mat_ash_leaves.set_shader_parameter("hero_push", 0.0)
 	_mat_ash_leaves.set_shader_parameter("fade_start", 0.0)
 	_mat_ash_leaves.set_shader_parameter("fade_end", 0.0)
-	_mat_ash_leaves.set_shader_parameter("fog_color", Color(0.68, 0.84, 0.93))
-	_mat_ash_leaves.set_shader_parameter("fog_start", 36.0)
-	_mat_ash_leaves.set_shader_parameter("fog_end", 82.0)
+	_mat_ash_leaves.set_shader_parameter("fog_color", Color(0.58, 0.74, 0.86))
+	_mat_ash_leaves.set_shader_parameter("fog_start", 34.0)
+	_mat_ash_leaves.set_shader_parameter("fog_end", 64.0)
 	_mat_ash_leaves.set_shader_parameter("emissive_boost", 0.24)
 
 	_mat_occluder = ShaderMaterial.new()
@@ -979,20 +979,20 @@ func _cull_to_camera(cam: Camera3D, force := false) -> void:
 			show = false
 		elif deep_ug and cpos.y == 2 and dist > 26.0:
 			show = false
-		elif dist > (62.0 if deep_ug else 86.0):
+		elif dist > (54.0 if deep_ug else 66.0):
 			show = false
-		elif dist > 22.0:
-			if (flat.dot(cam_fwd) / dist) < 0.10:
+		elif dist > 20.0:
+			if (flat.dot(cam_fwd) / dist) < 0.12:
 				show = false
 		node.visible = show
 		if show:
 			vis += 1
 			var occ: Node3D = _chunk_occ_nodes.get(cpos, null) as Node3D
 			if occ != null:
-				occ.visible = (dist < 34.0)
+				occ.visible = (dist < 24.0)
 			var mi: MeshInstance3D = _chunk_mesh_nodes.get(cpos, null) as MeshInstance3D
 			if mi != null:
-				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (cpos.y >= 2 and dist < 44.0) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (cpos.y >= 2 and dist < 34.0) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	for tkey in _tree_nodes.keys():
 		var cp: Vector2i = tkey
@@ -1003,17 +1003,17 @@ func _cull_to_camera(cam: Camera3D, force := false) -> void:
 		var show := true
 		if not on_surface and cam_pos.y < 22.0:
 			show = false
-		elif dist > 86.0:
+		elif dist > 66.0:
 			show = false
-		elif dist > 22.0:
-			if (flat.dot(cam_fwd) / dist) < 0.10:
+		elif dist > 20.0:
+			if (flat.dot(cam_fwd) / dist) < 0.12:
 				show = false
 		tnode.visible = show
 		if show:
-			var show_occ := dist < 32.0
+			var show_occ := dist < 24.0
 			for occ_w in (_tree_occ_nodes.get(cp, []) as Array):
 				(occ_w as Node3D).visible = show_occ
-			var cast_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if dist < 42.0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var cast_sh := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if dist < 32.0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			for mmi_w in (_tree_wood_nodes.get(cp, []) as Array):
 				(mmi_w as GeometryInstance3D).cast_shadow = cast_sh
 

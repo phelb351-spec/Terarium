@@ -43,9 +43,11 @@ var _float_pool: Array[Label3D] = []
 var _debris_bursts: Array[Dictionary] = [] # active particle nodes
 var _debris_pool: Array[CPUParticles3D] = []
 var _debris_mesh: BoxMesh
-var _ground_drops: Array[Dictionary] = [] # real physical 3D items resting on voxel ground!
+var _ground_drops: Array[Dictionary] = [] # real physical 3D textured items resting on voxel ground!
 var _drop_pool: Array[Node3D] = []
-var _loot_mesh: BoxMesh
+var _drop_card_mesh: QuadMesh
+var _drop_block_mesh: BoxMesh
+var _drop_mats: Dictionary = {} # item_id -> StandardMaterial3D (cached ItemIcons 64x64 sprite!)
 var _drop_shadow_mesh: PlaneMesh
 var _drop_shadow_mat: StandardMaterial3D
 var _ambient_motes: CPUParticles3D
@@ -56,6 +58,7 @@ var _projectiles: Array[Dictionary] = [] # 3D pellets, magma orbs, slingshot sha
 var _shells: Array[Dictionary] = [] # spinning physical ejected brass shotgun shells!
 var _mob_dots: Dictionary = {} # instance_id -> {burn_t, poison_t, tick_t, root, e}
 var _shared_prop_mat: StandardMaterial3D
+var _shared_ember_mat: StandardMaterial3D
 var _shared_flame_mat: StandardMaterial3D
 var _soft_circle_tex: ImageTexture
 var _shared_cozy_fire_mat: ShaderMaterial
@@ -84,17 +87,56 @@ func _get_cozy_fire_mat() -> ShaderMaterial:
 func _get_prop_mat() -> StandardMaterial3D:
 	if _shared_prop_mat == null:
 		_shared_prop_mat = StandardMaterial3D.new()
-		_shared_prop_mat.albedo_texture = load("res://assets/textures/tools_3d_sheet.png")
+		_shared_prop_mat.albedo_texture = load("res://assets/textures/hytale_props_atlas.png")
+		_shared_prop_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		_shared_prop_mat.vertex_color_use_as_albedo = true
-		_shared_prop_mat.roughness = 0.84
+		_shared_prop_mat.roughness = 0.88
+		_shared_prop_mat.metallic = 0.0
 	return _shared_prop_mat
+
+func _get_ember_atlas_mat() -> StandardMaterial3D:
+	if _shared_ember_mat == null:
+		_shared_ember_mat = StandardMaterial3D.new()
+		_shared_ember_mat.albedo_texture = load("res://assets/textures/hytale_props_atlas.png")
+		_shared_ember_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		_shared_ember_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shared_ember_mat.vertex_color_use_as_albedo = true
+	return _shared_ember_mat
 
 func _get_flame_mat() -> StandardMaterial3D:
 	if _shared_flame_mat == null:
 		_shared_flame_mat = StandardMaterial3D.new()
 		_shared_flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_shared_flame_mat.albedo_color = Color(1.0, 0.80, 0.28)
+		_shared_flame_mat.albedo_color = Color(1.0, 0.82, 0.34)
 	return _shared_flame_mat
+
+func _is_block_drop(item_id: String) -> bool:
+	var info: Dictionary = GameData.ITEMS.get(item_id, {})
+	var k := String(info.get("kind", ""))
+	var ic := String(info.get("icon", ""))
+	return k == "block" or k == "ore" or ic in ["wood", "stone", "planks", "brick", "demogu_brick", "magma_stone", "furnace", "chest"]
+
+func _get_drop_icon_mat(item_id: String, fallback_col: Color) -> StandardMaterial3D:
+	if _drop_mats.has(item_id):
+		return _drop_mats[item_id] as StandardMaterial3D
+	var mat := StandardMaterial3D.new()
+	var tex: Texture2D = ItemIcons.get_icon(item_id)
+	mat.albedo_texture = tex
+	mat.albedo_color = Color.WHITE if tex != null else fallback_col
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	if _is_block_drop(item_id):
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+		mat.roughness = 0.88
+		mat.metallic = 0.0
+	else:
+		# Crisp Terraria x Hytale pixel-art ground sprite card: unshaded true colors (zero white additive washout!) + Y-billboard so never vanishes edge-on!
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		mat.alpha_scissor_threshold = 0.35
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_drop_mats[item_id] = mat
+	return mat
 
 const HOSTILE_TYPES := {
 	"zelda_slime": 8,
@@ -194,16 +236,11 @@ func _init_ambient_motes() -> void:
 func _create_drop_node() -> Node3D:
 	var root := Node3D.new()
 	root.visible = false
-	var cube := MeshInstance3D.new()
-	cube.name = "Cube"
-	var lmat := StandardMaterial3D.new()
-	lmat.roughness = 0.55
-	lmat.emission_enabled = true
-	lmat.emission_energy_multiplier = 0.32
-	cube.mesh = _loot_mesh
-	cube.material_override = lmat
-	cube.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(cube)
+	var card := MeshInstance3D.new()
+	card.name = "Cube"
+	card.mesh = _drop_card_mesh
+	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(card)
 	var sh := MeshInstance3D.new()
 	sh.name = "Shadow"
 	sh.mesh = _drop_shadow_mesh
@@ -216,10 +253,12 @@ func _create_drop_node() -> Node3D:
 func _init_pools() -> void:
 	_debris_mesh = BoxMesh.new()
 	_debris_mesh.size = Vector3(0.09, 0.09, 0.09)
-	_loot_mesh = BoxMesh.new()
-	_loot_mesh.size = Vector3(0.26, 0.26, 0.26)
+	_drop_card_mesh = QuadMesh.new()
+	_drop_card_mesh.size = Vector2(0.54, 0.54)
+	_drop_block_mesh = BoxMesh.new()
+	_drop_block_mesh.size = Vector3(0.30, 0.30, 0.30)
 	_drop_shadow_mesh = PlaneMesh.new()
-	_drop_shadow_mesh.size = Vector2(0.38, 0.38)
+	_drop_shadow_mesh.size = Vector2(0.44, 0.44)
 	_drop_shadow_mat = StandardMaterial3D.new()
 	_drop_shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_drop_shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -328,6 +367,10 @@ func _spawn_debris_burst(world_pos: Vector3, col: Color, amount := 12, speed := 
 	_debris_bursts.append({"node": p, "t": 0.62})
 
 func spawn_ground_drop(world_pos: Vector3, item_id: String, qty := 1, col := Color(-1.0, 0.0, 0.0, 0.0), scatter_dir := Vector3.ZERO) -> void:
+	if item_id == "coin_gold":
+		item_id = "gold_coin"
+	elif item_id == "potion_heal":
+		item_id = "potion_hp"
 	if item_id.is_empty() or qty <= 0:
 		return
 	var info: Dictionary = GameData.ITEMS.get(item_id, {})
@@ -337,13 +380,13 @@ func spawn_ground_drop(world_pos: Vector3, item_id: String, qty := 1, col := Col
 		var oldest: Dictionary = _ground_drops[0]
 		_collect_ground_drop(0, oldest)
 	var node: Node3D = _drop_pool.pop_back() if not _drop_pool.is_empty() else _create_drop_node()
-	var cube := node.get_node_or_null("Cube") as MeshInstance3D
-	if cube != null:
-		var lmat := cube.material_override as StandardMaterial3D
-		if lmat != null:
-			lmat.albedo_color = drop_col
-			lmat.emission = drop_col
-		cube.position = Vector3.ZERO
+	var is_blk := _is_block_drop(item_id)
+	var card := node.get_node_or_null("Cube") as MeshInstance3D
+	if card != null:
+		card.mesh = _drop_block_mesh if is_blk else _drop_card_mesh
+		card.material_override = _get_drop_icon_mat(item_id, drop_col)
+		card.position = Vector3(0.0, 0.06 if is_blk else 0.12, 0.0)
+		card.rotation = Vector3.ZERO
 	var sh := node.get_node_or_null("Shadow") as MeshInstance3D
 	if sh != null:
 		sh.position = Vector3(0.0, -0.18, 0.0)
@@ -359,6 +402,7 @@ func spawn_ground_drop(world_pos: Vector3, item_id: String, qty := 1, col := Col
 		"node": node,
 		"item_id": item_id,
 		"qty": qty,
+		"is_blk": is_blk,
 		"vel": Vector3(horiz.x, randf_range(4.0, 5.2), horiz.z),
 		"age": 0.0,
 		"grounded": false,
@@ -407,7 +451,8 @@ func _build_selection_box() -> void:
 	add_child(_sel_box)
 
 func spawn_workbench_prop(pos: Vector3) -> Node3D:
-	# Textured 3D Hytale Carpentry Workbench using real CC0 hand-painted oak woodgrain & forged iron + glowing Lantern!
+	# Authentic Hytale Carpentry Workbench using Gemini hytale_props_atlas.png (4x2)!
+	# Atlas tiles: (0,0)=Hearth Stone, (1,0)=Hammered Iron, (2,0)=Honey Oak, (3,0)=Dark Walnut, (0,1)=Glowing Coals, (1,1)=Terracotta/Brass, (2,1)=Demogu Brick, (3,1)=Castle Stone
 	var root := Node3D.new()
 	root.name = "Workbench3D"
 	root.position = pos
@@ -415,19 +460,36 @@ func spawn_workbench_prop(pos: Vector3) -> Node3D:
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# 2x2 tools_3d_sheet.png: (1,0)=CC0 oak woodgrain, (1,1)=forged iron, (0,1)=leather, (0,0)=painted metal/parchment!
-	_add_uv_box(st, Vector3(0.0, 0.86, 0.0), Vector3(1.46, 0.16, 0.94), 1, 0, Color(1.02, 0.96, 0.88)) # Oak tabletop
-	for lx in [-0.58, 0.58]:
+	# Thick multi-board Honey Oak tabletop + beveled walnut apron
+	_add_atlas_box(st, Vector3(0.0, 0.86, 0.0), Vector3(1.56, 0.14, 0.94), 2, 0, Color(1.04, 0.98, 0.92))
+	_add_atlas_box(st, Vector3(0.0, 0.76, 0.0), Vector3(1.38, 0.09, 0.78), 3, 0, Color(0.95, 0.90, 0.85))
+	# Heavy Aged Dark Walnut legs with forged iron corner strap collars
+	for lx in [-0.62, 0.62]:
 		for lz in [-0.34, 0.34]:
-			_add_uv_box(st, Vector3(lx, 0.40, lz), Vector3(0.17, 0.80, 0.17), 1, 0, Color(0.76, 0.68, 0.60)) # Oak legs
-			_add_uv_box(st, Vector3(lx, 0.86, lz), Vector3(0.20, 0.18, 0.20), 1, 1, Color(0.68, 0.72, 0.78)) # Iron corner brackets
-	_add_uv_box(st, Vector3(0.0, 0.24, 0.0), Vector3(1.16, 0.09, 0.70), 1, 0, Color(0.82, 0.74, 0.66)) # Lower shelf
-	_add_uv_box(st, Vector3(-0.34, 0.955, 0.02), Vector3(0.48, 0.03, 0.42), 0, 0, Color("#3B7AC4")) # Blueprint
-	_add_uv_box(st, Vector3(0.34, 1.00, -0.06), Vector3(0.34, 0.14, 0.24), 1, 1, Color(0.74, 0.78, 0.84)) # Mini iron anvil
-	_add_uv_box(st, Vector3(0.14, 0.96, 0.22), Vector3(0.28, 0.05, 0.06), 1, 0, Color(0.85, 0.76, 0.68)) # Hammer handle
-	_add_uv_box(st, Vector3(0.28, 0.98, 0.22), Vector3(0.10, 0.10, 0.15), 1, 1, Color(0.84, 0.88, 0.94)) # Hammer head
-	# Brass lantern post on back-left corner
-	_add_uv_box(st, Vector3(-0.58, 1.12, -0.32), Vector3(0.12, 0.32, 0.12), 1, 1, Color("#56483E"))
+			_add_atlas_box(st, Vector3(lx, 0.40, lz), Vector3(0.16, 0.80, 0.16), 3, 0, Color(0.96, 0.92, 0.88))
+			_add_atlas_box(st, Vector3(lx, 0.86, lz), Vector3(0.19, 0.16, 0.19), 1, 0, Color(0.92, 0.95, 1.0))
+			_add_atlas_box(st, Vector3(lx, 0.07, lz), Vector3(0.20, 0.14, 0.20), 1, 0, Color(0.84, 0.88, 0.92))
+	# Lower Honey Oak storage shelf + stacked spare oak boards underneath
+	_add_atlas_box(st, Vector3(0.0, 0.24, 0.0), Vector3(1.24, 0.08, 0.68), 2, 0, Color(0.92, 0.86, 0.80))
+	_add_atlas_rot_box(st, Vector3(-0.22, 0.32, 0.04), Vector3(0.54, 0.08, 0.24), Vector3(0.0, 0.12, 0.0), 2, 0, Color(1.0, 0.92, 0.82))
+	# Front Carpenter's wooden screw-vise jaw + iron screw handle!
+	_add_atlas_box(st, Vector3(0.36, 0.79, 0.49), Vector3(0.38, 0.14, 0.09), 3, 0, Color(0.98, 0.90, 0.82))
+	_add_atlas_box(st, Vector3(0.36, 0.79, 0.56), Vector3(0.07, 0.07, 0.12), 1, 0, Color(0.95, 0.98, 1.0))
+	_add_atlas_box(st, Vector3(0.36, 0.79, 0.61), Vector3(0.28, 0.045, 0.045), 1, 0, Color(0.90, 0.94, 0.98))
+	# Unrolled parchment blueprint with dark walnut scroll ends on left side
+	_add_atlas_rot_box(st, Vector3(-0.32, 0.945, 0.04), Vector3(0.54, 0.025, 0.44), Vector3(0.0, 0.08, 0.0), 3, 1, Color("#E6DFC8"))
+	_add_atlas_rot_box(st, Vector3(-0.32, 0.960, 0.04), Vector3(0.46, 0.015, 0.36), Vector3(0.0, 0.08, 0.0), 3, 1, Color("#4D79A8"))
+	_add_atlas_rot_box(st, Vector3(-0.58, 0.960, 0.02), Vector3(0.06, 0.06, 0.46), Vector3(0.0, 0.08, 0.0), 3, 0, Color(0.92, 0.82, 0.72))
+	# Tabletop mini forged-iron anvil, carpenter's hammer & brass oilcan!
+	_add_atlas_box(st, Vector3(0.40, 0.98, -0.10), Vector3(0.32, 0.12, 0.20), 1, 0, Color(0.96, 0.98, 1.02))
+	_add_atlas_rot_box(st, Vector3(0.16, 0.95, 0.20), Vector3(0.32, 0.045, 0.055), Vector3(0.0, -0.45, 0.0), 2, 0, Color(1.0, 0.94, 0.86))
+	_add_atlas_rot_box(st, Vector3(0.28, 0.97, 0.13), Vector3(0.09, 0.09, 0.15), Vector3(0.0, -0.45, 0.0), 1, 0, Color(1.0, 1.02, 1.05))
+	_add_atlas_box(st, Vector3(0.58, 1.00, 0.20), Vector3(0.13, 0.14, 0.13), 1, 1, Color(1.05, 0.92, 0.72))
+	# Forged iron hanging lantern post & cage on back-left corner
+	_add_atlas_box(st, Vector3(-0.62, 1.18, -0.34), Vector3(0.09, 0.56, 0.09), 1, 0, Color(0.86, 0.88, 0.92))
+	_add_atlas_box(st, Vector3(-0.54, 1.43, -0.34), Vector3(0.26, 0.07, 0.08), 1, 0, Color(0.88, 0.90, 0.94))
+	_add_atlas_box(st, Vector3(-0.46, 1.32, -0.34), Vector3(0.20, 0.05, 0.20), 1, 0, Color(0.90, 0.92, 0.96))
+	_add_atlas_box(st, Vector3(-0.46, 1.08, -0.34), Vector3(0.20, 0.05, 0.20), 1, 0, Color(0.90, 0.92, 0.96))
 
 	var wb_mesh := st.commit()
 	var mi := MeshInstance3D.new()
@@ -445,33 +507,39 @@ func spawn_workbench_prop(pos: Vector3) -> Node3D:
 	occ_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(occ_mi)
 
-	# Glowing amber lantern glass + warm OmniLight3D (casts cozy Hytale campfire glow at night!)
+	# Glowing amber lantern glass inside iron cage + warm OmniLight3D!
 	var lan_box := BoxMesh.new()
-	lan_box.size = Vector3(0.16, 0.18, 0.16)
+	lan_box.size = Vector3(0.14, 0.19, 0.14)
 	var lan_mi := MeshInstance3D.new()
 	lan_mi.mesh = lan_box
 	lan_mi.material_override = _get_flame_mat()
-	lan_mi.position = Vector3(-0.58, 1.14, -0.32)
+	lan_mi.position = Vector3(-0.46, 1.20, -0.34)
+	lan_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(lan_mi)
 
 	var omni := OmniLight3D.new()
 	omni.name = "WorkbenchLanternLight"
-	omni.position = Vector3(-0.58, 1.38, -0.32)
+	omni.position = Vector3(-0.46, 1.30, -0.34)
 	omni.light_color = Color(1.0, 0.64, 0.26)
-	omni.light_energy = 0.06
+	omni.light_energy = 0.08
 	omni.omni_range = 7.8
 	omni.omni_attenuation = 1.65
 	omni.add_to_group("night_lanterns")
 	root.add_child(omni)
 
 	_workbench_props.append(root)
-	_placed_props.append({"node": root, "kind": "workbench", "pos": pos, "radius": 0.78, "height": 1.15})
+	_placed_props.append({"node": root, "kind": "workbench", "pos": pos, "radius": 0.80, "height": 1.25})
 	return root
 
-static func _add_uv_box(st: SurfaceTool, c: Vector3, sz: Vector3, tcol: int, trow: int, col: Color) -> void:
-	var pad := 1.0 / 256.0
-	var u0 := float(tcol) * 0.5 + pad; var v0 := float(trow) * 0.5 + pad
-	var u1 := u0 + 0.5 - pad * 2.0;    var v1 := v0 + 0.5 - pad * 2.0
+static func _add_atlas_rot_box(st: SurfaceTool, c: Vector3, sz: Vector3, rot_euler: Vector3, acol: int, arow: int, col: Color) -> void:
+	# Maps onto 4x2 hytale_props_atlas.png (512x256, 128x128 tiles)
+	var b := Basis.from_euler(rot_euler)
+	var pad_u := 1.5 / 512.0
+	var pad_v := 1.5 / 256.0
+	var u0 := float(acol) * 0.25 + pad_u
+	var u1 := float(acol + 1) * 0.25 - pad_u
+	var v0 := float(arow) * 0.50 + pad_v
+	var v1 := float(arow + 1) * 0.50 - pad_v
 	var hx := sz.x * 0.5; var hy := sz.y * 0.5; var hz := sz.z * 0.5
 	var faces := [
 		[Vector3.UP,      Vector3(-hx, hy,-hz), Vector3( hx, hy,-hz), Vector3( hx, hy, hz), Vector3(-hx, hy, hz), 1.04],
@@ -482,11 +550,11 @@ static func _add_uv_box(st: SurfaceTool, c: Vector3, sz: Vector3, tcol: int, tro
 		[Vector3.LEFT,    Vector3(-hx,-hy,-hz), Vector3(-hx,-hy, hz), Vector3(-hx, hy, hz), Vector3(-hx, hy,-hz), 0.84],
 	]
 	for f in faces:
-		var n: Vector3 = f[0]
+		var n: Vector3 = (b * (f[0] as Vector3)).normalized()
 		var fc := Color(col.r * float(f[5]), col.g * float(f[5]), col.b * float(f[5]), 1.0)
 		st.set_normal(n); st.set_color(fc)
-		var p0 := c + (f[1] as Vector3); var p1 := c + (f[2] as Vector3)
-		var p2 := c + (f[3] as Vector3); var p3 := c + (f[4] as Vector3)
+		var p0 := c + b * (f[1] as Vector3); var p1 := c + b * (f[2] as Vector3)
+		var p2 := c + b * (f[3] as Vector3); var p3 := c + b * (f[4] as Vector3)
 		if (p1 - p0).cross(p2 - p0).dot(n) <= 0.0:
 			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
 			st.set_uv(Vector2(u1, v1)); st.add_vertex(p1)
@@ -501,6 +569,22 @@ static func _add_uv_box(st: SurfaceTool, c: Vector3, sz: Vector3, tcol: int, tro
 			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
 			st.set_uv(Vector2(u0, v0)); st.add_vertex(p3)
 			st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
+
+static func _add_atlas_box(st: SurfaceTool, c: Vector3, sz: Vector3, acol: int, arow: int, col: Color) -> void:
+	_add_atlas_rot_box(st, c, sz, Vector3.ZERO, acol, arow, col)
+
+static func _map_legacy_tile(tcol: int, trow: int) -> Vector2i:
+	if tcol == 1 and trow == 0:
+		return Vector2i(2, 0) # Honey Oak
+	if tcol == 1 and trow == 1:
+		return Vector2i(1, 0) # Forged Iron
+	if tcol == 0 and trow == 1:
+		return Vector2i(3, 0) # Dark Walnut
+	return Vector2i(0, 0) # Hearth Stone
+
+static func _add_uv_box(st: SurfaceTool, c: Vector3, sz: Vector3, tcol: int, trow: int, col: Color) -> void:
+	var m := _map_legacy_tile(tcol, trow)
+	_add_atlas_rot_box(st, c, sz, Vector3.ZERO, m.x, m.y, col)
 
 func _raycast_placed_prop(origin: Vector3, dir: Vector3, max_dist := 5.4) -> Dictionary:
 	var d := dir.normalized()
@@ -861,8 +945,8 @@ func _process(delta: float) -> void:
 			if sh != null:
 				sh.visible = true
 				sh.position.y = gy - node.position.y + 0.04
-		if cube != null:
-			cube.rotate_y(delta * 2.8)
+		if cube != null and bool(gd.get("is_blk", false)):
+			cube.rotate_y(delta * 2.6)
 
 	# 2d. Ambient Hytale meadow pollen (day) / glowing golden fireflies (night)
 	if _ambient_motes != null:
@@ -873,11 +957,11 @@ func _process(delta: float) -> void:
 			var target_col := Color(0.68, 1.0, 0.52, 0.90) if is_nt else Color(1.0, 0.96, 0.72, 0.52)
 			_ambient_mat.albedo_color = _ambient_mat.albedo_color.lerp(target_col, clampf(delta * 2.0, 0.0, 1.0))
 
-	# 3. Animated crackling Campfires & Torches + Warm HP/Stamina regen when resting nearby!
+	# 3. Animated crackling Campfires, Furnaces, Forges & Torches + Warm HP/Stamina regen when resting nearby!
 	var now_t := float(Time.get_ticks_msec()) * 0.001
 	for pr in _placed_props:
 		var pkind := String(pr["kind"])
-		if pkind != "campfire" and pkind != "torch" and pkind != "demogu_torch":
+		if pkind != "campfire" and pkind != "torch" and pkind != "demogu_torch" and pkind != "furnace" and pkind != "anvil":
 			continue
 		var pnode: Node3D = pr["node"] as Node3D
 		if pnode == null or not is_instance_valid(pnode):
@@ -1052,19 +1136,19 @@ func _spawn_mob_drops(etype: String, drop_pos: Vector3, scatter_dir: Vector3) ->
 		"demogu_sentry":
 			spawn_ground_drop(drop_pos, "demogu_shard", 2, Color("#F044FF"), scatter_dir)
 			spawn_ground_drop(drop_pos, "abyssal_core", 1, Color("#FF46B8"), -scatter_dir)
-			spawn_ground_drop(drop_pos, "coin_gold", 2, Color("#FFD644"), scatter_dir)
+			spawn_ground_drop(drop_pos, "gold_coin", 2, Color("#FFD644"), scatter_dir)
 		"demogu_skulker":
 			spawn_ground_drop(drop_pos, "demogu_shard", 2, Color("#F044FF"), scatter_dir)
 			spawn_ground_drop(drop_pos, "potion_mana", 1, Color("#4C88FF"), -scatter_dir)
-			spawn_ground_drop(drop_pos, "coin_gold", 2, Color("#FFD644"), scatter_dir)
+			spawn_ground_drop(drop_pos, "gold_coin", 2, Color("#FFD644"), scatter_dir)
 		"demogu_screecher":
 			spawn_ground_drop(drop_pos, "demogu_shard", 2, Color("#F044FF"), scatter_dir)
 			spawn_ground_drop(drop_pos, "ammo_shell", 4, Color("#E8B848"), -scatter_dir)
-			spawn_ground_drop(drop_pos, "coin_gold", 1, Color("#FFD644"), scatter_dir)
+			spawn_ground_drop(drop_pos, "gold_coin", 1, Color("#FFD644"), scatter_dir)
 		"mech_golem":
 			spawn_ground_drop(drop_pos, "ore_gold", 2, Color("#F6CE4B"), scatter_dir)
 			spawn_ground_drop(drop_pos, "ore_iron", 2, Color("#C2C7CE"), -scatter_dir)
-			spawn_ground_drop(drop_pos, "coin_gold", 2, Color("#FFD644"), scatter_dir)
+			spawn_ground_drop(drop_pos, "gold_coin", 2, Color("#FFD644"), scatter_dir)
 		_:
 			spawn_ground_drop(drop_pos, "coin_silver", 1, Color("#D8E4F0"), scatter_dir)
 			spawn_ground_drop(drop_pos, "mushroom", 1, Color("#D65446"), -scatter_dir)
@@ -1601,39 +1685,8 @@ func spawn_torch_prop(pos: Vector3) -> Node3D:
 	return root
 
 static func _add_uv_rot_box(st: SurfaceTool, c: Vector3, sz: Vector3, rot_euler: Vector3, tcol: int, trow: int, col: Color) -> void:
-	var b := Basis.from_euler(rot_euler)
-	var pad := 1.0 / 256.0
-	var u0 := float(tcol) * 0.5 + pad; var v0 := float(trow) * 0.5 + pad
-	var u1 := u0 + 0.5 - pad * 2.0;    var v1 := v0 + 0.5 - pad * 2.0
-	var hx := sz.x * 0.5; var hy := sz.y * 0.5; var hz := sz.z * 0.5
-	var faces := [
-		[Vector3.UP,      Vector3(-hx, hy,-hz), Vector3( hx, hy,-hz), Vector3( hx, hy, hz), Vector3(-hx, hy, hz), 1.04],
-		[Vector3.DOWN,    Vector3(-hx,-hy, hz), Vector3( hx,-hy, hz), Vector3( hx,-hy,-hz), Vector3(-hx,-hy,-hz), 0.72],
-		[Vector3.BACK,    Vector3(-hx,-hy, hz), Vector3( hx,-hy, hz), Vector3( hx, hy, hz), Vector3(-hx, hy, hz), 0.94],
-		[Vector3.FORWARD, Vector3( hx,-hy,-hz), Vector3(-hx,-hy,-hz), Vector3(-hx, hy,-hz), Vector3( hx, hy,-hz), 0.86],
-		[Vector3.RIGHT,   Vector3( hx,-hy, hz), Vector3( hx,-hy,-hz), Vector3( hx, hy,-hz), Vector3( hx, hy, hz), 0.90],
-		[Vector3.LEFT,    Vector3(-hx,-hy,-hz), Vector3(-hx,-hy, hz), Vector3(-hx, hy, hz), Vector3(-hx, hy,-hz), 0.84],
-	]
-	for f in faces:
-		var n: Vector3 = (b * (f[0] as Vector3)).normalized()
-		var fc := Color(col.r * float(f[5]), col.g * float(f[5]), col.b * float(f[5]), 1.0)
-		st.set_normal(n); st.set_color(fc)
-		var p0 := c + b * (f[1] as Vector3); var p1 := c + b * (f[2] as Vector3)
-		var p2 := c + b * (f[3] as Vector3); var p3 := c + b * (f[4] as Vector3)
-		if (p1 - p0).cross(p2 - p0).dot(n) <= 0.0:
-			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
-			st.set_uv(Vector2(u1, v1)); st.add_vertex(p1)
-			st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
-			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
-			st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
-			st.set_uv(Vector2(u0, v0)); st.add_vertex(p3)
-		else:
-			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
-			st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
-			st.set_uv(Vector2(u1, v1)); st.add_vertex(p1)
-			st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
-			st.set_uv(Vector2(u0, v0)); st.add_vertex(p3)
-			st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
+	var m := _map_legacy_tile(tcol, trow)
+	_add_atlas_rot_box(st, c, sz, rot_euler, m.x, m.y, col)
 
 func spawn_log_bench_prop(pos: Vector3, rot_y := 0.0) -> Node3D:
 	# Cozy split-log campsite bench beside the campfire!
@@ -1645,10 +1698,10 @@ func spawn_log_bench_prop(pos: Vector3, rot_y := 0.0) -> Node3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Thick bark log body + lighter split top plank + 2 short stub legs
-	_add_uv_rot_box(st, Vector3(0.0, 0.25, 0.0), Vector3(1.42, 0.26, 0.34), Vector3.ZERO, 1, 0, Color(0.56, 0.38, 0.24))
-	_add_uv_rot_box(st, Vector3(0.0, 0.37, 0.0), Vector3(1.40, 0.06, 0.30), Vector3.ZERO, 1, 0, Color(0.84, 0.65, 0.44))
-	_add_uv_rot_box(st, Vector3(-0.48, 0.11, 0.0), Vector3(0.22, 0.22, 0.36), Vector3(0.0, 0.14, 0.0), 1, 0, Color(0.46, 0.31, 0.20))
-	_add_uv_rot_box(st, Vector3( 0.48, 0.11, 0.0), Vector3(0.22, 0.22, 0.36), Vector3(0.0, -0.10, 0.0), 1, 0, Color(0.46, 0.31, 0.20))
+	_add_atlas_rot_box(st, Vector3(0.0, 0.25, 0.0), Vector3(1.42, 0.26, 0.34), Vector3.ZERO, 3, 0, Color(0.92, 0.84, 0.76))
+	_add_atlas_rot_box(st, Vector3(0.0, 0.37, 0.0), Vector3(1.40, 0.06, 0.30), Vector3.ZERO, 2, 0, Color(1.04, 0.96, 0.88))
+	_add_atlas_rot_box(st, Vector3(-0.48, 0.11, 0.0), Vector3(0.22, 0.22, 0.36), Vector3(0.0, 0.14, 0.0), 3, 0, Color(0.84, 0.76, 0.68))
+	_add_atlas_rot_box(st, Vector3( 0.48, 0.11, 0.0), Vector3(0.22, 0.22, 0.36), Vector3(0.0, -0.10, 0.0), 3, 0, Color(0.84, 0.76, 0.68))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit(); mi.material_override = _get_prop_mat(); mi.layers = 1
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -1668,10 +1721,10 @@ func spawn_campfire_prop(pos: Vector3) -> Node3D:
 	if dg != null and dg.has_method("add_clearing"):
 		dg.call("add_clearing", pos, 1.45)
 
-	# 1a. Continuous irregular ring of 10 overlapping MATTE river stones (dedicated rough stone material — NO metallic shine!)
+	# 1a. Continuous irregular ring of 10 overlapping matte river stones using Hearth Stone masonry tile (0,0)
 	var st_stone := SurfaceTool.new()
 	st_stone.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var stone_cols := [Color("#6E727A"), Color("#5C6068"), Color("#7E7A74"), Color("#65686F")]
+	var stone_cols := [Color(0.94, 0.94, 0.96), Color(0.82, 0.84, 0.88), Color(1.0, 0.98, 0.94), Color(0.88, 0.88, 0.92)]
 	for i in range(10):
 		var a := float(i) * (TAU / 10.0) + sin(float(i) * 2.3) * 0.08
 		var sr := 0.50 + sin(float(i) * 3.1) * 0.032
@@ -1679,20 +1732,14 @@ func spawn_campfire_prop(pos: Vector3) -> Node3D:
 		var sh := 0.16 + absf(sin(float(i) * 1.9)) * 0.06
 		var sd := 0.24 + sin(float(i) * 4.1) * 0.025
 		var tilt := Vector3(sin(float(i) * 2.1) * 0.09, -a + PI * 0.5, cos(float(i) * 1.7) * 0.08)
-		_add_uv_rot_box(st_stone, Vector3(cos(a) * sr, sh * 0.40, sin(a) * sr), Vector3(sw, sh, sd), tilt, 0, 0, stone_cols[i % stone_cols.size()])
-	# Recessed charcoal ash & gravel bed inside stone ring
-	_add_uv_rot_box(st_stone, Vector3(0.0, 0.025, 0.0), Vector3(0.86, 0.07, 0.86), Vector3.ZERO, 0, 0, Color("#2E2725"))
-	_add_uv_rot_box(st_stone, Vector3(0.0, 0.035, 0.0), Vector3(0.84, 0.06, 0.84), Vector3(0.0, PI * 0.25, 0.0), 0, 0, Color("#282220"))
-	var stone_mat := StandardMaterial3D.new()
-	stone_mat.vertex_color_use_as_albedo = true
-	stone_mat.roughness = 0.96
-	stone_mat.metallic = 0.0
+		_add_atlas_rot_box(st_stone, Vector3(cos(a) * sr, sh * 0.40, sin(a) * sr), Vector3(sw, sh, sd), tilt, 0, 0, stone_cols[i % stone_cols.size()])
+	_add_atlas_rot_box(st_stone, Vector3(0.0, 0.025, 0.0), Vector3(0.86, 0.07, 0.86), Vector3.ZERO, 0, 0, Color(0.42, 0.38, 0.36))
 	var stone_mi := MeshInstance3D.new()
-	stone_mi.mesh = st_stone.commit(); stone_mi.material_override = stone_mat; stone_mi.layers = 1
+	stone_mi.mesh = st_stone.commit(); stone_mi.material_override = _get_prop_mat(); stone_mi.layers = 1
 	stone_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	root.add_child(stone_mi)
 
-	# 1b. 5 tilted split-oak firewood logs meeting in a genuine 3D teepee cone!
+	# 1b. 5 tilted split-walnut firewood logs meeting in a genuine 3D teepee cone!
 	var st_wood := SurfaceTool.new()
 	st_wood.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for li in range(5):
@@ -1701,25 +1748,23 @@ func spawn_campfire_prop(pos: Vector3) -> Node3D:
 		var r_mid := 0.17
 		var lpos := Vector3(cos(la) * r_mid, 0.20, sin(la) * r_mid)
 		var lrot := Vector3(0.0, -la, -0.64)
-		var lcol := Color(0.58, 0.39, 0.24) if (li % 2) == 0 else Color(0.46, 0.30, 0.19)
-		_add_uv_rot_box(st_wood, lpos, Vector3(log_len, 0.11, 0.11), lrot, 1, 0, lcol)
-	_add_uv_rot_box(st_wood, Vector3(-0.04, 0.09, 0.05), Vector3(0.54, 0.09, 0.10), Vector3(0.0, 0.62, 0.06), 1, 0, Color("#36261E"))
+		var lcol := Color(0.95, 0.88, 0.82) if (li % 2) == 0 else Color(0.82, 0.74, 0.68)
+		_add_atlas_rot_box(st_wood, lpos, Vector3(log_len, 0.11, 0.11), lrot, 3, 0, lcol)
+	_add_atlas_rot_box(st_wood, Vector3(-0.04, 0.09, 0.05), Vector3(0.54, 0.09, 0.10), Vector3(0.0, 0.62, 0.06), 3, 0, Color(0.62, 0.52, 0.46))
 	var wood_mi := MeshInstance3D.new()
 	wood_mi.mesh = st_wood.commit(); wood_mi.material_override = _get_prop_mat(); wood_mi.layers = 1
 	wood_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	root.add_child(wood_mi)
 
-	# 2. Glowing warm ember coals tucked beneath the teepee logs
-	var ember_m := StandardMaterial3D.new()
-	ember_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ember_m.albedo_color = Color(1.0, 0.42, 0.08)
+	# 2. Glowing textured ember coals tucked beneath the teepee logs (tile 0,1)
 	var est := SurfaceTool.new(); est.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_atlas_rot_box(est, Vector3(0.0, 0.065, 0.0), Vector3(0.46, 0.06, 0.46), Vector3(0.0, 0.35, 0.0), 0, 1, Color(1.05, 0.96, 0.86))
 	for ei in range(6):
 		var ea := float(ei) * (TAU / 6.0) + 0.4
-		var er := 0.10 + (0.09 if (ei % 2) == 0 else 0.02)
-		_add_uv_rot_box(est, Vector3(cos(ea) * er, 0.085, sin(ea) * er), Vector3(0.11, 0.06, 0.10), Vector3(0.15, ea, -0.12), 1, 1, Color(1.0, 0.56 if (ei % 2) == 0 else 0.32, 0.12))
+		var er := 0.11 + (0.08 if (ei % 2) == 0 else 0.02)
+		_add_atlas_rot_box(est, Vector3(cos(ea) * er, 0.095, sin(ea) * er), Vector3(0.11, 0.06, 0.10), Vector3(0.15, ea, -0.12), 0, 1, Color(1.08, 0.94, 0.82))
 	var emb_mi := MeshInstance3D.new()
-	emb_mi.mesh = est.commit(); emb_mi.material_override = ember_m
+	emb_mi.mesh = est.commit(); emb_mi.material_override = _get_ember_atlas_mat()
 	emb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(emb_mi)
 
@@ -1810,81 +1855,355 @@ func get_nearby_stations(radius := 5.8) -> Array[String]:
 	return res
 
 func spawn_demogu_torch_prop(pos: Vector3) -> Node3D:
+	# Hytale Carved Obsidian-Plum Pedestal + Forged Iron 4-Prong Claw Brazier cradling a Faceted Demogu Crystal!
 	var root := Node3D.new()
 	root.name = "DemoguTorch3D"
 	root.position = pos
 	add_child(root)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_uv_box(st, Vector3(0.0, 0.36, 0.0), Vector3(0.11, 0.72, 0.11), 1, 1, Color("#362648"))
-	_add_uv_box(st, Vector3(0.0, 0.68, 0.0), Vector3(0.17, 0.10, 0.17), 1, 1, Color("#4E4262"))
+	# Stepped carved obsidian stone foot + riveted forged-iron pole + brass ring collar
+	_add_atlas_box(st, Vector3(0.0, 0.07, 0.0), Vector3(0.32, 0.14, 0.32), 2, 1, Color(0.95, 0.92, 1.0))
+	_add_atlas_box(st, Vector3(0.0, 0.17, 0.0), Vector3(0.22, 0.08, 0.22), 1, 0, Color(0.88, 0.90, 0.96))
+	_add_atlas_box(st, Vector3(0.0, 0.48, 0.0), Vector3(0.11, 0.56, 0.11), 1, 0, Color(0.86, 0.88, 0.95))
+	_add_atlas_box(st, Vector3(0.0, 0.72, 0.0), Vector3(0.22, 0.07, 0.22), 1, 1, Color(1.02, 0.90, 0.72))
+	# 4 angled forged-iron claw prongs cradling the glowing crystal shard!
+	for ci in range(4):
+		var ca := float(ci) * (PI * 0.5) + PI * 0.25
+		var cx := cos(ca) * 0.11
+		var cz := sin(ca) * 0.11
+		_add_atlas_rot_box(st, Vector3(cx, 0.84, cz), Vector3(0.045, 0.24, 0.045), Vector3(sin(ca) * 0.28, 0.0, -cos(ca) * 0.28), 1, 0, Color(0.92, 0.94, 1.0))
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit(); mi.material_override = _get_prop_mat(); mi.layers = 1
 	root.add_child(mi)
 
-	var cr := MeshInstance3D.new()
-	cr.name = "FlameMain"
-	var cb := BoxMesh.new(); cb.size = Vector3(0.18, 0.24, 0.18)
-	var cm := StandardMaterial3D.new()
-	cm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	cm.albedo_color = Color("#FF4EFF")
-	cr.mesh = cb; cr.material_override = cm
-	cr.position = Vector3(0.0, 0.86, 0.0); cr.rotation.y = PI * 0.25
-	cr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(cr)
+	# Faceted glowing Demogu crystal (outer orchid prism + bright pale-violet inner core)
+	var cr_root := Node3D.new()
+	cr_root.name = "FlameMain"
+	cr_root.position = Vector3(0.0, 0.94, 0.0)
+	var c_outer := StandardMaterial3D.new()
+	c_outer.albedo_color = Color(0.88, 0.34, 0.98, 0.88)
+	c_outer.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	c_outer.emission_enabled = true
+	c_outer.emission = Color("#D84AFF")
+	c_outer.emission_energy_multiplier = 0.85
+	c_outer.roughness = 0.22
+	var c_inner := StandardMaterial3D.new()
+	c_inner.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	c_inner.albedo_color = Color("#FFE2FF")
+	var pm := PrismMesh.new()
+	pm.size = Vector3(0.18, 0.20, 0.18)
+	var p_top := MeshInstance3D.new(); p_top.mesh = pm; p_top.material_override = c_outer; p_top.position = Vector3(0.0, 0.09, 0.0); p_top.rotation.y = PI * 0.25
+	p_top.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var p_bot := MeshInstance3D.new(); p_bot.mesh = pm; p_bot.material_override = c_outer; p_bot.position = Vector3(0.0, -0.09, 0.0); p_bot.rotation = Vector3(PI, PI * 0.25, 0.0)
+	p_bot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var p_core := MeshInstance3D.new(); var cb := BoxMesh.new(); cb.size = Vector3(0.075, 0.16, 0.075); p_core.mesh = cb; p_core.material_override = c_inner; p_core.rotation.y = PI * 0.25
+	p_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cr_root.add_child(p_top); cr_root.add_child(p_bot); cr_root.add_child(p_core)
+	root.add_child(cr_root)
 
 	var omni := OmniLight3D.new()
 	omni.name = "FireLight"
-	omni.position = Vector3(0.0, 1.05, 0.0)
-	omni.light_color = Color("#C45CFF")
-	omni.light_energy = 1.15
-	omni.omni_range = 9.5
-	omni.omni_attenuation = 2.1
+	omni.position = Vector3(0.0, 1.12, 0.0)
+	omni.light_color = Color("#C468FF")
+	omni.light_energy = 1.05
+	omni.omni_range = 9.0
+	omni.omni_attenuation = 2.0
 	root.add_child(omni)
-	_placed_props.append({"node": root, "kind": "demogu_torch", "pos": pos, "radius": 0.30, "height": 0.98, "base_energy": 1.15, "phase": fposmod(pos.x * 1.9 + pos.z * 2.1, TAU)})
+	_placed_props.append({"node": root, "kind": "demogu_torch", "pos": pos, "radius": 0.34, "height": 1.12, "base_energy": 1.05, "phase": fposmod(pos.x * 1.9 + pos.z * 2.1, TAU)})
 	return root
 
+func _build_batched_alchemy_flasks(parent: Node3D, opaque_st: SurfaceTool, specs: Array) -> void:
+	# Batches ALL 6 sculpted translucent glass flasks & elixirs into just 2 MeshInstance3Ds (-28 draw calls!)
+	var glass_st := SurfaceTool.new()
+	glass_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var liq_st := SurfaceTool.new()
+	liq_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tmp_st := SurfaceTool.new()
+
+	for f in specs:
+		var pos: Vector3 = f[0] as Vector3
+		var radius: float = float(f[1])
+		var neck_h: float = float(f[2])
+		var lcol: Color = f[3] as Color
+
+		var bulb_s := SphereMesh.new()
+		bulb_s.radius = radius; bulb_s.height = radius * 1.85; bulb_s.radial_segments = 10; bulb_s.rings = 6
+		glass_st.append_from(bulb_s, 0, Transform3D(Basis.IDENTITY, pos + Vector3(0.0, radius * 0.92, 0.0)))
+
+		var neck_c := CylinderMesh.new()
+		neck_c.top_radius = radius * 0.34; neck_c.bottom_radius = radius * 0.38; neck_c.height = neck_h; neck_c.radial_segments = 8
+		glass_st.append_from(neck_c, 0, Transform3D(Basis.IDENTITY, pos + Vector3(0.0, radius * 1.72 + neck_h * 0.45, 0.0)))
+
+		var rim_c := CylinderMesh.new()
+		rim_c.top_radius = radius * 0.46; rim_c.bottom_radius = radius * 0.46; rim_c.height = 0.028; rim_c.radial_segments = 8
+		glass_st.append_from(rim_c, 0, Transform3D(Basis.IDENTITY, pos + Vector3(0.0, radius * 1.72 + neck_h * 0.92, 0.0)))
+
+		# Colored elixir bulb baked with vertex color into 1 shared liquid mesh!
+		var liq_s := SphereMesh.new()
+		liq_s.radius = radius * 0.78; liq_s.height = radius * 1.38; liq_s.radial_segments = 10; liq_s.rings = 5
+		tmp_st.clear()
+		tmp_st.create_from(liq_s, 0)
+		var l_arr := tmp_st.commit_to_arrays()
+		var verts: PackedVector3Array = l_arr[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = l_arr[Mesh.ARRAY_NORMAL]
+		var idx: PackedInt32Array = l_arr[Mesh.ARRAY_INDEX]
+		var l_off := pos + Vector3(0.0, radius * 0.78, 0.0)
+		for k in range(idx.size()):
+			var vi := idx[k]
+			var n := norms[vi] if vi < norms.size() else Vector3.UP
+			var sh := 0.85 + maxf(n.y, 0.0) * 0.25
+			liq_st.set_normal(n)
+			liq_st.set_color(Color(clampf(lcol.r * sh, 0.0, 1.0), clampf(lcol.g * sh, 0.0, 1.0), clampf(lcol.b * sh, 0.0, 1.0), 1.0))
+			liq_st.add_vertex(verts[vi] + l_off)
+
+		# Cork stopper merged directly into the table's opaque atlas SurfaceTool (0 extra draw calls!)
+		_add_atlas_box(opaque_st, pos + Vector3(0.0, radius * 1.72 + neck_h + 0.025, 0.0), Vector3(radius * 0.56, 0.065, radius * 0.56), 2, 0, Color(0.74, 0.54, 0.36))
+
+	var liq_m := StandardMaterial3D.new()
+	liq_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	liq_m.vertex_color_use_as_albedo = true
+	var liq_mi := MeshInstance3D.new()
+	liq_mi.mesh = liq_st.commit(); liq_mi.material_override = liq_m
+	liq_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(liq_mi)
+
+	var glass_m := StandardMaterial3D.new()
+	glass_m.albedo_color = Color(0.86, 0.96, 1.0, 0.44)
+	glass_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass_m.roughness = 0.14
+	glass_m.metallic = 0.05
+	glass_m.cull_mode = BaseMaterial3D.CULL_BACK
+	var glass_mi := MeshInstance3D.new()
+	glass_mi.mesh = glass_st.commit(); glass_mi.material_override = glass_m
+	glass_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(glass_mi)
+
 func spawn_station_prop(kind: String, pos: Vector3) -> Node3D:
+	# Authentic Multi-Part Hytale Crafting Stations using Gemini hytale_props_atlas.png (4x2)!
 	var root := Node3D.new()
 	root.name = kind.capitalize() + "3D"
 	root.position = pos
 	add_child(root)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ph_base := fposmod(pos.x * 1.7 + pos.z * 2.3, TAU)
+	var prop_rad := 0.82
+	var prop_h := 1.25
+	var base_e := 0.0
+
 	if kind == "furnace":
-		_add_uv_box(st, Vector3(0.0, 0.52, 0.0), Vector3(0.96, 1.04, 0.92), 1, 1, Color("#767C86"))
-		_add_uv_box(st, Vector3(0.0, 1.12, -0.18), Vector3(0.36, 0.36, 0.36), 1, 1, Color("#565C66"))
-		var fl := MeshInstance3D.new()
-		var fb := BoxMesh.new(); fb.size = Vector3(0.42, 0.32, 0.10)
-		fl.mesh = fb; fl.material_override = _get_flame_mat(); fl.position = Vector3(0.0, 0.34, 0.45)
-		root.add_child(fl)
-		var fo := OmniLight3D.new()
-		fo.position = Vector3(0.0, 0.55, 0.65); fo.light_color = Color(1.0, 0.52, 0.18); fo.light_energy = 1.25; fo.omni_range = 7.5
+		# HYTALE STEPPED STONE HEARTH & KILN FURNACE (deep recessed firebox + roaring shader fire + iron straps + chimney + smoke!)
+		prop_rad = 0.84; prop_h = 1.80; base_e = 1.50
+		var st_col := Color(0.98, 0.98, 0.96)
+		var trim_stone := Color(1.02, 1.01, 0.98)
+		var iron_c := Color(0.90, 0.93, 0.98)
+		# Wide stepped hearth stone base plinth + projecting front stone ash hearth ledge
+		_add_atlas_box(st, Vector3(0.0, 0.09, 0.0), Vector3(1.50, 0.18, 1.02), 0, 0, st_col)
+		_add_atlas_box(st, Vector3(0.0, 0.07, 0.56), Vector3(1.06, 0.14, 0.24), 3, 1, trim_stone)
+		# Left & Right heavy masonry jamb piers + solid back hearth wall -> REAL DEEPLY RECESSED FIREBOX!
+		_add_atlas_box(st, Vector3(-0.52, 0.53, 0.02), Vector3(0.38, 0.72, 0.88), 0, 0, st_col)
+		_add_atlas_box(st, Vector3( 0.52, 0.53, 0.02), Vector3(0.38, 0.72, 0.88), 0, 0, st_col)
+		_add_atlas_box(st, Vector3(0.0, 0.56, -0.32), Vector3(1.38, 0.78, 0.28), 0, 0, Color(0.84, 0.82, 0.80))
+		# Stepped upper arch corbels framing the firebox opening
+		_add_atlas_box(st, Vector3(-0.29, 0.77, 0.14), Vector3(0.14, 0.16, 0.62), 3, 1, trim_stone)
+		_add_atlas_box(st, Vector3( 0.29, 0.77, 0.14), Vector3(0.14, 0.16, 0.62), 3, 1, trim_stone)
+		# Heavy overhanging carved stone mantle lintel + hammered iron reinforcement corner bands!
+		_add_atlas_box(st, Vector3(0.0, 0.96, 0.04), Vector3(1.56, 0.18, 1.04), 3, 1, trim_stone)
+		for sx in [-0.73, 0.73]:
+			_add_atlas_box(st, Vector3(sx, 0.54, 0.44), Vector3(0.09, 0.76, 0.09), 1, 0, iron_c)
+			_add_atlas_box(st, Vector3(sx, 0.96, 0.54), Vector3(0.14, 0.20, 0.10), 1, 0, iron_c)
+		# 3 forged-iron hearth grate bars across lower firebox mouth + horizontal crossbar
+		_add_atlas_box(st, Vector3(0.0, 0.28, 0.42), Vector3(0.70, 0.045, 0.05), 1, 0, iron_c)
+		for gx in [-0.20, 0.0, 0.20]:
+			_add_atlas_box(st, Vector3(gx, 0.36, 0.42), Vector3(0.04, 0.22, 0.045), 1, 0, iron_c)
+		# Stepped narrowing stone kiln hood + tapering rectangular chimney stack + beveled slate cap!
+		_add_atlas_box(st, Vector3(0.0, 1.17, -0.02), Vector3(1.22, 0.26, 0.84), 0, 0, st_col)
+		_add_atlas_box(st, Vector3(0.0, 1.40, -0.07), Vector3(0.86, 0.24, 0.68), 0, 0, st_col)
+		_add_atlas_box(st, Vector3(0.0, 1.64, -0.11), Vector3(0.54, 0.30, 0.54), 3, 1, Color(0.92, 0.92, 0.94))
+		_add_atlas_box(st, Vector3(0.0, 1.82, -0.11), Vector3(0.66, 0.09, 0.66), 1, 0, Color(0.76, 0.78, 0.82))
+		# Small decorative stacked firewood bundle resting beside the right side of the kiln!
+		_add_atlas_rot_box(st, Vector3(0.86, 0.12, 0.06), Vector3(0.24, 0.14, 0.46), Vector3(0.0, 0.08, 0.0), 3, 0, Color(0.94, 0.86, 0.78))
+		_add_atlas_rot_box(st, Vector3(0.84, 0.24, 0.04), Vector3(0.18, 0.13, 0.44), Vector3(0.0, -0.06, 0.0), 2, 0, Color(0.98, 0.90, 0.80))
+
+		# Real textured Glowing Coal & Ember Bed INSIDE the recessed firebox (tile 0,1)!
+		var est := SurfaceTool.new(); est.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_add_atlas_box(est, Vector3(0.0, 0.22, 0.06), Vector3(0.64, 0.10, 0.54), 0, 1, Color(1.08, 0.96, 0.86))
+		_add_atlas_rot_box(est, Vector3(-0.14, 0.28, 0.08), Vector3(0.22, 0.09, 0.20), Vector3(0.12, 0.4, -0.08), 0, 1, Color(1.12, 0.98, 0.84))
+		_add_atlas_rot_box(est, Vector3( 0.15, 0.27, 0.04), Vector3(0.20, 0.08, 0.18), Vector3(-0.08, -0.5, 0.10), 0, 1, Color(1.06, 0.92, 0.80))
+		var coal_mi := MeshInstance3D.new()
+		coal_mi.mesh = est.commit(); coal_mi.material_override = _get_ember_atlas_mat()
+		coal_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(coal_mi)
+
+		# Roaring animated cozy_fire.gdshader flames tucked cleanly inside the recessed firebox!
+		var f_root := Node3D.new(); f_root.name = "FlameMain"; f_root.position = Vector3(0.0, 0.50, 0.08)
+		root.add_child(f_root)
+		for fcfg in [[Vector2(0.56, 0.52), 0.0, 5.4, 0.0], [Vector2(0.50, 0.46), PI * 0.36, 6.2, 2.4]]:
+			var qm := QuadMesh.new(); qm.size = fcfg[0] as Vector2
+			var fm := _get_cozy_fire_mat().duplicate() as ShaderMaterial
+			fm.set_shader_parameter("flicker_speed", float(fcfg[2]))
+			fm.set_shader_parameter("phase_offset", ph_base + float(fcfg[3]))
+			fm.set_shader_parameter("intensity", 1.15)
+			var fmi := MeshInstance3D.new()
+			fmi.mesh = qm; fmi.material_override = fm; fmi.rotation.y = float(fcfg[1])
+			fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			f_root.add_child(fmi)
+
+		# Wispy chimney smoke puffs rising gently from the top flue!
+		var smoke := CPUParticles3D.new()
+		var smq := QuadMesh.new(); smq.size = Vector2(0.42, 0.42)
+		var smm := StandardMaterial3D.new()
+		smm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		smm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		smm.albedo_texture = _get_soft_circle_tex()
+		smm.albedo_color = Color(0.76, 0.78, 0.84, 0.22)
+		smoke.mesh = smq; smoke.material_override = smm
+		smoke.amount = 7; smoke.lifetime = 3.0
+		smoke.position = Vector3(0.0, 1.92, -0.11)
+		smoke.direction = Vector3(0.14, 1.0, 0.06); smoke.spread = 14.0
+		smoke.initial_velocity_min = 0.42; smoke.initial_velocity_max = 0.76
+		smoke.gravity = Vector3(0.0, 0.14, 0.0)
+		smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(smoke)
+
+		var fo := OmniLight3D.new(); fo.name = "FireLight"
+		fo.position = Vector3(0.0, 0.56, 0.58)
+		fo.light_color = Color(1.0, 0.54, 0.20); fo.light_energy = base_e; fo.omni_range = 8.5; fo.omni_attenuation = 1.9
 		root.add_child(fo)
+
 	elif kind == "anvil":
-		_add_uv_box(st, Vector3(0.0, 0.16, 0.0), Vector3(0.68, 0.22, 0.44), 1, 1, Color("#505864"))
-		_add_uv_box(st, Vector3(0.0, 0.40, 0.0), Vector3(0.36, 0.32, 0.30), 1, 1, Color("#586270"))
-		_add_uv_box(st, Vector3(0.0, 0.62, 0.0), Vector3(0.92, 0.22, 0.38), 1, 1, Color("#6C7684"))
+		# HYTALE COMPOSITE BLACKSMITH'S ANVIL STATION (Tapered Horn Anvil + Walnut Stump + Attached Stone Coal Forge Brazier!)
+		prop_rad = 0.86; prop_h = 1.12; base_e = 0.95
+		var iron_hi := Color(1.02, 1.05, 1.10)
+		var iron_mid := Color(0.88, 0.92, 0.98)
+		var wal := Color(0.96, 0.90, 0.84)
+		# Left 2/3: Thick dark walnut chopping-block base bound with forged iron bands
+		_add_atlas_box(st, Vector3(-0.24, 0.15, 0.02), Vector3(0.76, 0.30, 0.54), 3, 0, wal)
+		_add_atlas_box(st, Vector3(-0.24, 0.09, 0.02), Vector3(0.80, 0.06, 0.58), 1, 0, iron_mid)
+		_add_atlas_box(st, Vector3(-0.24, 0.24, 0.02), Vector3(0.80, 0.06, 0.58), 1, 0, iron_mid)
+		# Sculpted cast-iron anvil foot, narrow waist, wide flat workface & square hardy-hole heel
+		_add_atlas_box(st, Vector3(-0.24, 0.36, 0.02), Vector3(0.60, 0.12, 0.40), 1, 0, iron_mid)
+		_add_atlas_box(st, Vector3(-0.24, 0.52, 0.02), Vector3(0.36, 0.22, 0.26), 1, 0, Color(0.80, 0.84, 0.90))
+		_add_atlas_box(st, Vector3(-0.22, 0.70, 0.02), Vector3(0.68, 0.16, 0.36), 1, 0, iron_hi)
+		_add_atlas_box(st, Vector3( 0.18, 0.72, 0.02), Vector3(0.18, 0.12, 0.30), 1, 0, iron_hi) # Square right heel
+		# Multi-step tapered blacksmith horn extending left!
+		_add_atlas_box(st, Vector3(-0.62, 0.71, 0.02), Vector3(0.16, 0.13, 0.28), 1, 0, iron_hi)
+		_add_atlas_box(st, Vector3(-0.75, 0.72, 0.02), Vector3(0.14, 0.10, 0.20), 1, 0, iron_hi)
+		_add_atlas_box(st, Vector3(-0.86, 0.73, 0.02), Vector3(0.11, 0.07, 0.12), 1, 0, iron_hi)
+		# Forging hammer resting diagonally across the anvil face
+		_add_atlas_rot_box(st, Vector3(-0.34, 0.81, 0.08), Vector3(0.34, 0.045, 0.05), Vector3(0.0, 0.38, 0.0), 2, 0, Color(1.0, 0.94, 0.86))
+		_add_atlas_rot_box(st, Vector3(-0.20, 0.83, 0.02), Vector3(0.10, 0.09, 0.16), Vector3(0.0, 0.38, 0.0), 1, 0, iron_hi)
+		# Rear dark walnut tool rack frame holding forged tongs
+		_add_atlas_box(st, Vector3(-0.56, 0.54, -0.32), Vector3(0.09, 1.08, 0.09), 3, 0, wal)
+		_add_atlas_box(st, Vector3( 0.10, 0.54, -0.32), Vector3(0.09, 1.08, 0.09), 3, 0, wal)
+		_add_atlas_box(st, Vector3(-0.23, 1.02, -0.32), Vector3(0.78, 0.09, 0.10), 3, 0, wal)
+		_add_atlas_box(st, Vector3(-0.36, 0.86, -0.28), Vector3(0.05, 0.30, 0.04), 1, 0, iron_hi)
+		_add_atlas_box(st, Vector3(-0.10, 0.88, -0.28), Vector3(0.06, 0.26, 0.04), 1, 0, iron_hi)
+		# Right 1/3: Attached Hytale Stone Coal Forge Brazier Box!
+		_add_atlas_box(st, Vector3(0.56, 0.26, 0.0), Vector3(0.58, 0.52, 0.58), 0, 0, Color(0.96, 0.96, 0.94))
+		_add_atlas_box(st, Vector3(0.56, 0.56, -0.24), Vector3(0.60, 0.14, 0.12), 3, 1, Color(1.0, 0.98, 0.96))
+		_add_atlas_box(st, Vector3(0.56, 0.56,  0.24), Vector3(0.60, 0.14, 0.12), 3, 1, Color(1.0, 0.98, 0.96))
+		_add_atlas_box(st, Vector3(0.32, 0.56, 0.0), Vector3(0.12, 0.14, 0.42), 3, 1, Color(1.0, 0.98, 0.96))
+		_add_atlas_box(st, Vector3(0.80, 0.56, 0.0), Vector3(0.12, 0.14, 0.42), 3, 1, Color(1.0, 0.98, 0.96))
+		_add_atlas_box(st, Vector3(0.56, 0.46, 0.0), Vector3(0.64, 0.08, 0.64), 1, 0, iron_mid)
+
+		# Glowing coal bed inside forge brazier + glowing hot iron billet resting on anvil!
+		var est := SurfaceTool.new(); est.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_add_atlas_box(est, Vector3(0.56, 0.56, 0.0), Vector3(0.38, 0.08, 0.38), 0, 1, Color(1.10, 0.96, 0.84))
+		_add_atlas_rot_box(est, Vector3(-0.02, 0.80, -0.06), Vector3(0.22, 0.04, 0.08), Vector3(0.0, -0.22, 0.0), 0, 1, Color(1.15, 0.90, 0.62))
+		var coal_mi := MeshInstance3D.new()
+		coal_mi.mesh = est.commit(); coal_mi.material_override = _get_ember_atlas_mat()
+		coal_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(coal_mi)
+
+		var sparks := CPUParticles3D.new()
+		var sq := QuadMesh.new(); sq.size = Vector2(0.065, 0.065)
+		var sm := StandardMaterial3D.new()
+		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		sm.albedo_texture = _get_soft_circle_tex()
+		sm.albedo_color = Color(1.0, 0.72, 0.24, 0.92)
+		sparks.mesh = sq; sparks.material_override = sm
+		sparks.amount = 10; sparks.lifetime = 1.6
+		sparks.position = Vector3(0.56, 0.66, 0.0)
+		sparks.direction = Vector3(0.0, 1.0, 0.0); sparks.spread = 28.0
+		sparks.initial_velocity_min = 0.45; sparks.initial_velocity_max = 1.05
+		sparks.gravity = Vector3(0.0, 0.15, 0.0)
+		sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(sparks)
+
+		var fo := OmniLight3D.new(); fo.name = "FireLight"
+		fo.position = Vector3(0.56, 0.88, 0.0)
+		fo.light_color = Color(1.0, 0.56, 0.22); fo.light_energy = base_e; fo.omni_range = 6.2; fo.omni_attenuation = 2.0
+		root.add_child(fo)
+
 	elif kind == "alchemy_table":
-		# Oak Alchemy Desk + glowing ruby/emerald/amethyst flasks!
-		_add_uv_box(st, Vector3(0.0, 0.80, 0.0), Vector3(1.24, 0.14, 0.78), 1, 0, Color(0.86, 0.74, 0.62))
-		for lx in [-0.48, 0.48]:
-			for lz in [-0.28, 0.28]:
-				_add_uv_box(st, Vector3(lx, 0.38, lz), Vector3(0.14, 0.76, 0.14), 1, 0, Color(0.64, 0.52, 0.42))
-		_add_uv_box(st, Vector3(0.0, 0.90, -0.18), Vector3(0.56, 0.08, 0.26), 1, 1, Color("#4A4458"))
-		for fdef in [[Vector3(-0.34, 1.00, 0.08), Color("#F044FF")], [Vector3(0.0, 1.04, -0.04), Color("#48E468")], [Vector3(0.34, 0.98, 0.10), Color("#FF465A")]]:
-			var fm := MeshInstance3D.new()
-			var fb := BoxMesh.new(); fb.size = Vector3(0.14, 0.22, 0.14)
-			var fmat := StandardMaterial3D.new(); fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; fmat.albedo_color = fdef[1] as Color
-			fm.mesh = fb; fm.material_override = fmat; fm.position = fdef[0] as Vector3; fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			root.add_child(fm)
-	else: # chest
-		_add_uv_box(st, Vector3(0.0, 0.34, 0.0), Vector3(0.90, 0.68, 0.68), 1, 0, Color(0.92, 0.78, 0.64))
-		_add_uv_box(st, Vector3(0.0, 0.42, 0.35), Vector3(0.18, 0.20, 0.08), 1, 1, Color("#E6C25A"))
+		# HYTALE ALCHEMIST'S WORKBENCH (Carved Castle Stone T-Pedestal + Sculpted Glass Flasks + Curved Copper Alembic Coil + Grimoire!)
+		prop_rad = 0.84; prop_h = 1.32
+		var stone_top := Color(1.02, 1.02, 1.0)
+		var stone_leg := Color(0.95, 0.95, 0.94)
+		var copper := Color(1.08, 0.86, 0.64)
+		# Carved olive-grey castle stone slab tabletop + beveled hearth stone apron
+		_add_atlas_box(st, Vector3(0.0, 0.78, 0.0), Vector3(1.54, 0.15, 0.86), 3, 1, stone_top)
+		_add_atlas_box(st, Vector3(0.0, 0.67, 0.0), Vector3(1.36, 0.09, 0.70), 0, 0, stone_leg)
+		# Twin heavy sculpted stone T-pedestal legs + stepped plinth feet + stone stretcher beam
+		for lx in [-0.50, 0.50]:
+			_add_atlas_box(st, Vector3(lx, 0.08, 0.0), Vector3(0.32, 0.16, 0.72), 0, 0, stone_leg)
+			_add_atlas_box(st, Vector3(lx, 0.40, 0.0), Vector3(0.24, 0.52, 0.48), 3, 1, stone_top)
+		_add_atlas_box(st, Vector3(0.0, 0.24, 0.0), Vector3(0.86, 0.14, 0.22), 0, 0, stone_leg)
+		# Dark walnut flask ring stand on left (x=-0.46, z=0.08) + brass burner ring center (x=0.02, z=-0.10)
+		_add_atlas_box(st, Vector3(-0.46, 0.88, 0.08), Vector3(0.26, 0.05, 0.26), 3, 0, Color(0.94, 0.88, 0.82))
+		_add_atlas_box(st, Vector3( 0.02, 0.88, -0.10), Vector3(0.28, 0.06, 0.28), 1, 1, copper)
+		# Curved multi-segment hammered copper/brass Alembic Condenser Coil arching from center flask -> right ruby flask!
+		_add_atlas_box(st, Vector3(0.02, 1.30, -0.10), Vector3(0.055, 0.16, 0.055), 1, 1, copper)
+		_add_atlas_rot_box(st, Vector3(0.14, 1.38, -0.09), Vector3(0.24, 0.05, 0.05), Vector3(0.0, 0.0, 0.26), 1, 1, copper)
+		_add_atlas_rot_box(st, Vector3(0.32, 1.34, -0.08), Vector3(0.22, 0.05, 0.05), Vector3(0.0, 0.0, -0.45), 1, 1, copper)
+		_add_atlas_box(st, Vector3(0.42, 1.21, -0.06), Vector3(0.045, 0.20, 0.045), 1, 1, copper)
+		# Honey-oak 3-vial potion rack on back-left
+		_add_atlas_box(st, Vector3(-0.22, 0.89, -0.28), Vector3(0.40, 0.05, 0.14), 2, 0, Color(1.0, 0.94, 0.86))
+		_add_atlas_box(st, Vector3(-0.40, 0.98, -0.28), Vector3(0.05, 0.22, 0.12), 3, 0, Color(0.95, 0.88, 0.82))
+		_add_atlas_box(st, Vector3(-0.04, 0.98, -0.28), Vector3(0.05, 0.22, 0.12), 3, 0, Color(0.95, 0.88, 0.82))
+		_add_atlas_box(st, Vector3(-0.22, 1.04, -0.28), Vector3(0.38, 0.04, 0.08), 2, 0, Color(1.0, 0.94, 0.86))
+		# Open leather-bound Alchemy Grimoire on front-right (cream pages + walnut spine)
+		_add_atlas_rot_box(st, Vector3(0.38, 0.875, 0.22), Vector3(0.42, 0.04, 0.30), Vector3(0.0, -0.18, 0.0), 3, 0, Color(0.86, 0.70, 0.60))
+		_add_atlas_rot_box(st, Vector3(0.28, 0.900, 0.23), Vector3(0.18, 0.03, 0.26), Vector3(0.0, -0.18, 0.09), 3, 1, Color("#ECE4CC"))
+		_add_atlas_rot_box(st, Vector3(0.47, 0.900, 0.20), Vector3(0.18, 0.03, 0.26), Vector3(0.0, -0.18, -0.09), 3, 1, Color("#ECE4CC"))
+		# Small carved stone mortar & wooden pestle on back-far-left
+		_add_atlas_box(st, Vector3(-0.56, 0.92, -0.22), Vector3(0.18, 0.13, 0.18), 0, 0, stone_top)
+		_add_atlas_rot_box(st, Vector3(-0.54, 1.01, -0.20), Vector3(0.045, 0.18, 0.045), Vector3(0.25, 0.0, -0.35), 2, 0, Color(1.0, 0.92, 0.84))
+
+		# Sculpted Translucent Glass Flasks batched into just 2 draw calls (-28 draw calls!)
+		_build_batched_alchemy_flasks(root, st, [
+			[Vector3(-0.46, 0.90,  0.08), 0.115, 0.11, Color("#34E878")],
+			[Vector3( 0.02, 0.90, -0.10), 0.135, 0.14, Color("#38D8FF")],
+			[Vector3( 0.42, 0.86, -0.06), 0.095, 0.10, Color("#FF4668")],
+			[Vector3(-0.31, 0.91, -0.28), 0.042, 0.07, Color("#FF485A")],
+			[Vector3(-0.22, 0.91, -0.28), 0.042, 0.07, Color("#C458FF")],
+			[Vector3(-0.13, 0.91, -0.28), 0.042, 0.07, Color("#FFD244")],
+		])
+
+		var ao := OmniLight3D.new()
+		ao.position = Vector3(0.0, 1.28, 0.05)
+		ao.light_color = Color("#5AE8C8"); ao.light_energy = 0.55; ao.omni_range = 4.8; ao.omni_attenuation = 2.0
+		root.add_child(ao)
+
+	else: # Storage Chest (Honey Oak planks + forged iron bands + domed lid + brass clasp)
+		prop_rad = 0.68; prop_h = 0.84
+		_add_atlas_box(st, Vector3(0.0, 0.28, 0.0), Vector3(1.04, 0.54, 0.72), 2, 0, Color(1.02, 0.96, 0.88))
+		_add_atlas_box(st, Vector3(0.0, 0.62, 0.0), Vector3(1.08, 0.18, 0.76), 2, 0, Color(1.04, 0.98, 0.90))
+		_add_atlas_box(st, Vector3(0.0, 0.73, 0.0), Vector3(0.94, 0.08, 0.58), 2, 0, Color(1.00, 0.94, 0.86))
+		for cx in [-0.46, 0.46]:
+			_add_atlas_box(st, Vector3(cx, 0.40, 0.0), Vector3(0.12, 0.72, 0.78), 1, 0, Color(0.94, 0.96, 1.0))
+		_add_atlas_box(st, Vector3(0.0, 0.50, 0.37), Vector3(0.18, 0.20, 0.08), 1, 1, Color(1.08, 0.96, 0.70))
+
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit(); mi.material_override = _get_prop_mat(); mi.layers = 1
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if OS.has_feature("mobile") else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	root.add_child(mi)
-	_placed_props.append({"node": root, "kind": kind, "pos": pos, "radius": 0.64, "height": 1.05})
+	_placed_props.append({"node": root, "kind": kind, "pos": pos, "radius": prop_rad, "height": prop_h, "base_energy": base_e, "phase": ph_base})
 	return root
 
 func _complete_mining(kind: String, hit_vox: Dictionary, hit_tree: Dictionary, hit_prop: Dictionary, center_w: Vector3, chip_col: Color) -> void:
@@ -2045,14 +2364,17 @@ func _on_use_or_place(origin: Vector3, forward: Vector3) -> void:
 				inventory_ui.open_inventory(tab, near)
 				return
 
-	# 2. Drink Potions & Eat Foods (works even while riding a Minecart!)
+	# 2. Drink Potions & Eat Foods (restores Hunger + HP + Stamina + Buffs, works even in Minecart!)
 	if skind == "food" or skind == "potion":
 		var heal_amt := int(sinfo.get("heal", 0))
+		var hunger_amt := int(sinfo.get("hunger", 0))
 		var stam_amt := int(sinfo.get("stamina", 0))
 		var buff_id := String(sinfo.get("buff", ""))
 		var buff_dur := float(sinfo.get("buff_dur", 0.0))
-		var useful := (heal_amt > 0 and hero.hp < hero.max_hp) or (stam_amt > 0 and hero.stamina < hero.max_stamina) or (buff_id != "")
+		var useful := (hunger_amt > 0 and hero.hunger < hero.max_hunger - 1.0) or (heal_amt > 0 and hero.hp < hero.max_hp) or (stam_amt > 0 and hero.stamina < hero.max_stamina) or (buff_id != "")
 		if useful:
+			if hunger_amt > 0:
+				hero.hunger = minf(hero.max_hunger, hero.hunger + float(hunger_amt))
 			if heal_amt > 0:
 				hero.hp = minf(hero.max_hp, hero.hp + float(heal_amt))
 				spawn_damage_number(hero.position + Vector3(0.0, 2.0, 0.0), "+%d" % heal_amt, Color("#6CFF88"))
@@ -2061,19 +2383,22 @@ func _on_use_or_place(origin: Vector3, forward: Vector3) -> void:
 			if buff_id != "" and buff_dur > 0.0:
 				hero.apply_buff(buff_id, buff_dur)
 			game_data._consume_item(sel_id, 1)
+			game_data.save_profile()
 			var bcol := Color(String(sinfo.get("col", "#6CFF88")))
 			_spawn_debris_burst(hero.global_position + Vector3(0.0, 1.35, 0.0), bcol, 10, 3.0)
 			if hud != null:
 				hud.refresh_hotbar()
 				var msg := String(sinfo.get("name", sel_id))
-				if buff_id != "":
+				if hunger_amt > 0 and heal_amt > 0:
+					msg += " (+%d Fome, +%d Vida)" % [hunger_amt, heal_amt]
+				elif buff_id != "":
 					msg += " (%ds)" % int(buff_dur)
 				elif heal_amt > 0:
 					msg += " (+%d Vida)" % heal_amt
 				hud.show_toast(msg, bcol)
 		else:
 			if hud != null:
-				hud.show_toast("Vida e Energia ja estao cheias!", Color("#B8D4E8"))
+				hud.show_toast("Vida, Fome e Energia ja estao cheias!", Color("#B8D4E8"))
 		return
 
 	# 2b. Mount or Dismount nearby 3D Terraria Minecart!
@@ -2099,6 +2424,7 @@ func _on_use_or_place(origin: Vector3, forward: Vector3) -> void:
 	elif sel_id == "workbench":
 		spawn_workbench_prop(world_p)
 		game_data._consume_item("workbench", 1)
+		game_data.save_profile()
 		if hud != null: hud.refresh_hotbar(); hud.show_toast("Bancada posicionada! Use para craftar.", HytaleTheme.COL_GOLD_TEXT)
 		return
 	elif sel_id == "torch":
@@ -2113,12 +2439,15 @@ func _on_use_or_place(origin: Vector3, forward: Vector3) -> void:
 		return
 	elif sel_id == "campfire":
 		spawn_campfire_prop(world_p)
+		hero.set_campfire_respawn(world_p)
 		game_data._consume_item("campfire", 1)
-		if hud != null: hud.refresh_hotbar(); hud.show_toast("Fogueira acesa! Cura e cozinha perto.", Color("#FF9444"))
+		game_data.save_profile()
+		if hud != null: hud.refresh_hotbar(); hud.show_toast("Fogueira acesa! Ponto de renascimento salvo.", Color("#FF9444"))
 		return
 	elif sel_id in ["furnace", "anvil", "alchemy_table", "chest"]:
 		spawn_station_prop(sel_id, world_p)
 		game_data._consume_item(sel_id, 1)
+		game_data.save_profile()
 		if hud != null: hud.refresh_hotbar(); hud.show_toast("%s posicionada! Use para craftar." % String(sinfo.get("name", sel_id)), HytaleTheme.COL_GOLD_TEXT)
 		return
 	# Place real voxel blocks (Dirt, Stone, Wood, Oak Planks, Cobble Brick, Demogu Brick/Wall, Magma, Pillars, etc.)!
@@ -2134,28 +2463,30 @@ func _on_use_or_place(origin: Vector3, forward: Vector3) -> void:
 			if hud != null: hud.refresh_hotbar()
 
 func spawn_pot_prop(kind: String, pos: Vector3) -> Dictionary:
-	# Breakable Terraria Clay / Demogu Citadel Amphora Pot (1-hit shatter + loot pop!)
+	# Breakable Terraria Clay / Demogu Citadel Amphora Pot mapped onto Gemini hytale_props_atlas.png!
 	var root := Node3D.new()
 	root.name = "Pot_%s" % kind
 	root.position = pos
 	add_child(root)
 
 	var is_dm := (kind == "demogu_pot")
-	var base_c := Color("#66428A") if is_dm else Color("#B86640")
-	var band_c := Color("#9A42B8") if is_dm else Color("#8A4426")
-	var rim_c  := Color("#D8A644") if is_dm else Color("#C87A50")
+	var body_col := 2 if is_dm else 1
+	var body_row := 1
+	var base_c := Color(1.02, 0.96, 1.06) if is_dm else Color(1.06, 0.96, 0.90)
+	var band_c := Color(0.86, 0.80, 0.96) if is_dm else Color(0.84, 0.72, 0.66)
+	var rim_c  := Color(1.08, 0.95, 0.72) if is_dm else Color(1.08, 0.98, 0.90)
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Base foot, wide rounded urn belly, decorative middle stripe, narrow neck & flared lip!
-	_add_uv_box(st, Vector3(0.0, 0.07, 0.0), Vector3(0.40, 0.14, 0.40), 1, 1, band_c)
-	_add_uv_box(st, Vector3(0.0, 0.28, 0.0), Vector3(0.56, 0.30, 0.56), 1, 1, base_c)
-	_add_uv_box(st, Vector3(0.0, 0.30, 0.0), Vector3(0.59, 0.09, 0.59), 1, 1, band_c)
-	_add_uv_box(st, Vector3(0.0, 0.50, 0.0), Vector3(0.32, 0.16, 0.32), 1, 1, base_c)
-	_add_uv_box(st, Vector3(0.0, 0.61, 0.0), Vector3(0.44, 0.08, 0.44), 1, 1, rim_c)
-	# Side amphora handles
-	_add_uv_box(st, Vector3(-0.30, 0.44, 0.0), Vector3(0.08, 0.18, 0.10), 1, 1, band_c)
-	_add_uv_box(st, Vector3( 0.30, 0.44, 0.0), Vector3(0.08, 0.18, 0.10), 1, 1, band_c)
+	# Tapered plinth foot, wide amphora belly, carved waist band, narrow neck & rolled rim!
+	_add_atlas_box(st, Vector3(0.0, 0.06, 0.0), Vector3(0.36, 0.12, 0.36), body_col, body_row, band_c)
+	_add_atlas_box(st, Vector3(0.0, 0.27, 0.0), Vector3(0.56, 0.32, 0.56), body_col, body_row, base_c)
+	_add_atlas_box(st, Vector3(0.0, 0.30, 0.0), Vector3(0.60, 0.09, 0.60), 1, 1 if is_dm else 0, rim_c if is_dm else band_c)
+	_add_atlas_box(st, Vector3(0.0, 0.49, 0.0), Vector3(0.32, 0.16, 0.32), body_col, body_row, base_c)
+	_add_atlas_box(st, Vector3(0.0, 0.60, 0.0), Vector3(0.46, 0.08, 0.46), 1, 1, rim_c)
+	# Sculpted amphora side handles
+	_add_atlas_box(st, Vector3(-0.29, 0.44, 0.0), Vector3(0.08, 0.18, 0.10), 1, 1, band_c)
+	_add_atlas_box(st, Vector3( 0.29, 0.44, 0.0), Vector3(0.08, 0.18, 0.10), 1, 1, band_c)
 
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit(); mi.material_override = _get_prop_mat(); mi.layers = 1
@@ -2163,11 +2494,11 @@ func spawn_pot_prop(kind: String, pos: Vector3) -> Dictionary:
 	root.add_child(mi)
 
 	if is_dm:
-		# Glowing neon-magenta Demogu crystal seal crack on front & back of Citadel urn!
+		# Subtle faceted magenta Demogu seal jewel inlaid on front & back of Citadel urn!
 		var gm := StandardMaterial3D.new()
 		gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		gm.albedo_color = Color("#FF56FF")
-		var gb := BoxMesh.new(); gb.size = Vector3(0.14, 0.18, 0.61)
+		gm.albedo_color = Color("#E454FF")
+		var gb := BoxMesh.new(); gb.size = Vector3(0.11, 0.14, 0.61)
 		var gmi := MeshInstance3D.new(); gmi.mesh = gb; gmi.material_override = gm; gmi.position = Vector3(0.0, 0.30, 0.0)
 		gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(gmi)
@@ -2196,13 +2527,13 @@ func _shatter_pot(prop_idx: int) -> void:
 	var r := randf()
 	var sc := Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)).normalized()
 	if is_dm:
-		spawn_ground_drop(pos + Vector3(0.0, 0.35, 0.0), "coin_gold", randi_range(1, 3), Color("#FFD644"), sc)
+		spawn_ground_drop(pos + Vector3(0.0, 0.35, 0.0), "gold_coin", randi_range(1, 3), Color("#FFD644"), sc)
 		if r < 0.32:
 			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "demogu_shard", 1, Color("#F044FF"), -sc)
 		elif r < 0.56:
 			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "ammo_shell", randi_range(3, 6), Color("#E8B848"), -sc)
 		elif r < 0.78:
-			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "potion_heal" if randf() < 0.5 else "potion_fire_res", 1, Color("#FF465A"), -sc)
+			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "potion_hp" if randf() < 0.5 else "potion_fire_res", 1, Color("#FF465A"), -sc)
 		else:
 			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "bomb_demogu", 2, Color("#D83AFF"), -sc)
 		spawn_ground_drop(pos + Vector3(0.0, 0.40, 0.0), "demogu_torch", 2, Color("#E456FF"), Vector3(-sc.z, 0.0, sc.x))
@@ -2211,12 +2542,12 @@ func _shatter_pot(prop_idx: int) -> void:
 		if r < 0.40:
 			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "torch", randi_range(2, 4), Color("#FFB85A"), -sc)
 		elif r < 0.72:
-			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "potion_heal", 1, Color("#FF465A"), -sc)
+			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "potion_hp", 1, Color("#FF465A"), -sc)
 		else:
 			spawn_ground_drop(pos + Vector3(0.0, 0.45, 0.0), "ammo_shell", 3, Color("#E8B848"), -sc)
 
 func spawn_reward_chest_prop(kind: String, pos: Vector3, rot_y := 0.0) -> Dictionary:
-	# Ornate 3D Reward Chest with real Hinged LidPivot + sparkle burst + loot fountain!
+	# Ornate Hytale 3D Reward Chest mapped onto Gemini hytale_props_atlas.png with Hinged LidPivot!
 	var root := Node3D.new()
 	root.name = "RewardChest_%s" % kind
 	root.position = pos
@@ -2224,20 +2555,22 @@ func spawn_reward_chest_prop(kind: String, pos: Vector3, rot_y := 0.0) -> Dictio
 	add_child(root)
 
 	var is_cit := (kind == "citadel_chest")
-	var wood_c := Color("#2B1D3D") if is_cit else Color("#8C5A34")
-	var trim_c := Color("#F0B838") if is_cit else Color("#D8A842")
-	var gem_c  := Color("#FF48FF") if is_cit else Color("#3AE888")
+	var body_col := 2 if is_cit else 2
+	var body_row := 1 if is_cit else 0 # (2,1)=Carved Demogu Brick | (2,0)=Honey Oak Planks
+	var band_col := 1
+	var band_row := 1 if is_cit else 0 # (1,1)=Aged Brass | (1,0)=Hammered Iron
+	var wood_c := Color(1.02, 0.96, 1.06) if is_cit else Color(1.04, 0.96, 0.88)
+	var trim_c := Color(1.12, 0.96, 0.68) if is_cit else Color(0.94, 0.96, 1.0)
+	var gem_c  := Color("#F052FF") if is_cit else Color("#40E888")
 
-	# Lower chest base body
+	# Lower chest base body + forged corner straps & lower molding
 	var st_b := SurfaceTool.new()
 	st_b.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_uv_box(st_b, Vector3(0.0, 0.24, 0.0), Vector3(1.06, 0.48, 0.72), 1, 0 if not is_cit else 1, wood_c)
-	# Vertical forged gold corner bands & lower rim
-	for cx in [-0.48, 0.48]:
-		_add_uv_box(st_b, Vector3(cx, 0.24, 0.0), Vector3(0.14, 0.50, 0.76), 1, 1, trim_c)
-	_add_uv_box(st_b, Vector3(0.0, 0.05, 0.0), Vector3(1.12, 0.10, 0.78), 1, 1, trim_c)
-	# Front clasp lock plate
-	_add_uv_box(st_b, Vector3(0.0, 0.42, 0.37), Vector3(0.20, 0.22, 0.07), 1, 1, trim_c)
+	_add_atlas_box(st_b, Vector3(0.0, 0.25, 0.0), Vector3(1.06, 0.48, 0.72), body_col, body_row, wood_c)
+	for cx in [-0.47, 0.47]:
+		_add_atlas_box(st_b, Vector3(cx, 0.25, 0.0), Vector3(0.14, 0.50, 0.76), band_col, band_row, trim_c)
+	_add_atlas_box(st_b, Vector3(0.0, 0.05, 0.0), Vector3(1.12, 0.10, 0.78), band_col, band_row, trim_c)
+	_add_atlas_box(st_b, Vector3(0.0, 0.42, 0.37), Vector3(0.22, 0.22, 0.07), 1, 1, Color(1.12, 0.96, 0.68))
 	var bmi := MeshInstance3D.new()
 	bmi.mesh = st_b.commit(); bmi.material_override = _get_prop_mat(); bmi.layers = 1
 	bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -2248,34 +2581,34 @@ func spawn_reward_chest_prop(kind: String, pos: Vector3, rot_y := 0.0) -> Dictio
 	gem_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	gem_m.albedo_color = gem_c
 	var gmi := MeshInstance3D.new()
-	var gb := BoxMesh.new(); gb.size = Vector3(0.10, 0.10, 0.04)
+	var gb := BoxMesh.new(); gb.size = Vector3(0.09, 0.10, 0.04)
 	gmi.mesh = gb; gmi.material_override = gem_m; gmi.position = Vector3(0.0, 0.42, 0.41)
 	gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(gmi)
 
-	# Hinged LidPivot anchored at back rim (y=0.48, z=-0.36) so lid swings open cleanly!
+	# Hinged LidPivot anchored at back rim (y=0.49, z=-0.36) so arched lid swings open cleanly!
 	var lid_pivot := Node3D.new()
 	lid_pivot.name = "LidPivot"
-	lid_pivot.position = Vector3(0.0, 0.48, -0.36)
+	lid_pivot.position = Vector3(0.0, 0.49, -0.36)
 	root.add_child(lid_pivot)
 
 	var st_l := SurfaceTool.new()
 	st_l.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_uv_box(st_l, Vector3(0.0, 0.11, 0.36), Vector3(1.08, 0.22, 0.74), 1, 0 if not is_cit else 1, wood_c)
-	_add_uv_box(st_l, Vector3(0.0, 0.24, 0.36), Vector3(0.96, 0.08, 0.56), 1, 0 if not is_cit else 1, wood_c)
-	for cx in [-0.48, 0.48]:
-		_add_uv_box(st_l, Vector3(cx, 0.13, 0.36), Vector3(0.14, 0.26, 0.78), 1, 1, trim_c)
-	_add_uv_box(st_l, Vector3(0.0, 0.06, 0.73), Vector3(0.18, 0.14, 0.06), 1, 1, trim_c)
+	_add_atlas_box(st_l, Vector3(0.0, 0.10, 0.36), Vector3(1.08, 0.20, 0.74), body_col, body_row, wood_c)
+	_add_atlas_box(st_l, Vector3(0.0, 0.23, 0.36), Vector3(0.96, 0.09, 0.56), body_col, body_row, wood_c)
+	for cx in [-0.47, 0.47]:
+		_add_atlas_box(st_l, Vector3(cx, 0.13, 0.36), Vector3(0.14, 0.26, 0.78), band_col, band_row, trim_c)
+	_add_atlas_box(st_l, Vector3(0.0, 0.06, 0.73), Vector3(0.18, 0.14, 0.06), 1, 1, Color(1.12, 0.96, 0.68))
 	var lmi := MeshInstance3D.new()
 	lmi.mesh = st_l.commit(); lmi.material_override = _get_prop_mat(); lmi.layers = 1
 	lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lid_pivot.add_child(lmi)
 
-	# Inner golden treasure glow revealed when lid opens!
+	# Inner treasure glow revealed when lid opens!
 	var inner_glow := MeshInstance3D.new()
-	var igb := BoxMesh.new(); igb.size = Vector3(0.86, 0.10, 0.54)
+	var igb := BoxMesh.new(); igb.size = Vector3(0.86, 0.09, 0.54)
 	var igm := StandardMaterial3D.new(); igm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	igm.albedo_color = Color("#FF72FF") if is_cit else Color("#FFE26A")
+	igm.albedo_color = Color("#E468FF") if is_cit else Color("#FFE26A")
 	inner_glow.mesh = igb; inner_glow.material_override = igm; inner_glow.position = Vector3(0.0, 0.44, 0.0)
 	inner_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(inner_glow)
@@ -2310,16 +2643,16 @@ func open_reward_chest(pr: Dictionary) -> void:
 			["demogu_shard", 4, Color("#F044FF")],
 			["abyssal_core", 1, Color("#FF46B8")],
 			["potion_fire_res", 2, Color("#FF9234")],
-			["potion_heal", 2, Color("#FF465A")],
+			["potion_hp", 2, Color("#FF465A")],
 			["ammo_shell", 12, Color("#E8B848")],
 			["bomb_demogu", 3, Color("#D83AFF")],
-			["coin_gold", 6, Color("#FFD644")],
+			["gold_coin", 6, Color("#FFD644")],
 		]
 	else:
 		loot_table = [
 			["ingot_iron", 3, Color("#C2C7CE")],
 			["ingot_gold", 2, Color("#F6CE4B")],
-			["potion_heal", 2, Color("#FF465A")],
+			["potion_hp", 2, Color("#FF465A")],
 			["potion_swift", 1, Color("#4AE8FF")],
 			["rail_item", 12, Color("#B4C0D0")],
 			["coin_silver", 8, Color("#D8E4F0")],

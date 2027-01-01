@@ -24,6 +24,7 @@ signal inventory_toggled()
 signal map_toggled()
 signal avatar_shortcut_pressed()
 signal menu_pressed()
+signal respawn_requested()
 
 var data: GameData
 
@@ -35,11 +36,17 @@ var _compass_bar: Control
 var _compass_lbl: Label
 var _biome_lbl: Label
 var _meta_lbl: Label
+var _obj_panel: PanelContainer
+var _obj_lbl: Label
 var _clock_lbl: Label
 var _state_pill: Label
 var _toast_lbl: Label
 var _toast_t := 0.0
 var _dmg_vignette: ColorRect
+var _underwater_tint: ColorRect
+var _death_overlay: Control
+var _death_reason_lbl: Label
+var _death_btn: Button
 var _dmg_flash_t := 0.0
 var _mine_bar: ProgressBar
 
@@ -47,6 +54,8 @@ var _hp_bar: ProgressBar
 var _hp_lbl: Label
 var _st_bar: ProgressBar
 var _st_lbl: Label
+var _hunger_bar: ProgressBar
+var _hunger_lbl: Label
 var _hotbar_btns: Array[Button] = []
 var _hotbar_qty: Array[Label] = []
 var _hotbar_ico: Array[TextureRect] = []
@@ -68,6 +77,13 @@ func initialize(game_data: GameData) -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
 
+	_underwater_tint = ColorRect.new()
+	_underwater_tint.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_underwater_tint.color = Color(0.10, 0.44, 0.58, 0.34)
+	_underwater_tint.visible = false
+	_underwater_tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_underwater_tint)
+
 	_dmg_vignette = ColorRect.new()
 	_dmg_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dmg_vignette.color = Color(0.85, 0.08, 0.08, 0.0)
@@ -78,6 +94,7 @@ func initialize(game_data: GameData) -> void:
 	_build_bottom_vitals_and_hotbar()
 	_build_mobile_controls()
 	_build_corner_utility_bar()
+	_build_death_overlay()
 	refresh_hotbar()
 
 func _process(delta: float) -> void:
@@ -128,13 +145,27 @@ func _build_top_compass() -> void:
 	_meta_lbl = Label.new()
 	_meta_lbl.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_meta_lbl.offset_left = 14; _meta_lbl.offset_top = 12
-	_meta_lbl.offset_right = 240; _meta_lbl.offset_bottom = 36
+	_meta_lbl.offset_right = 240; _meta_lbl.offset_bottom = 32
 	_meta_lbl.add_theme_font_size_override("font_size", 11)
 	_meta_lbl.add_theme_color_override("font_color", HytaleTheme.COL_TEXT_MUTED)
 	_meta_lbl.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.75))
 	_meta_lbl.add_theme_constant_override("shadow_offset_x", 1)
 	_meta_lbl.add_theme_constant_override("shadow_offset_y", 1)
 	_root.add_child(_meta_lbl)
+
+	# Compact Survival Objective Tracker pill (auto-updates as player progresses!)
+	_obj_panel = PanelContainer.new()
+	_obj_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_obj_panel.offset_left = 14; _obj_panel.offset_top = 34
+	_obj_panel.offset_right = 296; _obj_panel.offset_bottom = 62
+	_obj_panel.add_theme_stylebox_override("panel", HytaleTheme.make_panel_box(Color(0.055, 0.09, 0.15, 0.72), Color("#465B7A"), 1, 8, 10, 4))
+	_obj_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_obj_panel)
+	_obj_lbl = Label.new()
+	_obj_lbl.add_theme_font_size_override("font_size", 11)
+	_obj_lbl.add_theme_color_override("font_color", Color("#E8DCA8"))
+	_obj_lbl.text = "Objetivo: Corte arvores e minere pedra"
+	_obj_panel.add_child(_obj_lbl)
 
 	# Dynamic state indicator (e.g. "ESCALANDO", "CORRENDO", "NADANDO")
 	_state_pill = Label.new()
@@ -192,26 +223,26 @@ func _build_top_compass() -> void:
 func _build_bottom_vitals_and_hotbar() -> void:
 	var cluster := VBoxContainer.new()
 	cluster.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	cluster.offset_left = -238; cluster.offset_right = 238
+	cluster.offset_left = -256; cluster.offset_right = 256
 	cluster.offset_top = -98; cluster.offset_bottom = -12
 	cluster.add_theme_constant_override("separation", 6)
 	cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(cluster)
 
-	# --- Health & Stamina Bars (Twin Hytale sleek bars) ---
+	# --- Health, Hunger & Stamina Bars (Triple Survival Hytale bars!) ---
 	var bars := HBoxContainer.new()
-	bars.add_theme_constant_override("separation", 12)
+	bars.add_theme_constant_override("separation", 8)
 	bars.alignment = BoxContainer.ALIGNMENT_CENTER
 	cluster.add_child(bars)
 
 	# Health bar
 	var hp_box := HBoxContainer.new()
 	hp_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hp_box.add_theme_constant_override("separation", 5)
+	hp_box.add_theme_constant_override("separation", 4)
 	bars.add_child(hp_box)
 	var hp_ico := TextureRect.new()
 	hp_ico.texture = HytaleTheme.get_ui_icon(11)
-	hp_ico.custom_minimum_size = Vector2(20, 20)
+	hp_ico.custom_minimum_size = Vector2(18, 18)
 	hp_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	hp_box.add_child(hp_ico)
 
@@ -228,17 +259,44 @@ func _build_bottom_vitals_and_hotbar() -> void:
 	_hp_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_hp_lbl.add_theme_font_size_override("font_size", 10)
-	_hp_lbl.text = "100 / 100"
+	_hp_lbl.text = "100"
 	_hp_bar.add_child(_hp_lbl)
+
+	# Hunger bar (Survival Fome!)
+	var hu_box := HBoxContainer.new()
+	hu_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hu_box.add_theme_constant_override("separation", 4)
+	bars.add_child(hu_box)
+	var hu_ico := TextureRect.new()
+	hu_ico.texture = ItemIcons.get_icon("cooked_steak")
+	hu_ico.custom_minimum_size = Vector2(18, 18)
+	hu_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hu_box.add_child(hu_ico)
+
+	_hunger_bar = ProgressBar.new()
+	_hunger_bar.min_value = 0; _hunger_bar.max_value = 100; _hunger_bar.value = 100
+	_hunger_bar.show_percentage = false
+	_hunger_bar.custom_minimum_size = Vector2(0, 16)
+	_hunger_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hunger_bar.add_theme_stylebox_override("background", HytaleTheme.make_panel_box(Color(0.06, 0.09, 0.14, 0.88), Color("#3A4D68"), 1, 3, 0, 0))
+	_hunger_bar.add_theme_stylebox_override("fill", HytaleTheme.make_panel_box(Color("#C46B24"), Color("#F2A858"), 1, 2, 0, 0))
+	hu_box.add_child(_hunger_bar)
+	_hunger_lbl = Label.new()
+	_hunger_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hunger_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hunger_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_hunger_lbl.add_theme_font_size_override("font_size", 10)
+	_hunger_lbl.text = "100%"
+	_hunger_bar.add_child(_hunger_lbl)
 
 	# Stamina bar
 	var st_box := HBoxContainer.new()
 	st_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	st_box.add_theme_constant_override("separation", 5)
+	st_box.add_theme_constant_override("separation", 4)
 	bars.add_child(st_box)
 	var st_ico := TextureRect.new()
 	st_ico.texture = HytaleTheme.get_ui_icon(12)
-	st_ico.custom_minimum_size = Vector2(20, 20)
+	st_ico.custom_minimum_size = Vector2(18, 18)
 	st_ico.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	st_box.add_child(st_ico)
 
@@ -255,7 +313,7 @@ func _build_bottom_vitals_and_hotbar() -> void:
 	_st_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_st_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_st_lbl.add_theme_font_size_override("font_size", 10)
-	_st_lbl.text = "100 / 100"
+	_st_lbl.text = "100"
 	_st_bar.add_child(_st_lbl)
 
 	# --- 9-Slot Hytale Hotbar ---
@@ -508,13 +566,84 @@ func _draw_joystick() -> void:
 	_joy_area.draw_circle(knob, 20.0, Color(0.88, 0.92, 0.97, 0.72))
 	_joy_area.draw_arc(knob, 20.0, 0.0, TAU, 24, HytaleTheme.COL_BORDER_GOLD, 2.0, true)
 
+func _build_death_overlay() -> void:
+	_death_overlay = ColorRect.new()
+	_death_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_death_overlay.color = Color(0.05, 0.02, 0.04, 0.78)
+	_death_overlay.visible = false
+	_root.add_child(_death_overlay)
+
+	var card := PanelContainer.new()
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.offset_left = -210; card.offset_right = 210
+	card.offset_top = -110; card.offset_bottom = 110
+	card.add_theme_stylebox_override("panel", HytaleTheme.make_panel_box(Color(0.07, 0.09, 0.14, 0.96), HytaleTheme.COL_BORDER_GOLD, 2, 14, 24, 20))
+	_death_overlay.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 12)
+	card.add_child(vb)
+
+	var title := Label.new()
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 24)
+	title.add_theme_color_override("font_color", Color("#FF6A6A"))
+	title.text = "VOCE CAIU!"
+	vb.add_child(title)
+
+	_death_reason_lbl = Label.new()
+	_death_reason_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_death_reason_lbl.add_theme_font_size_override("font_size", 13)
+	_death_reason_lbl.add_theme_color_override("font_color", HytaleTheme.COL_TEXT_MAIN)
+	_death_reason_lbl.text = "Derrotado na aventura."
+	vb.add_child(_death_reason_lbl)
+
+	_death_btn = Button.new()
+	_death_btn.custom_minimum_size = Vector2(260, 44)
+	_death_btn.text = "RENASCER NA FOGUEIRA / VALE"
+	HytaleTheme.style_button(_death_btn, "gold", 13)
+	_death_btn.pressed.connect(func():
+		hide_death_screen()
+		respawn_requested.emit()
+	)
+	vb.add_child(_death_btn)
+
+func show_death_screen(reason: String, has_campfire := false) -> void:
+	if _death_overlay == null:
+		return
+	_death_reason_lbl.text = "Causa: %s" % reason
+	_death_btn.text = "RENASCER NA FOGUEIRA" if has_campfire else "RENASCER NO PRADO INICIAL"
+	_death_overlay.visible = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func hide_death_screen() -> void:
+	if _death_overlay != null:
+		_death_overlay.visible = false
+
+func set_underwater(active: bool) -> void:
+	if _underwater_tint != null:
+		_underwater_tint.visible = active
+
+func update_objective(text: String) -> void:
+	if _obj_lbl != null:
+		_obj_lbl.text = text
+	if _obj_panel != null:
+		_obj_panel.visible = not text.is_empty()
+
 func update_vitals(hp: float, max_hp: float, stamina: float, max_stamina: float) -> void:
 	if _hp_bar == null:
 		return
 	_hp_bar.max_value = max_hp; _hp_bar.value = hp
-	_hp_lbl.text = "%d / %d" % [int(round(hp)), int(round(max_hp))]
+	_hp_lbl.text = "%d" % int(round(hp))
 	_st_bar.max_value = max_stamina; _st_bar.value = stamina
-	_st_lbl.text = "%d / %d" % [int(round(stamina)), int(round(max_stamina))]
+	_st_lbl.text = "%d" % int(round(stamina))
+
+func update_hunger(h: float, max_h: float) -> void:
+	if _hunger_bar == null:
+		return
+	_hunger_bar.max_value = max_h; _hunger_bar.value = h
+	_hunger_lbl.text = "%d%%" % int(round((h / maxf(max_h, 1.0)) * 100.0))
 
 func update_navigation(yaw_rad: float, biome: String, fps: int, pos: Vector3) -> void:
 	if _compass_lbl == null:
