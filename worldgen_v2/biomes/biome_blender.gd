@@ -42,8 +42,8 @@ static func _terrace(h: float, step_h: float, flat_ratio: float) -> float:
 func evaluate_column_point(x: float, z: float) -> Dictionary:
 	var c0: Dictionary = climate.sample_climate(x, z)
 	# Organic high-frequency jitter for surface biome transition (eliminates crisp border lines!)
-	var jx: float = x + _n_jitter.get_noise_2d(x, z) * 5.5
-	var jz: float = z + _n_jitter.get_noise_2d(x + 73.0, z - 41.0) * 5.5
+	var jx: float = x + _n_jitter.get_noise_2d(x, z) * 7.5
+	var jz: float = z + _n_jitter.get_noise_2d(x + 73.0, z - 41.0) * 7.5
 	var cj: Dictionary = climate.sample_climate(jx, jz)
 	var primary_id: int = climate.classify_biome(cj)
 
@@ -56,8 +56,8 @@ func evaluate_column_point(x: float, z: float) -> Dictionary:
 	var sec_count: int = 0
 
 	var offsets := [
-		Vector2(0.0, 0.0), Vector2(20.0, 0.0), Vector2(-20.0, 0.0),
-		Vector2(0.0, 20.0), Vector2(0.0, -20.0),
+		Vector2(0.0, 0.0), Vector2(24.0, 0.0), Vector2(-24.0, 0.0),
+		Vector2(0.0, 24.0), Vector2(0.0, -24.0),
 	]
 	for i in range(5):
 		var off: Vector2 = offsets[i]

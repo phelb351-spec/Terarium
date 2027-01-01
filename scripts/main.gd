@@ -69,6 +69,8 @@ func _ready() -> void:
 			call_deferred("_run_phase3_qa")
 		elif _qa_mode == "v23":
 			call_deferred("_run_v23_overhaul_qa")
+		elif _qa_mode == "v24":
+			call_deferred("_run_v24_hud_and_biome_qa")
 		else:
 			call_deferred("_run_v20_ui_avatar_qa")
 
@@ -184,6 +186,7 @@ func _setup_ui_stack() -> void:
 	hud.joystick_changed.connect(hero.set_joystick_input)
 	hud.camera_dragged.connect(func(d: Vector2): hero.rotate_camera(d.x, d.y))
 	hud.jump_pressed.connect(hero.request_jump)
+	hud.jump_held_changed.connect(hero.set_jump_held)
 	hud.roll_pressed.connect(hero.request_dash)
 	hud.attack_pressed.connect(hero.request_attack)
 	hud.attack_held_changed.connect(func(h: bool): if gameplay_sys != null: gameplay_sys.attack_held = h)
@@ -283,9 +286,15 @@ func _enter_gameplay() -> void:
 func _on_play_world(w: Dictionary) -> void:
 	var new_seed := int(w.get("seed", WorldSeed.DEFAULT_SEED))
 	var new_mode := String(w.get("mode", "Aventura"))
+	var wid := String(w.get("id", "w_default_1"))
 	var zone_str := String(w.get("zone", "Zona 1 - Prado Esmeralda"))
 	_active_world_mode = new_mode
 	hero.fly_mode = false
+	game_data.load_or_init_world_inventory(wid, new_mode)
+	if world_map != null:
+		world_map.set_creative_mode(new_mode == "Criativo")
+	if hud != null:
+		hud.refresh_hotbar()
 
 	var sx := WorldMath.PLAYER_SPAWN_XZ.x
 	var sz := WorldMath.PLAYER_SPAWN_XZ.y
@@ -586,32 +595,11 @@ func _process(delta: float) -> void:
 		_status_timer = 0.0
 		_refresh_hud()
 
-func _compute_survival_objective() -> String:
-	if game_data == null:
-		return ""
-	if _active_world_mode == "Criativo":
-		return "Modo Criativo · [F] Voar · [M] Mapa"
-	var has_demogu_wpn := game_data.count_item("sword_demogu") > 0 or game_data.count_item("shotgun_demogu") > 0 or game_data.count_item("staff_demogu") > 0 or game_data.count_item("slingshot_demogu") > 0
-	if has_demogu_wpn:
-		return "Mestre Abissal: Explore a Cidadela & Biomas!"
-	if game_data.count_item("ingot_demogu") > 0 or game_data.count_item("ore_demogu") > 0 or game_data.count_item("demogu_shard") > 0:
-		return "Objetivo: Forje uma Arma Demogu na Bigorna!"
-	var has_high_pick := game_data.count_item("pickaxe_demonite") > 0 or game_data.count_item("pickaxe_crimtane") > 0 or game_data.count_item("pickaxe_gold") > 0 or game_data.count_item("pickaxe_platinum") > 0
-	if has_high_pick:
-		return "Objetivo: Va a Mina da Cidadela (Mapa [M]) e minere Demogu!"
-	var has_furnace := game_data.count_item("furnace") > 0 or (gameplay_sys != null and gameplay_sys.get_nearby_stations(40.0).has("furnace"))
-	if not has_furnace and game_data.count_item("ingot_copper") == 0 and game_data.count_item("ingot_iron") == 0:
-		if game_data.count_item("stone") < 12 or game_data.count_item("wood") < 6:
-			return "Objetivo: Corte arvores e minere pedra (12)"
-		return "Objetivo: Crie e coloque uma Fornalha [I]"
-	return "Objetivo: Derreta minerios na Fornalha e forje Picareta melhor"
-
 func _refresh_hud() -> void:
 	if hud == null or hero == null or not hud.visible:
 		return
 	var biome := chunk_manager.get_biome_name_at(hero.global_position)
 	hud.update_navigation(hero.cam_yaw, biome, int(Engine.get_frames_per_second()), hero.global_position)
-	hud.update_objective(_compute_survival_objective())
 
 # =========================================================================
 # AUTOMATED v21 VISUAL & SYSTEMS QA SUITE — VERIFIES ALL FIXES LIVE IN GODOT 4.3!
@@ -1593,6 +1581,120 @@ func _run_v23_overhaul_qa() -> void:
 
 	print("V23_OVERHAUL_QA_RESULT: dc_desktop=%d tris_desktop=%d dc_mobile=%d tris_mobile=%d dc_mobile_combat=%d tris_mobile_combat=%d swim=%s vault_vy=%.2f synced_sword_hit=%s hunger_eat=%s death_respawn=%s" % [
 		dc_desktop, tris_desktop, dc_mobile, tris_mobile, dc_mobile_combat, tris_mobile_combat, str(saw_swim), shore_vault_vy, str(mob_hit_ok), str(hunger_eat_ok), str(death_ok and respawn_ok)
+	])
+	chunk_manager.scheduler.shutdown()
+	get_tree().quit(0)
+
+func _run_v24_hud_and_biome_qa() -> void:
+	DirAccess.make_dir_recursive_absolute(_capture_dir)
+	_qa_manual_streaming = true
+	day_night.paused = true
+	day_night.set_hour(10.6)
+
+	# 1) Start fresh Survival ("Aventura") world & verify 0 starter items + 0 free spawn workbench!
+	_on_play_world({"id": "w_qa_surv_v24", "name": "QA Survival", "seed": WorldSeed.DEFAULT_SEED, "mode": "Aventura", "zone": "Zona 1 - Prado Esmeralda"})
+	var starter_items := 0
+	for s in game_data.hotbar:
+		if s != null: starter_items += 1
+	for s in game_data.backpack:
+		if s != null: starter_items += 1
+	var free_workbenches := gameplay_sys._workbench_props.size()
+
+	chunk_manager.flush_all_pending_sync(hero.position, ChunkManager.HORIZ_RADIUS)
+	hero.position.y = chunk_manager.sample_height_fast(hero.position.x, hero.position.z)
+	hero.velocity = Vector3.ZERO
+	hero.cam_yaw = -0.10
+	hero.cam_pitch = -0.06
+	hero.set_first_person(true)
+	hero._update_camera_transform()
+	dynamic_grass.update_center(hero.global_position, hero.camera, true)
+	enemies.showcase_freeze = true
+	chunk_manager.force_cull_now(hero.camera)
+	_refresh_hud()
+	for _w in range(5):
+		await get_tree().process_frame
+
+	# Shot 1: Brand-new Mobile-First HUD + Empty-Handed Survival Start (Zero Citadel Banner!)
+	await _snap_current("v24_01_empty_survival_hud")
+
+	# 2) TRUE SIMULTANEOUS 3-FINGER MULTI-TOUCH TEST (scaled to real OS window pixels!):
+	#    Finger 0 holds Joystick at 100% full SPRINT -> Finger 1 taps Jump -> Finger 2 drags Camera!
+	var orig_p := hero.position
+	var orig_yaw := hero.cam_yaw
+	var vp_sz := get_viewport().get_visible_rect().size
+	var win_sz := Vector2(DisplayServer.window_get_size())
+	var to_win := Vector2(win_sz.x / maxf(vp_sz.x, 1.0), win_sz.y / maxf(vp_sz.y, 1.0))
+	var joy_start := Vector2(98.0, vp_sz.y - 98.0) * to_win
+	var joy_sprint := Vector2(98.0, vp_sz.y - 178.0) * to_win # pushed straight up -> 100% sprint!
+	var t0_dn := InputEventScreenTouch.new(); t0_dn.index = 0; t0_dn.pressed = true; t0_dn.position = joy_start
+	Input.parse_input_event(t0_dn)
+	var t0_dr := InputEventScreenDrag.new(); t0_dr.index = 0; t0_dr.position = joy_sprint; t0_dr.relative = joy_sprint - joy_start
+	Input.parse_input_event(t0_dr)
+	for _f1 in range(8):
+		await get_tree().physics_frame
+	var joy_len_sprint := hero.move_input.length()
+	var sprinting_before_jump := hero._last_state == "sprint" or Vector2(hero.velocity.x, hero.velocity.z).length() > 5.2
+
+	# WHILE FINGER 0 IS STILL HELD DOWN SPRINTING, FINGER 1 PRESSES JUMP & FINGER 2 TURNS CAMERA!
+	var jump_pt := hud.get_action_pad_center("jump") * to_win
+	var t1_dn := InputEventScreenTouch.new(); t1_dn.index = 1; t1_dn.pressed = true; t1_dn.position = jump_pt
+	Input.parse_input_event(t1_dn)
+	var cam_p0 := Vector2(vp_sz.x * 0.56, vp_sz.y * 0.42) * to_win
+	var cam_p1 := (Vector2(vp_sz.x * 0.56 + 110.0, vp_sz.y * 0.42)) * to_win
+	var t2_dn := InputEventScreenTouch.new(); t2_dn.index = 2; t2_dn.pressed = true; t2_dn.position = cam_p0
+	Input.parse_input_event(t2_dn)
+	var t2_dr := InputEventScreenDrag.new(); t2_dr.index = 2; t2_dr.position = cam_p1; t2_dr.relative = cam_p1 - cam_p0
+	Input.parse_input_event(t2_dr)
+
+	var peak_vy := 0.0
+	var peak_dy := 0.0
+	for _f2 in range(14):
+		await get_tree().physics_frame
+		peak_vy = maxf(peak_vy, hero.velocity.y)
+		peak_dy = maxf(peak_dy, hero.position.y - orig_p.y)
+
+	var moved_dist := Vector2(hero.position.x - orig_p.x, hero.position.z - orig_p.z).length()
+	var yaw_delta := absf(hero.cam_yaw - orig_yaw)
+	var jump_while_sprint := sprinting_before_jump and peak_vy > 6.5 and peak_dy > 0.45
+
+	# Release all 3 simultaneous fingers cleanly
+	for rel in [[0, joy_sprint], [1, jump_pt], [2, t2_dr.position]]:
+		var tu := InputEventScreenTouch.new(); tu.index = int(rel[0]); tu.pressed = false; tu.position = rel[1] as Vector2
+		Input.parse_input_event(tu)
+	hero.position = orig_p; hero.velocity = Vector3.ZERO; hero.move_input = Vector2.ZERO
+
+	# Shot 2: Clean Survival 2D World Map Modal (Zero Citadel spoiler, new Whittaker continents!)
+	world_map.refresh_map(chunk_manager.ctx, Vector2(hero.position.x, hero.position.z))
+	world_map.toggle_map()
+	await _snap_current("v24_02_survival_world_map")
+	world_map.toggle_map()
+
+	# Shot 3: Live 3D Zona 2 Desert Canyon with new HUD!
+	var dest_des := chunk_manager.find_biome_teleport_pos(BiomeDef.ZONE2_DESERT, Vector2(hero.position.x, hero.position.z))
+	hero.position = dest_des
+	chunk_manager.flush_all_pending_sync(dest_des, 3)
+	hero.position.y = chunk_manager.sample_height_fast(dest_des.x, dest_des.z)
+	hero.cam_yaw = 0.25; hero.cam_pitch = -0.08
+	hero._update_camera_transform()
+	dynamic_grass.update_center(hero.global_position, hero.camera, true)
+	chunk_manager.force_cull_now(hero.camera)
+	_refresh_hud()
+	await _snap_current("v24_03_desert_canyon_hud")
+
+	# Shot 4: Live 3D Zona 3 Frozen Tundra Peaks with new HUD!
+	var dest_tun := chunk_manager.find_biome_teleport_pos(BiomeDef.ZONE3_TUNDRA, Vector2(orig_p.x, orig_p.z))
+	hero.position = dest_tun
+	chunk_manager.flush_all_pending_sync(dest_tun, 3)
+	hero.position.y = chunk_manager.sample_height_fast(dest_tun.x, dest_tun.z)
+	hero.cam_yaw = -0.30; hero.cam_pitch = -0.08
+	hero._update_camera_transform()
+	dynamic_grass.update_center(hero.global_position, hero.camera, true)
+	chunk_manager.force_cull_now(hero.camera)
+	_refresh_hud()
+	await _snap_current("v24_04_tundra_peaks_hud")
+
+	print("V24_QA_RESULT: starter_items=%d free_wb=%d joy_sprint=%.2f sprinting=%s peak_vy=%.2f peak_dy=%.2f moved_dist=%.2f yaw_delta=%.2f jump_while_sprint=%s" % [
+		starter_items, free_workbenches, joy_len_sprint, str(sprinting_before_jump), peak_vy, peak_dy, moved_dist, yaw_delta, str(jump_while_sprint)
 	])
 	chunk_manager.scheduler.shutdown()
 	get_tree().quit(0)

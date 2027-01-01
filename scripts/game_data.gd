@@ -156,12 +156,12 @@ static func ensure_catalog() -> void:
 		{"out": "torch",          "qty": 4, "cat": "sobrev",   "station": "",          "req": {"stick": 1, "coal": 1}},
 		{"out": "torch",          "qty": 3, "cat": "sobrev",   "station": "",          "req": {"stick": 1, "gel": 1}},
 		{"out": "demogu_torch",   "qty": 4, "cat": "sobrev",   "station": "",          "req": {"stick": 1, "demogu_shard": 1}},
-		{"out": "campfire",       "qty": 1, "cat": "sobrev",   "station": "",          "req": {"wood": 4, "stone": 3, "coal": 2}},
+		{"out": "campfire",       "qty": 1, "cat": "sobrev",   "station": "",          "req": {"wood": 4, "stone": 3}},
 		{"out": "glass_bottle",   "qty": 3, "cat": "sobrev",   "station": "furnace",   "req": {"sand": 3, "coal": 1}},
 		{"out": "rail_item",      "qty": 8, "cat": "blocos",   "station": "anvil",     "req": {"ingot_iron": 2, "wood": 2}},
 		{"out": "minecart_item",  "qty": 1, "cat": "blocos",   "station": "anvil",     "req": {"ingot_iron": 5, "wood": 3}},
 		# Stations (Progression Gates!)
-		{"out": "workbench",      "qty": 1, "cat": "blocos",   "station": "",          "req": {"wood": 5, "stick": 4}},
+		{"out": "workbench",      "qty": 1, "cat": "blocos",   "station": "",          "req": {"wood": 4}},
 		{"out": "furnace",        "qty": 1, "cat": "blocos",   "station": "workbench", "req": {"stone": 10, "coal": 2, "wood": 2}},
 		{"out": "anvil",          "qty": 1, "cat": "blocos",   "station": "workbench", "req": {"ingot_iron": 5}},
 		{"out": "alchemy_table",  "qty": 1, "cat": "blocos",   "station": "workbench", "req": {"wood": 6, "glass_bottle": 3, "amethyst_gem": 1}},
@@ -384,29 +384,57 @@ func _init_defaults() -> void:
 		"sfx_vol": 0.90,
 		"hud_scale": 1.0,
 	}
-	_init_starter_inventory()
+	_init_empty_survival_inventory()
 
-func _init_starter_inventory() -> void:
+var world_inventories: Dictionary = {} # world_id -> {hotbar, backpack, armor}
+
+func _init_empty_survival_inventory() -> void:
 	ensure_catalog()
-	# Authentic Terraria survival start: humble wooden tools + torches + food — earn your Copper, Furnace, Iron, Gold & Demogu!
+	hotbar.clear()
+	for _h in range(9):
+		hotbar.append(null)
+	backpack.clear()
+	for _i in range(27):
+		backpack.append(null)
+	armor = [null, null, null, null]
+	selected_hotbar = 0
+
+func _init_creative_inventory() -> void:
+	ensure_catalog()
 	hotbar = [
-		{"id": "sword_wood",   "qty": 1},
-		{"id": "pickaxe_wood", "qty": 1},
-		{"id": "axe_wood",     "qty": 1},
-		{"id": "shovel_wood",  "qty": 1},
-		{"id": "torch",        "qty": 8},
-		{"id": "apple",        "qty": 3},
-		{"id": "potion_hp",    "qty": 2},
-		{"id": "wood",         "qty": 6},
-		{"id": "stone",        "qty": 4},
+		{"id": "sword_iron",   "qty": 1},
+		{"id": "pickaxe_gold", "qty": 1},
+		{"id": "axe_iron",     "qty": 1},
+		{"id": "shovel_iron",  "qty": 1},
+		{"id": "torch",        "qty": 32},
+		{"id": "oak_planks",   "qty": 64},
+		{"id": "cobble_brick", "qty": 64},
+		{"id": "workbench",    "qty": 1},
+		{"id": "campfire",     "qty": 2},
 	]
 	backpack.clear()
 	for _i in range(27):
 		backpack.append(null)
-	backpack[0] = {"id": "stick",  "qty": 4}
-	backpack[1] = {"id": "coal",   "qty": 2}
-	backpack[2] = {"id": "fiber",  "qty": 4}
 	armor = [null, null, null, null]
+	selected_hotbar = 0
+
+func load_or_init_world_inventory(world_id: String, mode: String) -> void:
+	active_world_id = world_id
+	if mode == "Criativo":
+		_init_creative_inventory()
+		return
+	if world_inventories.has(world_id) and typeof(world_inventories[world_id]) == TYPE_DICTIONARY:
+		var saved: Dictionary = world_inventories[world_id] as Dictionary
+		var sh: Array = saved.get("hotbar", [])
+		var sb: Array = saved.get("backpack", [])
+		var sa: Array = saved.get("armor", [])
+		if sh.size() == 9 and sb.size() == 27 and sa.size() == 4:
+			hotbar = sh.duplicate(true)
+			backpack = sb.duplicate(true)
+			armor = sa.duplicate(true)
+			selected_hotbar = clampi(int(saved.get("selected_hotbar", 0)), 0, 8)
+			return
+	_init_empty_survival_inventory()
 
 static func default_avatar() -> Dictionary:
 	# Iconic Hytale adventurer look matching user's reference v8ng2y.jpg!
@@ -591,13 +619,22 @@ func get_total_defense() -> int:
 	return def
 
 func save_profile() -> void:
+	if active_world_id != "":
+		world_inventories[active_world_id] = {
+			"hotbar": hotbar.duplicate(true),
+			"backpack": backpack.duplicate(true),
+			"armor": armor.duplicate(true),
+			"selected_hotbar": selected_hotbar,
+		}
 	var payload := {
+		"schema_ver": 3,
 		"account": account,
 		"avatar": avatar,
 		"presets": presets,
 		"worlds": worlds,
 		"active_world_id": active_world_id,
 		"settings": settings,
+		"world_inventories": world_inventories,
 	}
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f != null:
@@ -624,3 +661,5 @@ func load_profile() -> void:
 		active_world_id = String(d["active_world_id"])
 	if d.has("settings") and typeof(d["settings"]) == TYPE_DICTIONARY:
 		settings.merge(d["settings"] as Dictionary, true)
+	if int(d.get("schema_ver", 1)) >= 3 and d.has("world_inventories") and typeof(d["world_inventories"]) == TYPE_DICTIONARY:
+		world_inventories = (d["world_inventories"] as Dictionary).duplicate(true)

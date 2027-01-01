@@ -93,6 +93,7 @@ var splash_particles: CPUParticles3D
 var move_input := Vector2.ZERO
 var sprint_held := false
 var crouch_held := false
+var jump_held := false
 var block_held := false
 var is_sitting := false
 var riding_cart := false
@@ -712,6 +713,11 @@ func set_sitting(active: bool) -> void:
 func toggle_sit() -> void:
 	set_sitting(not is_sitting)
 
+func set_jump_held(held: bool) -> void:
+	jump_held = held
+	if held:
+		request_jump()
+
 func request_jump() -> void:
 	if controls_locked:
 		return
@@ -725,7 +731,7 @@ func request_jump() -> void:
 		_climbing = false
 		velocity = _climb_normal * 4.5 + Vector3(0.0, JUMP_VELOCITY * 0.88, 0.0)
 		return
-	_jump_buf_t = 0.16
+	_jump_buf_t = 0.18
 
 func request_dash() -> void:
 	# Combat Dodge-Roll (replaces old rock dash!)
@@ -1099,8 +1105,8 @@ func _physics_process(delta: float) -> void:
 	# --- 2. FLY MODE (Creative / Explorer flight) ---
 	elif fly_mode:
 		var v_up := 0.0
-		if Input.is_key_pressed(KEY_SPACE): v_up += 1.0
-		if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL): v_up -= 1.0
+		if jump_held or Input.is_key_pressed(KEY_SPACE): v_up += 1.0
+		if want_crouch or Input.is_key_pressed(KEY_SHIFT): v_up -= 1.0
 		velocity = velocity.lerp(wish_dir * FLY_SPEED + Vector3(0.0, v_up * 24.0, 0.0), 1.0 - exp(-7.0 * delta))
 		position += velocity * delta
 		if wish_dir.length() > 0.1:
@@ -1119,7 +1125,7 @@ func _physics_process(delta: float) -> void:
 		var on_ground := (not in_water) and is_on_floor_voxel()
 
 		if on_ground:
-			_coyote_t = 0.12
+			_coyote_t = 0.14
 		else:
 			_coyote_t = maxf(0.0, _coyote_t - delta)
 
@@ -1177,8 +1183,8 @@ func _physics_process(delta: float) -> void:
 			position.x = pushed.x
 			position.z = pushed.z
 
-		# Intentional Jump-Mantle ONLY: requires Jump pressed + forward push + NOT looking steeply down!
-		var want_mantle := (_jump_buf_t > 0.0 or Input.is_key_pressed(KEY_SPACE)) and cam_pitch > -0.58
+		# Intentional Jump-Mantle ONLY: requires Jump pressed/held + forward push + NOT looking steeply down!
+		var want_mantle := (_jump_buf_t > 0.0 or jump_held or Input.is_key_pressed(KEY_SPACE)) and cam_pitch > -0.58
 		if blocked_xz and not in_water and auto_climb_enabled and want_mantle and wish_dir.length() > 0.35 and _roll_t <= 0.0:
 			var probe_n := wish_dir.normalized()
 			var px_i := floori(position.x + probe_n.x * 0.68)
@@ -1201,7 +1207,7 @@ func _physics_process(delta: float) -> void:
 		if not _mantling:
 			if in_water:
 				_was_airborne = false
-				var jump_pressed_w := Input.is_key_pressed(KEY_SPACE) or _jump_buf_t > 0.0
+				var jump_pressed_w := jump_held or Input.is_key_pressed(KEY_SPACE) or _jump_buf_t > 0.0
 				var near_surface := (not head_water) and (position.y >= sea - 1.35)
 				if jump_pressed_w:
 					_jump_buf_t = 0.0
@@ -1225,7 +1231,7 @@ func _physics_process(delta: float) -> void:
 					velocity.y = 0.0
 				anim_state = "swim"
 			else:
-				if _jump_buf_t > 0.0 and _coyote_t > 0.0:
+				if (_jump_buf_t > 0.0 or jump_held) and _coyote_t > 0.0:
 					_jump_buf_t = 0.0
 					_coyote_t = 0.0
 					velocity.y = JUMP_VELOCITY

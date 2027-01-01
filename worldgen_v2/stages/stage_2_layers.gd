@@ -67,6 +67,8 @@ func run(ctx: WorldGenContext, chunk: ChunkData, col: ColumnCache, caves: Stage1
 			var wx: int = ox + lx
 			var sy: float = col.get_surface_y(lx, lz)
 			var bid: int = col.get_biome(lx, lz)
+			if bid == BiomeDef.OCEAN_RIVER and sy > float(WorldGenContext.SEA_LEVEL) + 2.5:
+				bid = BiomeDef.ZONE1_EMERALD
 			var bdef: BiomeDef = BiomeDef.get_def(bid)
 
 			# Estimate local slope from adjacent columns inside ColumnCache

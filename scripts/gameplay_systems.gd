@@ -180,11 +180,6 @@ func setup(p_hero: RockHero, p_cm: ChunkManager, p_enemies: PixelEnemies, p_data
 	_init_ambient_motes()
 	_build_selection_box()
 	_build_crack_overlay()
-	# Place a handsome 3D Hytale Workbench right beside the spawn meadow!
-	var wb_x := hero.position.x + 2.6
-	var wb_z := hero.position.z - 1.8
-	var wb_y := chunk_manager.sample_height_fast(wb_x, wb_z)
-	spawn_workbench_prop(Vector3(wb_x, wb_y, wb_z))
 
 	hero.melee_attack_executed.connect(_on_melee_attack)
 	hero.ranged_weapon_fired.connect(_on_ranged_weapon_fired)
@@ -805,7 +800,7 @@ func _process(delta: float) -> void:
 				same_target = (_mine_target_kind == "tree" and tk == _mine_tree_key and ti == _mine_tree_idx)
 				if not same_target:
 					_mine_target_kind = "tree"; _mine_tree_key = tk; _mine_tree_idx = ti; _mine_progress = 0.0
-				base_time = 2.35
+				base_time = 1.85
 				pref_tool = "axe"
 				chip_col = Color("#6E4B2B")
 				chip_pos = hit_tree["hit_world"]
